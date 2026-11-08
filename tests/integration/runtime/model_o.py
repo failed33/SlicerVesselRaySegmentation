@@ -11,8 +11,8 @@ from typing import Any
 
 import numpy as np
 from model_o_inference.constants import PATCH_SIZE, RAY_LENGTH
-from vessel_rays.lattice import FIXED_POINT_SCALE
 from model_o_inference.shader_contract import config_record, output_specs
+from vessel_rays.lattice import FIXED_POINT_SCALE
 
 
 def interpolate(volume: np.ndarray, positions: np.ndarray) -> np.ndarray:
