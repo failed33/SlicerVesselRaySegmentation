@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
 
-OriginSamplingPolicy = Literal["max_spacing", "legacy_serving"]
+from vessel_rays.geometry import OriginSamplingPolicy
 
 
 @dataclass(frozen=True)

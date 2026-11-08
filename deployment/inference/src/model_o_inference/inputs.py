@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from vessel_rays.lattice import quantize_to_fixed
 
 from .constants import STEP_SIZE_MM
-from .lattice import quantize_to_fixed
 
 
 @dataclass(frozen=True)

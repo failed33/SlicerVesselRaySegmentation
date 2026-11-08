@@ -136,9 +136,9 @@ def _read_ct(input_path: Path) -> _Volume:
 def _ray_case(image: _Volume, context: RayContext, plan: PatchPlan, capacity: int) -> PackedRayCase:
     """Gather Q16 geometry directly, padding with the existing invalid-ray sentinel."""
     import numpy as np
+    from vessel_rays.lattice import FIXED_POINT_SCALE
 
     from .inputs import PackedRayCase, pack_ray_geometry
-    from .lattice import FIXED_POINT_SCALE
 
     count = len(plan.ray_indices)
     lattice = np.zeros((capacity, 6), dtype=np.int32)

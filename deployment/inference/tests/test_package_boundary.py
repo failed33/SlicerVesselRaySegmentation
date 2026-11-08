@@ -10,7 +10,6 @@ _NUMERICAL_MODULES = (
     "inputs",
     "geometry",
     "constants",
-    "lattice",
     "sampling",
     "preparation",
     "planning",
@@ -43,12 +42,24 @@ def test_core_imports_only_standard_library_and_runtime_dependencies():
 
 
 def test_numerical_modules_import_only_standard_library_numpy_and_scipy():
-    allowed = sys.stdlib_module_names | {"numpy", "scipy"}
+    allowed = sys.stdlib_module_names | {"numpy", "scipy", "vessel_rays"}
     violations = [
         (module, name)
         for module in _NUMERICAL_MODULES
         for name in _absolute_imports(_SOURCE / "model_o_inference" / f"{module}.py")
         if name.split(".")[0] not in allowed
+    ]
+    assert not violations, violations
+
+
+def test_ray_library_does_not_import_model_or_service_packages():
+    allowed = sys.stdlib_module_names | {"numpy", "scipy", "vessel_rays"}
+    violations = [
+        (path.name, name)
+        for path in (_SOURCE / "vessel_rays").glob("*.py")
+        for name in _absolute_imports(path)
+        if name.split(".")[0]
+        not in allowed | ({"torch"} if path.stem == "torch_sampling" else set())
     ]
     assert not violations, violations
 

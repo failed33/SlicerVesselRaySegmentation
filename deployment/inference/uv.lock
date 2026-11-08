@@ -3766,6 +3766,11 @@ registry = [
 schemas = [
     { name = "pydantic" },
 ]
+torch-sampling = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "torch" },
+]
 
 [package.dev-dependencies]
 example = [
@@ -3806,12 +3811,14 @@ requires-dist = [
     { name = "scipy", marker = "extra == 'numerical'", specifier = ">=1.13,<2" },
     { name = "simpleitk", marker = "extra == 'arg-support'", specifier = ">=2.5,<3" },
     { name = "simpleitk", marker = "extra == 'model-o-support'", specifier = ">=2.5,<3" },
+    { name = "torch", marker = "extra == 'torch-sampling'", specifier = ">=2.6" },
     { name = "vessel-inference", extras = ["arg-support"], marker = "extra == 'arg'" },
     { name = "vessel-inference", extras = ["dawn", "model-o-support"], marker = "extra == 'model-o'" },
     { name = "vessel-inference", extras = ["numerical"], marker = "extra == 'arg-support'" },
+    { name = "vessel-inference", extras = ["numerical"], marker = "extra == 'torch-sampling'" },
     { name = "vessel-inference", extras = ["numerical", "schemas"], marker = "extra == 'model-o-support'" },
 ]
-provides-extras = ["numerical", "dawn", "arg-support", "arg", "model-o-support", "model-o", "registry", "schemas", "label"]
+provides-extras = ["numerical", "torch-sampling", "dawn", "arg-support", "arg", "model-o-support", "model-o", "registry", "schemas", "label"]
 
 [package.metadata.requires-dev]
 example = [

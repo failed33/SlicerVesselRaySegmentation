@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from vessel_rays.geometry import FIXED_POINT_SCALE
+
 from .geometry import RayGeometryConfig
 
 # Patch size -- fixed by training architecture
@@ -28,7 +30,6 @@ PATCH_SIZE: Final[int] = 48
 STEP_SIZE_MM: Final[float] = 0.25
 MAX_TRAVEL_MM: Final[float] = 30.0
 RAY_LENGTH: Final[int] = 120
-FIXED_POINT_SCALE: Final[int] = 1 << 16
 FEATURE_CHANNELS: Final[tuple[str, ...]] = ("hu_normalized", "position")
 FEATURE_COUNT: Final[int] = len(FEATURE_CHANNELS)
 SHADER_CONSTANTS: Final[dict[str, int]] = {

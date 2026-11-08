@@ -11,6 +11,7 @@ dependencies = []
 [project.optional-dependencies]
 # Shared array preparation also runs in SlicerWeb; native/server extras are separate.
 numerical = ["numpy>=1.26,<3", "scipy>=1.13,<2"]
+torch-sampling = ["vessel-inference[numerical]", "torch>=2.6"]
 dawn = ["numpy>=1.26,<3", "onnxruntime==1.30.0"]
 arg-support = ["vessel-inference[numerical]", "scikit-image>=0.26,<1", "SimpleITK>=2.5,<3"]
 arg = ["vessel-inference[arg-support]", "onnxruntime==1.30.0"]
@@ -25,7 +26,7 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/dawn_ort", "src/cuda_ort", "src/arg_inference", "src/model_o_inference", "src/model_artifacts", "src/label_inference"]
+packages = ["src/vessel_rays", "src/dawn_ort", "src/cuda_ort", "src/arg_inference", "src/model_o_inference", "src/model_artifacts", "src/label_inference"]
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/README.md", "/LICENSE.txt", "/pyproject.toml"]

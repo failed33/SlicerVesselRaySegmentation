@@ -1,6 +1,6 @@
 """Fixed-point ray lattice shared by dataset, CPU, and WebGPU paths.
 
-The discrete voxel a ray sample scatters into is part of the ModelO data
+The discrete voxel a ray sample scatters into is part of the sampling
 contract. Keep that decision in integer arithmetic so GPU f32 precision and
 language-specific float rounding cannot move valid samples between voxels.
 """
@@ -9,24 +9,30 @@ from __future__ import annotations
 
 import numpy as np
 
-from .constants import FIXED_POINT_SCALE
+from .geometry import FIXED_POINT_SCALE
+
+
+def validate_scale(scale: int) -> None:
+    """Require a signed-int64 scale with exact half-to-even tie handling."""
+    if type(scale) is not int or not 0 < scale <= np.iinfo(np.int64).max or scale % 2:
+        raise ValueError("scale must be a positive even int64 integer")
 
 
 def quantize_to_fixed(values: np.ndarray, scale: int = FIXED_POINT_SCALE) -> np.ndarray:
     """Quantize voxel-space floats to signed fixed-point ``int32``."""
-    if scale <= 0:
-        raise ValueError(f"scale must be positive; got {scale}")
-    fixed64 = np.rint(np.asarray(values, dtype=np.float64) * float(scale)).astype(np.int64)
+    validate_scale(scale)
+    rounded = np.rint(np.asarray(values, dtype=np.float64) * float(scale))
     info = np.iinfo(np.int32)
-    if fixed64.size and (fixed64.min() < info.min or fixed64.max() > info.max):
+    if not np.isfinite(rounded).all():
+        raise ValueError("fixed-point coordinates must be finite")
+    if rounded.size and (rounded.min() < info.min or rounded.max() > info.max):
         raise OverflowError("fixed-point ray lattice exceeds int32 range")
-    return fixed64.astype(np.int32, copy=False)
+    return rounded.astype(np.int32)
 
 
 def fixed_to_float(values: np.ndarray, scale: int = FIXED_POINT_SCALE) -> np.ndarray:
     """Convert fixed-point coordinates back to voxel-space float64."""
-    if scale <= 0:
-        raise ValueError(f"scale must be positive; got {scale}")
+    validate_scale(scale)
     return np.asarray(values, dtype=np.float64) / float(scale)
 
 
@@ -51,13 +57,10 @@ def round_fixed_to_voxel(values_fp: np.ndarray, scale: int = FIXED_POINT_SCALE) 
     This is the integer equivalent of NumPy's ``round`` for values represented in
     Q-format. It is deliberately independent of floating-point precision.
     """
-    if scale <= 0:
-        raise ValueError(f"scale must be positive; got {scale}")
-    if scale % 2 != 0:
-        raise ValueError(f"scale must be even for exact tie handling; got {scale}")
+    validate_scale(scale)
     values = np.asarray(values_fp, dtype=np.int64)
     quotient = values // scale
-    remainder = values - quotient * scale
+    remainder = values % scale
     half = scale // 2
     above = remainder > half
     tie_to_odd = (remainder == half) & ((quotient & 1) != 0)
@@ -77,7 +80,7 @@ def ray_positions_from_lattice(
 
 def ray_positions_fixed(origin_fp: np.ndarray, step_fp: np.ndarray, n_steps: int) -> np.ndarray:
     """Return fixed-point ray sample positions as ``(n_steps, 3)`` int64."""
-    if n_steps < 0:
+    if type(n_steps) is not int or n_steps < 0:
         raise ValueError(f"n_steps must be non-negative; got {n_steps}")
     origin = np.asarray(origin_fp, dtype=np.int64)
     step = np.asarray(step_fp, dtype=np.int64)
@@ -85,8 +88,23 @@ def ray_positions_fixed(origin_fp: np.ndarray, step_fp: np.ndarray, n_steps: int
         raise ValueError(f"origin_fp must have shape (3,), got {origin.shape}")
     if step.shape != (3,):
         raise ValueError(f"step_fp must have shape (3,), got {step.shape}")
+    validate_position_range(origin, step, n_steps)
     offsets = np.arange(1, n_steps + 1, dtype=np.int64).reshape(-1, 1)
     return origin.reshape(1, 3) + offsets * step.reshape(1, 3)
+
+
+def validate_position_range(origins: np.ndarray, steps: np.ndarray, length: int) -> None:
+    """Reject trajectories whose integer multiplication or addition can overflow."""
+    maximum = int(np.iinfo(np.int64).max)
+    if length > maximum - 1:
+        raise OverflowError("ray length exceeds int64 range")
+    if not origins.size or not length:
+        return
+    # Python integers avoid overflow while bounding the vectorized int64 arithmetic.
+    origin_bound = max(abs(int(origins.min())), abs(int(origins.max())))
+    step_bound = max(abs(int(steps.min())), abs(int(steps.max())))
+    if origin_bound + length * step_bound > maximum:
+        raise OverflowError("fixed-point ray positions exceed int64 range")
 
 
 def ray_voxels_from_lattice(

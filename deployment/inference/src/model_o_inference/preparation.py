@@ -10,14 +10,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from vessel_rays.directions import generate_fibonacci_sphere
+from vessel_rays.lattice import fixed_to_float, quantize_to_fixed
+from vessel_rays.polylines import sample_polylines
 
 from .geometry import RayGeometryConfig
-from .lattice import fixed_to_float, quantize_to_fixed
-from .sampling import (
-    compute_survivor_indices,
-    generate_fibonacci_sphere,
-    sample_polylines,
-)
+from .sampling import compute_survivor_indices
 
 
 @dataclass(frozen=True)

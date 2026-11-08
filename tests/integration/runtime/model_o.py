@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 from model_o_inference.constants import PATCH_SIZE, RAY_LENGTH
-from model_o_inference.lattice import FIXED_POINT_SCALE
+from vessel_rays.lattice import FIXED_POINT_SCALE
 from model_o_inference.shader_contract import config_record, output_specs
 
 

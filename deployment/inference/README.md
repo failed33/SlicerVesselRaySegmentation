@@ -35,6 +35,27 @@ its execution dependencies. ModelO still needs ONNX for graph preparation, so it
 native execution extra retains that dependency. The Label service retains its
 upstream runtime requirements; it is not part of the desktop bundle.
 
+## Ray numerical library
+
+`vessel_rays` owns fixed-point lattices, directions, physical polyline sampling
+and raw volume measurements. Import it directly instead of using model modules
+for shared numerics. `numerical` requires NumPy/SciPy; `torch-sampling` adds the
+optional Torch CPU/CUDA sampler. Neither path imports model execution.
+
+```python
+from contextlib import closing
+from vessel_rays.sampling import CpuRawProfileSampler
+
+with closing(CpuRawProfileSampler(volume_zyx, scale=65536)) as sampler:
+    profiles = sampler.sample(lattice, length=120)
+```
+
+Lattice rows are int32 `(origin_z, origin_y, origin_x, step_z, step_y, step_x)`.
+Positions use int64 arithmetic and start one step beyond the origin. Results
+contain raw HU, voxel indices and valid lengths; invalid suffixes use HU zero
+and index -1. Callers supply scale, sample count and polyline placement policy.
+Models and datasets retain ownership of normalization, labels and sample limits.
+
 ## Build and test
 
 From the repository root, with uv 0.10.7 or newer:

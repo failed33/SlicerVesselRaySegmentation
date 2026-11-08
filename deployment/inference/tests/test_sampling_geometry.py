@@ -7,29 +7,35 @@ from typing import cast
 import numpy as np
 import pytest
 from model_o_inference.constants import model_o_geometry
-from model_o_inference.geometry import OriginSamplingPolicy, RayGeometryConfig
-from model_o_inference.lattice import fixed_to_float, quantize_to_fixed
+from model_o_inference.geometry import RayGeometryConfig
 from model_o_inference.planning import PatchPlan, build_patch_plans
 from model_o_inference.preparation import RayContext, prepare_ray_context
-from model_o_inference.sampling import (
-    sample_origin_hu,
-    sample_polyline_geometry,
-    sample_polylines,
-)
 from scipy import ndimage
+from vessel_rays.geometry import OriginSamplingPolicy
+from vessel_rays.lattice import fixed_to_float, quantize_to_fixed
+from vessel_rays.polylines import sample_polyline_geometry, sample_polylines
+from vessel_rays.sampling import sample_origin_hu
 
 
 def test_serving_defaults_retain_floor_sampling_and_original_path_tangents() -> None:
     assert model_o_geometry().origin_sampling_policy == "legacy_serving"
     volume = np.full((8, 8, 8), 123.25, dtype=np.float32)
     paths = [[], [[2, 2, 2], [2, 2, 3], [2, 4, 3]]]
-    samples = sample_polylines(paths, volume, 1.0, (2.0, 0.5, 0.7))
+    samples = sample_polylines(
+        paths, volume, 1.0, (2.0, 0.5, 0.7), origin_sampling_policy="legacy_serving"
+    )
     np.testing.assert_array_equal([s["position_zyx"] for s in samples], paths[1][::2])
     expected = np.array([0.0, 1.0, 0.7]) / np.sqrt(1.49)
     np.testing.assert_allclose([s["tangent"] for s in samples], [expected, expected])
     assert [s["edge_index"] for s in samples] == [1, 1]
     assert [s["initial_hu"] for s in samples] == [123.25, 123.25]
-    short = sample_polylines([[[2, 2, 2], [2, 2, 2.4]]], volume, 1.0, (1.0, 1.0, 1.0))
+    short = sample_polylines(
+        [[[2, 2, 2], [2, 2, 2.4]]],
+        volume,
+        1.0,
+        (1.0, 1.0, 1.0),
+        origin_sampling_policy="legacy_serving",
+    )
     np.testing.assert_array_equal([s["position_zyx"] for s in short], [[2, 2, 2]])
 
 
@@ -46,7 +52,9 @@ def test_max_spacing_includes_endpoints_and_bounds_physical_gaps(
     path: list[list[float]], spacing: list[float]
 ) -> None:
     line, scale = np.asarray(path, dtype=np.float64), np.asarray(spacing, dtype=np.float64)
-    positions, tangents = sample_polyline_geometry(line, 1.0, scale)
+    positions, tangents = sample_polyline_geometry(
+        line, 1.0, scale, origin_sampling_policy="max_spacing"
+    )
     length = np.linalg.norm(np.diff(line, axis=0) * scale, axis=1).sum()
     assert len(positions) == int(np.ceil(length)) + 1
     np.testing.assert_array_equal(positions[[0, -1]], line[[0, -1]])
@@ -59,34 +67,54 @@ def test_max_spacing_includes_endpoints_and_bounds_physical_gaps(
 
 def test_max_spacing_handles_short_degenerate_and_reversing_paths() -> None:
     spacing = np.ones(3)
-    positions, tangents = sample_polyline_geometry(np.array([[4.0, 4, 4]]), 1.0, spacing)
+    positions, tangents = sample_polyline_geometry(
+        np.array([[4.0, 4, 4]]), 1.0, spacing, origin_sampling_policy="max_spacing"
+    )
     np.testing.assert_array_equal(positions, [[4, 4, 4]])
     np.testing.assert_array_equal(tangents, [[1, 0, 0]])
     repeated = np.array([[4.0, 4, 4], [4, 4, 4]])
-    duplicate, _ = sample_polyline_geometry(repeated, 1.0, spacing)
+    duplicate, _ = sample_polyline_geometry(
+        repeated, 1.0, spacing, origin_sampling_policy="max_spacing"
+    )
     np.testing.assert_array_equal(duplicate, positions)
-    short, _ = sample_polyline_geometry(np.array([[0.0, 0, 0], [0, 0, 0.4]]), 1.0, spacing)
+    short, _ = sample_polyline_geometry(
+        np.array([[0.0, 0, 0], [0, 0, 0.4]]), 1.0, spacing, origin_sampling_policy="max_spacing"
+    )
     np.testing.assert_array_equal(short, [[0, 0, 0], [0, 0, 0.4]])
-    _, cusp = sample_polyline_geometry(np.array([[0.0, 0, 0], [1, 0, 0], [0, 0, 0]]), 1, spacing)
+    _, cusp = sample_polyline_geometry(
+        np.array([[0.0, 0, 0], [1, 0, 0], [0, 0, 0]]),
+        1,
+        spacing,
+        origin_sampling_policy="max_spacing",
+    )
     np.testing.assert_array_equal(cusp, [[1, 0, 0], [-1, 0, 0], [-1, 0, 0]])
 
 
 @pytest.mark.parametrize("spacing_mm", [0, -1, float("nan"), float("inf")])
 def test_origin_spacing_must_be_finite_and_positive(spacing_mm: float) -> None:
     with pytest.raises(ValueError, match="spacing_mm"):
-        sample_polyline_geometry(np.array([[0.0, 0, 0], [1, 0, 0]]), spacing_mm, np.ones(3))
+        sample_polyline_geometry(
+            np.array([[0.0, 0, 0], [1, 0, 0]]),
+            spacing_mm,
+            np.ones(3),
+            origin_sampling_policy="max_spacing",
+        )
 
 
 @pytest.mark.parametrize("spacing", [[1, 1], [1, 0, 1], [1, float("nan"), 1]])
 def test_voxel_spacing_must_have_three_finite_positive_values(spacing: list[float]) -> None:
     with pytest.raises(ValueError, match="spacing_zyx"):
-        sample_polyline_geometry(np.array([[0.0, 0, 0]]), 1, np.asarray(spacing))
+        sample_polyline_geometry(
+            np.array([[0.0, 0, 0]]), 1, np.asarray(spacing), origin_sampling_policy="max_spacing"
+        )
 
 
 @pytest.mark.parametrize("path", [[], [[0, 0]], [[0, float("nan"), 0]]])
 def test_nonempty_geometry_rejects_malformed_coordinates(path: list[list[float]]) -> None:
     with pytest.raises(ValueError, match="shape|finite"):
-        sample_polyline_geometry(np.asarray(path), 1, np.ones(3))
+        sample_polyline_geometry(
+            np.asarray(path), 1, np.ones(3), origin_sampling_policy="max_spacing"
+        )
 
 
 def test_unknown_origin_policy_is_rejected() -> None:
