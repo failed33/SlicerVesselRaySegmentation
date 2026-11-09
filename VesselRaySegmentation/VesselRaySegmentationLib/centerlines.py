@@ -33,7 +33,9 @@ def _markup_nodes(item_id: int) -> list[Any]:
     import slicer
     import vtk
 
-    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(
+        slicer.mrmlScene
+    )
     children = vtk.vtkIdList()
     hierarchy.GetItemChildren(item_id, children, True)
     items = [item_id, *(children.GetId(i) for i in range(children.GetNumberOfIds()))]
@@ -56,24 +58,43 @@ def _world_points(node: Any) -> np.ndarray:
     if node.GetNumberOfDefinedControlPoints() < 2:
         raise ValueError(f"'{node.GetName()}' needs at least two defined points")
     if node.GetNumberOfDefinedControlPoints() != node.GetNumberOfControlPoints():
-        raise ValueError(f"Finish placing the points in '{node.GetName()}' before inference")
+        raise ValueError(
+            f"Finish placing the points in '{node.GetName()}' before inference"
+        )
     if node.IsA("vtkMRMLMarkupsLineNode"):
         return slicer.util.arrayFromMarkupsControlPoints(node, world=True)
     return slicer.util.arrayFromMarkupsCurvePoints(node, world=True)
 
 
+# FIXME: This leaks a lot of things, which is why this is really bad. The user should be able to choose what is happening. Thus either select the node that contains all centerlines we just created, or a specific centerline. Also this function leaks in slicer which is not ideal.
+def centerline_group(item_id: int) -> int:
+    """Resolve a branch to its outermost Markups parent, preserving group scope."""
+    import slicer
+
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(
+        slicer.mrmlScene
+    )
+    while item_id:
+        parent = hierarchy.GetItemParent(item_id)
+        node = hierarchy.GetItemDataNode(parent)
+        if not node or not any(node.IsA(kind) for kind in MARKUP_TYPES):
+            break
+        item_id = parent
+    return item_id
+
+
 def collect_polylines(item_id: int, ijk_to_ras: np.ndarray) -> tuple[PolylineZYX, ...]:
     """Snapshot selected Markups into the captured CT grid without rounding.
 
-    Select a line, a curve, or a Subject Hierarchy folder. A VMTK root curve
-    includes its descendant branches. Empty Markups with populated descendants
+    Select any branch, its root curve, or a Subject Hierarchy folder. Branch
+    selections resolve to their Markups group and include all descendant branches. Empty Markups with populated descendants
     are organizational parents; empty leaves and unfinished curves are errors.
     Call on Slicer's UI thread; the returned tuples retain no references to MRML
     nodes or mutable VTK point arrays.
     """
     if not item_id:
         raise ValueError("Select a centerline curve, line, or folder")
-    nodes = _markup_nodes(item_id)
+    nodes = _markup_nodes(centerline_group(item_id))
     if not nodes:
         raise ValueError("The selection contains no Markups curves or lines")
     ras_to_ijk = np.linalg.inv(ijk_to_ras)
@@ -94,7 +115,9 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
     """
     import slicer
 
-    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(
+        slicer.mrmlScene
+    )
     parent_item = hierarchy.GetItemByDataNode(parent_curve)
     markups_logic = slicer.modules.markups.logic()
     slicer.app.pauseRender()
@@ -107,7 +130,9 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
             curve.GetDisplayNode().SetSelectedColor(0.0, 0.8, 1.0)
             with slicer.util.NodeModify(curve):
                 curve.SetNumberOfPointsPerInterpolatingSegment(1)
-                curve.SetControlPointPositionsWorld(network.GetCell(cell_id).GetPoints())
+                curve.SetControlPointPositionsWorld(
+                    network.GetCell(cell_id).GetPoints()
+                )
                 markups_logic.SetAllControlPointsVisibility(curve, False)
             hierarchy.SetItemParent(hierarchy.GetItemByDataNode(curve), parent_item)
     finally:
@@ -175,14 +200,19 @@ def _surface_components(surface: Any) -> Any:
         yield index, component.GetOutput()
 
 
-def _extract_component(logic: Any, surface: Any, index: int) -> tuple[Any, dict[str, Any]]:
+def _extract_component(
+    logic: Any, surface: Any, index: int
+) -> tuple[Any, dict[str, Any]]:
     import vtk
 
     prepared = logic.preprocess(surface, surface.GetNumberOfPoints(), 4.0, False)
     volume = vtk.vtkMassProperties()
     volume.SetInputData(prepared)
     volume.Update()
-    details: dict[str, Any] = {"component": index, "surface_volume_mm3": volume.GetVolume()}
+    details: dict[str, Any] = {
+        "component": index,
+        "surface_volume_mm3": volume.GetVolume(),
+    }
     try:
         network = logic.extractNetwork(prepared, None)
     except ValueError as error:
@@ -218,19 +248,23 @@ def extract_networks(segmentation: Any, segment_id: str) -> NetworkExtraction:
     branches = measure_network_branches(network)
     represented = [component for component in components if component["branches"]]
     total_volume = sum(component["surface_volume_mm3"] for component in components)
-    represented_volume = sum(component["surface_volume_mm3"] for component in represented)
+    represented_volume = sum(
+        component["surface_volume_mm3"] for component in represented
+    )
     summary = {
         "method": "native approximate VMTK network, every selected surface component",
         "surface_components": len(components),
         "represented_components": len(represented),
-        "empty_components": sum(not c["branches"] and "error" not in c for c in components),
+        "empty_components": sum(
+            not c["branches"] and "error" not in c for c in components
+        ),
         "failed_components": sum("error" in c for c in components),
         "curve_count": len(branches),
         "total_length_mm": sum(branch.length_mm for branch in branches),
         "bounds_ras": list(network.GetBounds()),
-        "represented_surface_volume_fraction": represented_volume / total_volume
-        if total_volume
-        else 0.0,
+        "represented_surface_volume_fraction": (
+            represented_volume / total_volume if total_volume else 0.0
+        ),
         "components": components,
     }
     return NetworkExtraction(network, summary)
