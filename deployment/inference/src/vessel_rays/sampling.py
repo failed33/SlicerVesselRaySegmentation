@@ -1,4 +1,4 @@
-"""One validated raw-ray sampling contract for SciPy and explicit Torch devices."""
+"""Validated raw-ray sampling with explicit CPU, JIT and CUDA backend selection."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from scipy import ndimage
 
 from .lattice import round_fixed_to_voxel, validate_position_range, validate_scale
 
-SamplingBackend = Literal["cpu", "cuda"]
+SamplingBackend = Literal["cpu", "cuda", "numba"]
 
 
 @dataclass(frozen=True)
@@ -140,6 +140,10 @@ def make_sampler(
 ) -> RawProfileSampler:
     if backend == "cpu":
         return CpuRawProfileSampler(volume, capacity, scale=scale)
+    if backend == "numba":
+        from .numba_sampling import NumbaRawProfileSampler
+
+        return NumbaRawProfileSampler(volume, capacity, scale=scale)
     if backend == "cuda":
         from .torch_sampling import TorchRawProfileSampler
 

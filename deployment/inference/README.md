@@ -56,6 +56,28 @@ contain raw HU, voxel indices and valid lengths; invalid suffixes use HU zero
 and index -1. Callers supply scale, sample count and polyline placement policy.
 Models and datasets retain ownership of normalization, labels and sample limits.
 
+Install the optional `jit-sampling` extra and explicitly select `backend="numba"`
+in `make_sampler` for fused CPU sampling. It borrows the CT, stops at the first
+volume exit and preserves the SciPy reference's interpolation order, float32 HU,
+integer half-even indices and suffix padding. It does not impose the ModelO
+patch boundary or its fixed sample count.
+
+```python
+from vessel_rays.sampling import make_sampler
+
+with closing(make_sampler(volume_zyx, 4096, "numba", scale=65536)) as sampler:
+    profiles = sampler.sample(lattice, length=120)
+```
+
+Compilation is lazy per dtype/layout and serial/parallel signature; measure its
+first call separately from warm calls. Strict math disables `fastmath`, and
+`cache=False` avoids compiler artifacts on disk. The class accepts `workers`
+(default four, capped by Numba's configured maximum); batches below 1,024 rays
+run serially. Parallel submissions are serialized across sampler instances to
+support Numba's workqueue threading layer, and the caller's thread mask is
+restored on success or failure. Serial calls release the GIL. CPU and CUDA
+selection remain explicit; missing optional dependencies raise at selection.
+
 ## Build and test
 
 From the repository root, with uv 0.10.7 or newer:

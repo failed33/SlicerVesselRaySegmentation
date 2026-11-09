@@ -12,6 +12,7 @@ dependencies = []
 # Shared array preparation also runs in SlicerWeb; native/server extras are separate.
 numerical = ["numpy>=1.26,<3", "scipy>=1.13,<2"]
 torch-sampling = ["vessel-inference[numerical]", "torch>=2.6"]
+jit-sampling = ["vessel-inference[numerical]", "numba==0.68.1"]
 dawn = ["numpy>=1.26,<3", "onnxruntime==1.30.0"]
 arg-support = ["vessel-inference[numerical]", "scikit-image>=0.26,<1", "SimpleITK>=2.5,<3"]
 arg = ["vessel-inference[arg-support]", "onnxruntime==1.30.0"]
