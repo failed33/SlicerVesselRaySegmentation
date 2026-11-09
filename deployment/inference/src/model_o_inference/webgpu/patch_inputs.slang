@@ -24,6 +24,7 @@ RWStructuredBuffer<float> ray_hu;
 RWStructuredBuffer<float> ct_patch;
 
 static const uint PATCH_VOXELS = PATCH_SIZE * PATCH_SIZE * PATCH_SIZE;
+// FIXME: This reads a bit opaque and the responsibility might be refactored out?
 #if FIXED_POINT_SCALE != 65536
 #error ModelO sampling requires the Q16 lattice.
 #endif
@@ -121,6 +122,7 @@ void buildPatch(uint index) {
     ct_patch[index] = h0 > 1.0e-6 ? value / h0 : value;
 }
 [shader("compute")]
+// FIXME: undefined identifier 'WORKGROUP_SIZE'.(30015) and its complaining about 'PATCH_SIZE' being an undefined identifier.
 [numthreads(WORKGROUP_SIZE, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint rays = config[0].rayCount;

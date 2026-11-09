@@ -15,6 +15,8 @@ _NEAR_ZERO = 1e-12
 
 
 class PolylineSample(TypedDict):
+    """Describe one ZYX polyline sample, its physical tangent, edge and origin HU."""
+
     position_zyx: np.ndarray
     edge_index: int
     tangent: np.ndarray

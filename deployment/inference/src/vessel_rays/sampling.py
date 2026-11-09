@@ -16,6 +16,8 @@ SamplingBackend = Literal["cpu", "cuda", "numba"]
 
 @dataclass(frozen=True)
 class SamplerInfo:
+    """Report raw sampler backend, CT upload ownership and selected device."""
+
     backend: str
     ct_uploads: int
     device: str | None = None
@@ -25,6 +27,8 @@ class SamplerInfo:
 
 @dataclass(frozen=True)
 class SampledProfiles:
+    """Return bounded raw HU observations, voxel indices and physical valid lengths."""
+
     hu: np.ndarray
     voxel_indices: np.ndarray
     valid_lengths: np.ndarray
@@ -60,6 +64,8 @@ class SampledProfiles:
 
 
 class RawProfileSampler(Protocol):
+    """Define raw physical ray sampling without branch or supervision policy."""
+
     info: SamplerInfo
 
     def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles: ...
@@ -116,7 +122,7 @@ def _sample_cpu(
     valid = np.logical_and.accumulate(inside, axis=1)
     lengths = valid.sum(axis=1).astype(np.int64)
     indices = np.full(valid.shape, -1, dtype=np.int64)
-    indices[valid] = np.ravel_multi_index(voxels[valid].T, volume.shape)
+    indices[valid] = np.ravel_multi_index(tuple(voxels[valid].T), volume.shape)
     hu = np.zeros(valid.shape, dtype=np.float32)
     hu[valid] = ndimage.map_coordinates(  # pyrefly: ignore[missing-attribute]
         volume,
@@ -138,6 +144,7 @@ def sample_origin_hu(volume: np.ndarray, positions: np.ndarray) -> np.ndarray:
 def make_sampler(
     volume: np.ndarray, capacity: int, backend: SamplingBackend, *, scale: int
 ) -> RawProfileSampler:
+    """Construct the requested raw sampler without silently changing its backend."""
     if backend == "cpu":
         return CpuRawProfileSampler(volume, capacity, scale=scale)
     if backend == "numba":

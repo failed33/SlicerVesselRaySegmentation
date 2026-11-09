@@ -12,6 +12,8 @@ from .constants import PATCH_SIZE
 
 
 class PatchSamples(Protocol):
+    """Define the sampled polyline geometry required for native patch planning."""
+
     @property
     def sample_positions(self) -> np.ndarray: ...
 

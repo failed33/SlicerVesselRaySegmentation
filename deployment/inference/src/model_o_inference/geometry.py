@@ -11,11 +11,9 @@ from vessel_rays.geometry import OriginSamplingPolicy
 class RayGeometryConfig:
     """Geometry and origin placement for ray sampling.
 
-    Pattern/learned producers receive caller-supplied values (UI knobs,
-    sweep scripts, fast-test smoke configs). The ModelO factory locks
-    these to its training manifest via
-    :func:`model_o_inference.constants.model_o_geometry`
-    -- that factory lives in the model-o package to keep ``core`` a leaf.
+    Distances and spacing use millimetres. The origin policy controls placement
+    along the supplied polylines; callers select values matching their model's
+    training and export contract.
     """
 
     num_rays: int

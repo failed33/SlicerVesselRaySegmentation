@@ -33,6 +33,8 @@ Array = NDArray[np.floating]
 
 @dataclass(frozen=True)
 class Prepared:
+    """Retain preprocessed ARG data and the geometry required for native restoration."""
+
     data: Array
     bbox: tuple[slice, ...]
     shape_before: tuple[int, ...]
@@ -41,6 +43,7 @@ class Prepared:
 
 
 def separate_axis(current: tuple[float, ...], target: tuple[float, ...]) -> int | None:
+    """Select an axis requiring separate resampling under the spacing policy."""
     for spacing in [current, target]:
         if max(spacing) / min(spacing) > 3:
             axes = np.flatnonzero(np.asarray(spacing) == max(spacing))
@@ -54,6 +57,7 @@ def resample(
     current: tuple[float, ...],
     target: tuple[float, ...],
 ) -> Array:
+    """Resample a scalar volume between the supplied voxel spacings."""
     if data.shape[1:] == shape:
         return data
     result = np.zeros((data.shape[0], *shape), dtype=data.dtype)
@@ -90,6 +94,7 @@ def resample(
 
 
 def preprocess(data: Array, spacing: tuple[float, ...], plan: Plan) -> Prepared:
+    """Prepare a CT for the exported ARG plan and retain native restoration metadata."""
     data = data.astype(np.float32).transpose((0, *(index + 1 for index in plan.transpose)))
     spacing = tuple(spacing[index] for index in plan.transpose)
     before = data.shape[1:]
@@ -117,6 +122,7 @@ def preprocess(data: Array, spacing: tuple[float, ...], plan: Plan) -> Prepared:
 
 
 def gaussian(patch: tuple[int, ...]) -> Array:
+    """Create Gaussian patch weights for blending overlapping ARG logits."""
     impulse = np.zeros(patch)
     impulse[tuple(size // 2 for size in patch)] = 1
     weight = gaussian_filter(impulse, [size / 8 for size in patch], mode="constant", cval=0)
@@ -127,6 +133,7 @@ def gaussian(patch: tuple[int, ...]) -> Array:
 
 
 def steps(size: int, patch: int) -> list[int]:
+    """Choose sliding-window starts covering one volume axis."""
     count = int(np.ceil((size - patch) / (patch * 0.5))) + 1
     interval = (size - patch) / (count - 1) if count > 1 else 0
     return [int(np.round(interval * index)) for index in range(count)]
@@ -138,6 +145,7 @@ def sliding_logits(
     session: ort.InferenceSession,
     precision: Literal["native", "fp32"] = "native",
 ) -> Array:
+    """Blend session patch logits over a volume using Gaussian overlap weights."""
     padding = [max(0, patch - size) for size, patch in zip(data.shape[1:], plan.patch)]
     offsets = [value // 2 for value in padding]
     padded = np.pad(data, [(0, 0), *((value // 2, value - value // 2) for value in padding)])
@@ -171,6 +179,7 @@ def sliding_logits(
 
 
 def restore(logits: Array, prepared: Prepared, plan: Plan) -> NDArray[np.uint8]:
+    """Restore ARG logits through the recorded transforms to a native label volume."""
     restored_logits = resample(
         logits, prepared.shape_cropped, plan.spacing, prepared.original_spacing
     )
@@ -220,6 +229,7 @@ def _model_precision(session: ort.InferenceSession) -> str:
 def create_session(
     model: Path, plan: Plan, threads: int = 4, *, device: Device = "auto"
 ) -> ort.InferenceSession:
+    """Open the exported ARG model with the requested native execution devices."""
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
@@ -237,6 +247,7 @@ def _sha256(path: Path) -> str:
 def predict_file(
     input_path: Path, output: Path, model: Path, plan: Plan, *, device: Device = "auto"
 ) -> dict[str, object]:
+    """Run ARG on an image file and write the resulting native-grid segmentation."""
     reference = sitk.ReadImage(str(input_path))
     if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
         raise ValueError("ARG input must be a scalar 3D CT")
@@ -289,6 +300,7 @@ def predict_file(
 
 
 def main() -> None:
+    """Run the ARG file-inference command-line entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)

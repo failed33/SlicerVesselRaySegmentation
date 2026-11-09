@@ -9,7 +9,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 from .patch_execution import PatchFactory, PatchPipeline
 from .preview import PatchProgress, PreviewObserver
@@ -117,11 +117,10 @@ def _mask_image(mask_array: NDArray[np.bool_], reference: sitk.Image) -> sitk.Im
     return mask
 
 
-def _read_ct(input_path: Path) -> _Volume:
+def _volume_from_image(reference: sitk.Image) -> _Volume:
     import numpy as np
     import SimpleITK as sitk
 
-    reference = sitk.ReadImage(str(input_path))
     if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
         raise ValueError("ModelO input must be a scalar 3D CT")
     reference = sitk.Cast(reference, sitk.sitkFloat32)
@@ -378,7 +377,7 @@ def _patch_metadata(
 
 @dataclass(frozen=True)
 class ModelOExecution:
-    """Server-owned device policy and optional progress observer."""
+    """Caller-owned device policy and optional progress observer."""
 
     backend: Literal["dawn", "cuda"] = "dawn"
     assets: Path | None = None
@@ -393,18 +392,40 @@ def predict_model_o(
     parameters: ModelOParameters,
     execution: ModelOExecution,
 ) -> dict[str, object]:
-    """Run patch inference, optionally observing lazy cumulative mask previews."""
+    """Read a CT, run image inference and write its mask on the original grid."""
     import SimpleITK as sitk
-
-    from .constants import LOGIT_THRESHOLD
 
     started = time.perf_counter()
     logger.info("ModelO reading submitted CT")
-    image = _read_ct(input_path)
+    image = sitk.ReadImage(str(input_path))
     read_seconds = time.perf_counter() - started
-    context, plans, timings = _prepare_patches(image, parameters)
+    mask, metadata = predict_model_o_image(image, model_path, parameters, execution)
+    sitk.WriteImage(mask, str(output_path), useCompression=True)
+    timings = cast(dict[str, float], metadata["timings_seconds"])
+    timings.update(ct_read=read_seconds, total=time.perf_counter() - started)
+    logger.info("ModelO finished %s patches in %.2f s", metadata["patches"], timings["total"])
+    return metadata
+
+
+def predict_model_o_image(
+    image: sitk.Image,
+    model_path: Path,
+    parameters: ModelOParameters,
+    execution: ModelOExecution,
+) -> tuple[sitk.Image, dict[str, object]]:
+    """Infer an in-memory CT without file I/O or input mutation.
+
+    Polylines use continuous ZYX voxel coordinates on the supplied image grid.
+    The returned binary image retains its spacing, origin and direction. Device
+    resources are invocation-local and released before returning or raising.
+    """
+    from .constants import LOGIT_THRESHOLD
+
+    started = time.perf_counter()
+    volume = _volume_from_image(image)
+    context, plans, timings = _prepare_patches(volume, parameters)
     inference_started = time.perf_counter()
-    request = _PatchExecution(image, model_path / "modelo.onnx", execution.observer)
+    request = _PatchExecution(volume, model_path / "modelo.onnx", execution.observer)
     if execution.backend == "cuda":
         result = _run_cuda(context, plans, request, queue_depth=execution.queue_depth)
     elif execution.backend == "dawn":
@@ -414,21 +435,17 @@ def predict_model_o(
     else:
         raise ValueError(f"Unknown ModelO backend: {execution.backend}")
     mask_array, capacity, provider_name, backend_name, gpu_timings = result
-    timings.update(
-        gpu_timings, ct_read=read_seconds, inference=time.perf_counter() - inference_started
-    )
-    mask = _mask_image(mask_array, image.reference)
-    sitk.WriteImage(mask, str(output_path), useCompression=True)
+    timings.update(gpu_timings, inference=time.perf_counter() - inference_started)
+    mask = _mask_image(mask_array, volume.reference)
     timings["total"] = time.perf_counter() - started
-    logger.info("ModelO finished %s patches in %.2f s", len(plans), timings["total"])
-    return {
+    return mask, {
         "worker": "model_o",
         "model_file": "modelo.onnx",
         "provider": provider_name,
         "backend": backend_name,
         "input_space": "input-voxel-zyx",
-        "input_shape_zyx": list(image.array.shape),
-        "spacing_zyx": list(image.spacing),
+        "input_shape_zyx": list(volume.array.shape),
+        "spacing_zyx": list(volume.spacing),
         **_patch_metadata(context, plans, capacity, execution.queue_depth),
         "overlap": parameters.overlap,
         "timings_seconds": timings,

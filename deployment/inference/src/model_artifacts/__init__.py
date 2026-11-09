@@ -26,7 +26,9 @@ class ModelSource:
     registry_uri: str | None = None
 
     def __post_init__(self) -> None:
-        if not all(value.strip() for value in (self.name, self.alias, self.tracking_uri)):
+        if not all(
+            value.strip() for value in (self.name, self.alias, self.tracking_uri)
+        ):
             raise ValueError("Model requires a name, alias and MLflow tracking URI")
 
 
@@ -54,7 +56,9 @@ def select_model(source: ModelSource) -> SelectedModel:
     registry_uri = source.registry_uri or source.tracking_uri
     client = MlflowClient(tracking_uri=source.tracking_uri, registry_uri=registry_uri)
     version = client.get_model_version_by_alias(source.name, source.alias)
-    return SelectedModel(source.name, str(version.version), source.tracking_uri, registry_uri)
+    return SelectedModel(
+        source.name, version.version, source.tracking_uri, registry_uri
+    )
 
 
 def download_model(model: SelectedModel, cache_root: Path) -> Path:
@@ -67,8 +71,12 @@ def download_model(model: SelectedModel, cache_root: Path) -> Path:
             return destination
         with TemporaryDirectory(prefix="download-", dir=cache_root) as temporary:
             # MLflow 3.16 resolves models:/ downloads through the global registry.
-            client = MlflowClient(tracking_uri=model.tracking_uri, registry_uri=model.registry_uri)
-            artifact_uri = client.get_model_version_download_uri(model.name, model.version)
+            client = MlflowClient(
+                tracking_uri=model.tracking_uri, registry_uri=model.registry_uri
+            )
+            artifact_uri = client.get_model_version_download_uri(
+                model.name, model.version
+            )
             downloaded = Path(
                 mlflow.artifacts.download_artifacts(
                     artifact_uri=artifact_uri,
@@ -78,7 +86,9 @@ def download_model(model: SelectedModel, cache_root: Path) -> Path:
                 )
             ).resolve()
             if not downloaded.is_relative_to(Path(temporary).resolve()):
-                raise ValueError("MLflow did not download the model into the requested directory")
+                raise ValueError(
+                    "MLflow did not download the model into the requested directory"
+                )
             if not downloaded.is_dir() or not any(downloaded.iterdir()):
                 raise ValueError("The model artifact must be a nonempty directory")
             downloaded.rename(destination)

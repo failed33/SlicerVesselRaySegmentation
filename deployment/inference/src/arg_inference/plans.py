@@ -11,6 +11,8 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Plan:
+    """Retain exported ARG spacing, patch shape, axis transforms and plan identity."""
+
     spacing: tuple[float, ...]
     patch: tuple[int, ...]
     transpose: tuple[int, ...]
@@ -19,6 +21,7 @@ class Plan:
 
 
 def load_plan(path: Path) -> Plan:
+    """Load the exported ARG plan and derive its inverse axis transform."""
     raw = json.loads(path.read_text())
     try:
         return _parse_plan(raw, path)

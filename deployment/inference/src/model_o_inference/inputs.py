@@ -12,6 +12,8 @@ from .constants import STEP_SIZE_MM
 
 @dataclass(frozen=True)
 class RayCase:
+    """Carry one native CT ray case and its patch-local geometric inputs."""
+
     volume: np.ndarray
     spacing: tuple[float, float, float]
     origin: np.ndarray

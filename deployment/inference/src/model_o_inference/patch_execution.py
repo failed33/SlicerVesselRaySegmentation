@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 
 
 class PatchPipeline[Pending](Protocol):
+    """Define one owned patch inference pipeline and its bounded execution interface."""
+
     @property
     def native_session(self) -> ort.InferenceSession: ...
 

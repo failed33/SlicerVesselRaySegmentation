@@ -35,6 +35,29 @@ its execution dependencies. ModelO still needs ONNX for graph preparation, so it
 native execution extra retains that dependency. The Label service retains its
 upstream runtime requirements; it is not part of the desktop bundle.
 
+## In-memory ModelO inference
+
+`predict_model_o_image` accepts a scalar 3D SimpleITK image and returns a binary
+image and execution metadata. Polylines use continuous ZYX voxel coordinates on
+that image's grid. The input is not modified; the output preserves its spacing,
+origin and direction. GPU resources are scoped to the call.
+
+```python
+from model_o_inference.runtime import ModelOExecution, predict_model_o_image
+from model_o_inference.schemas import ModelOParameters
+
+mask, metadata = predict_model_o_image(
+    image,
+    model_directory,
+    ModelOParameters(polylines_zyx=polylines),
+    ModelOExecution(backend="cuda"),
+)
+```
+
+`predict_model_o` owns file reading and mask writing around this same operation.
+Its timings include CT reading and total file processing; in-memory inference
+reports computation timings without a `ct_read` measurement.
+
 ## Ray numerical library
 
 `vessel_rays` owns fixed-point lattices, directions, physical polyline sampling
