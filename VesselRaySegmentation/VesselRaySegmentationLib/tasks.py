@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 import queue
 import sys
-import threading
 from collections.abc import Callable
-from dataclasses import replace
+from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
 
 from .monai.client import MonaiClient
 from .monai.progress import ReportProgress, RequestProgress, ignore_progress
 from .monai.submission import run_inference
+from .ui.background import run_in_background
 
 if TYPE_CHECKING:
     from .browser import BrowserSession
@@ -26,16 +26,9 @@ class TaskController:
         self.disposed = False
         self.browser_session: BrowserSession | None = None
         self.pending: asyncio.Future[None] | None = None
-        self.messages: queue.Queue[RequestProgress | tuple[Any, Exception | None]] = queue.Queue()
+        self.messages: queue.Queue[RequestProgress] = queue.Queue()
         self.on_progress: ReportProgress = ignore_progress
         self.callbacks: tuple[Callable[[Any], None], Callable[[Exception], None]] | None = None
-        self.timer: Any = None  # PythonQt and SlicerWeb supply the timer at runtime.
-        if not self.browser:
-            import qt
-
-            self.timer = qt.QTimer()
-            self.timer.setInterval(50)
-            self.timer.connect("timeout()", self._poll)
 
     def _start(
         self,
@@ -58,27 +51,30 @@ class TaskController:
             self.pending = asyncio.ensure_future(run())
             return
 
-        def run():
-            try:
-                self.messages.put((operation(), None))
-            except Exception as error:
-                self.messages.put((None, error))
+        try:
+            run_in_background(operation, self._finished, self._poll)
+        except BaseException:
+            self.busy = False
+            self.callbacks = None
+            self.on_progress = ignore_progress
+            raise
 
-        self.timer.start()
-        threading.Thread(target=run, name="vessel-inference", daemon=True).start()
+    def _finished(self, future: Future[Any]) -> None:
+        try:
+            self._poll()
+            result = future.result()
+        except BaseException as error:
+            self._deliver(None, error)
+        else:
+            self._deliver(result, None)
 
     def _poll(self) -> None:
         while True:
             try:
-                message = self.messages.get_nowait()
+                update = self.messages.get_nowait()
             except queue.Empty:
                 return
-            if isinstance(message, RequestProgress):
-                self._progress(message)
-            else:
-                self.timer.stop()
-                self._deliver(*message)
-                return
+            self._progress(update)
 
     def _progress(self, update: RequestProgress) -> None:
         if not self.cancelled and not self.disposed:
@@ -93,9 +89,10 @@ class TaskController:
     def _deliver(self, result, error) -> None:
         self.busy = False
         self.on_progress = ignore_progress
-        if self.disposed or self.callbacks is None:
+        callbacks, self.callbacks = self.callbacks, None
+        if self.disposed or callbacks is None:
             return
-        done, failed = self.callbacks
+        done, failed = callbacks
         if self.cancelled:
             failed(RuntimeError("Result discarded. The server may still be finishing its request."))
         elif error:
@@ -112,10 +109,6 @@ class TaskController:
 
     def discover(self, connection, on_done, on_failed) -> None:
         self._start(self._client(connection).models, on_done, on_failed)
-
-    def check_endpoint(self, connection, on_done, on_failed) -> None:
-        connection = replace(connection, timeout_seconds=min(5, connection.timeout_seconds))
-        self._start(self._client(connection).info, on_done, on_failed)
 
     def infer(self, request, on_done, on_failed, on_progress=ignore_progress) -> None:
         self.on_progress = on_progress
@@ -149,7 +142,5 @@ class TaskController:
         self.disposed = True
         self.cancel()
         self.callbacks = None
-        if self.timer:
-            self.timer.stop()
-            self.timer.disconnect("timeout()", self._poll)
+        self.on_progress = ignore_progress
         self.release_session()

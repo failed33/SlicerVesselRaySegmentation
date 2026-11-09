@@ -11,7 +11,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import SimpleITK as sitk
-from model_o_inference.runtime import ModelOExecution, _read_ct, predict_model_o
+from model_o_inference.runtime import (
+    ModelOExecution,
+    _volume_from_image,
+    predict_model_o,
+    predict_model_o_image,
+)
 from pydantic import ValidationError
 
 from monai_service.contracts import ArtifactIdentity, InferenceRequest, ResolvedArtifact
@@ -235,23 +240,24 @@ def test_worker_rejects_non_scalar_or_nonfinite_ct(kind: str, tmp_path: Path) ->
         voxels = np.zeros((4,) * 3, dtype=np.float32)
         voxels[0, 0, 0] = np.nan
         image = sitk.GetImageFromArray(voxels)
-    input_path = tmp_path / "ct.nrrd"
-    sitk.WriteImage(image, str(input_path))
     with pytest.raises(ValueError, match="scalar 3D CT|non-finite intensities"):
-        _read_ct(input_path)
+        predict_model_o_image(
+            image,
+            tmp_path / "model",
+            ModelOParameters(polylines_zyx=[[[0, 0, 0], [1, 1, 1]]]),
+            ModelOExecution(),
+        )
 
 
 def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
-    polyline_data: dict[str, object], tmp_path: Path
+    polyline_data: dict[str, object],
 ) -> None:
     from model_o_inference.planning import build_patch_plans
     from model_o_inference.runtime import _prepare_patches, _ray_case
 
     image = sitk.GetImageFromArray(np.full((12,) * 3, 250, dtype=np.float32))
     image.SetSpacing((0.8, 1.1, 1.4))
-    input_path = tmp_path / "ct.nrrd"
-    sitk.WriteImage(image, str(input_path))
-    volume = _read_ct(input_path)
+    volume = _volume_from_image(image)
     context, sparse, _timings = _prepare_patches(
         volume, ModelOParameters.model_validate(polyline_data)
     )
@@ -589,6 +595,50 @@ def test_runtime_reports_sparse_planning_counts_timings_and_output_grid(
     np.testing.assert_array_equal(
         sitk.GetArrayFromImage(previews[-1]), sitk.GetArrayFromImage(mask)
     )
+
+
+@pytest.mark.parametrize("backend", ["dawn", "cuda"])
+def test_image_inference_preserves_input_and_grid_without_file_io(
+    polyline_data, tmp_path, monkeypatch, backend
+) -> None:
+    from model_o_inference import runtime
+
+    voxels = np.arange(12**3, dtype=np.int16).reshape((12,) * 3)
+    image = sitk.GetImageFromArray(voxels)
+    image.SetSpacing((0.8, 1.1, 1.4))
+    image.SetOrigin((20, -30, 40))
+    image.SetDirection((0, -1, 0, 1, 0, 0, 0, 0, 1))
+    expected = voxels % 2 == 0
+
+    def run(context, plans, request, *_args, queue_depth):
+        np.testing.assert_array_equal(request.image.array, voxels)
+        assert request.image.array.dtype == np.float32
+        assert request.image.spacing == (1.4, 1.1, 0.8)
+        assert request.model_path == tmp_path / "model" / "modelo.onnx"
+        assert context.n_rays > 0 and queue_depth == 2
+        capacity = max(runtime._capacity_groups(plans))
+        return expected.copy(), capacity, "test-provider", backend, {"ct_upload": 0.0}
+
+    def unexpected_io(*_args, **_kwargs):
+        raise AssertionError("Image inference must not read or write files")
+
+    monkeypatch.setattr(runtime, f"_run_{backend}", run)
+    monkeypatch.setattr(sitk, "ReadImage", unexpected_io)
+    monkeypatch.setattr(sitk, "WriteImage", unexpected_io)
+    mask, metadata = predict_model_o_image(
+        image,
+        tmp_path / "model",
+        ModelOParameters.model_validate(polyline_data),
+        ModelOExecution(backend=backend, queue_depth=2),
+    )
+    np.testing.assert_array_equal(sitk.GetArrayFromImage(mask), expected)
+    np.testing.assert_array_equal(sitk.GetArrayFromImage(image), voxels)
+    assert image.GetPixelID() == sitk.sitkInt16
+    assert mask.GetPixelID() == sitk.sitkUInt8
+    for getter in ("GetSize", "GetSpacing", "GetOrigin", "GetDirection"):
+        assert getattr(mask, getter)() == getattr(image, getter)()
+    assert metadata["backend"] == backend and metadata["queue_depth"] == 2
+    assert "ct_read" not in metadata["timings_seconds"]
 
 
 @pytest.mark.skipif(

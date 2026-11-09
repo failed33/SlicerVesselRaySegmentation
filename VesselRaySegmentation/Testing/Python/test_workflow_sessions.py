@@ -66,6 +66,19 @@ def test_expired_session_reuploads_original_snapshot(session):
     assert state.uploads == state.writes == 2
 
 
+def test_begin_close_rejects_new_requests_before_cleanup_is_scheduled(session):
+    owner, state = session
+    with owner.use(state.client):
+        pass
+    owner.begin_close()
+    assert state.deleted == []
+    with pytest.raises(MonaiClientError, match="closed"):
+        with owner.use(state.client):
+            pytest.fail("A closing session accepted another request")
+    owner.close()
+    assert state.deleted == ["session-1"]
+
+
 def test_access_failure_does_not_reupload_or_hide_the_error(session):
     owner, state = session
     with owner.use(state.client):
@@ -154,11 +167,15 @@ def test_close_during_upload_does_not_start_inference(session, monkeypatch):
     worker = threading.Thread(target=infer)
     worker.start()
     assert uploading.wait(2)
-    owner.close_in_background()
+    owner.begin_close()
+    cleanup = threading.Thread(target=owner.close)
+    cleanup.start()
     assert state.deleted == []
     release.set()
     worker.join(2)
     assert not worker.is_alive() and deleted.wait(2)
+    cleanup.join(2)
+    assert not cleanup.is_alive()
     assert submitted == [] and errors == ["MONAI image session is closed"]
     assert state.uploads == 1 and state.deleted == ["session-1"]
 
@@ -193,13 +210,17 @@ def test_close_rejects_a_request_waiting_for_the_active_session(session, monkeyp
     assert active.wait(2)
     workers[1].start()
     assert waiting.wait(2)
-    owner.close_in_background()
+    owner.begin_close()
+    cleanup = threading.Thread(target=owner.close)
+    cleanup.start()
     assert state.deleted == []
     release.set()
     for worker in workers:
         worker.join(2)
         assert not worker.is_alive()
     assert deleted.wait(2)
+    cleanup.join(2)
+    assert not cleanup.is_alive()
     assert submitted == [] and errors == ["MONAI image session is closed"]
     assert state.uploads == 1 and state.deleted == ["session-1"]
 

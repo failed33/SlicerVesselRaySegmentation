@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -127,22 +127,23 @@ def create_application(
     """Compose deterministic tasks through the production service contracts."""
     import shutil
 
-    import numpy as np
-    import SimpleITK as sitk
     from fastapi import HTTPException
     from fastapi import Request as HttpRequest
     from fastapi.middleware.cors import CORSMiddleware
     from model_o_inference.schemas import ModelOParameters
+    from monai_service.adapters.execution import LocalProcessExecutor
     from monai_service.app import create_app
     from monai_service.config import ServiceSettings
     from monai_service.contracts import (
         ArtifactIdentity,
-        InferenceResult,
+        FileArgument,
+        FileBinding,
         ModelDeployment,
         ModelDescriptor,
         ResolvedArtifact,
     )
     from monai_service.schemas.base import NoParameters
+    from monai_service.schemas.execution import ProcessConfig
     from monailabel.config import settings
     from pydantic import AnyHttpUrl
     from tests.fixtures import FixedArtifactSource, SmokeWorkflow
@@ -157,7 +158,6 @@ def create_application(
     events_file.write_text("")
     released = work_dir / "inference-released"
     released.unlink(missing_ok=True)
-    request_count = 0
 
     def record(event: dict) -> None:
         with lock, events_file.open("a") as stream:
@@ -177,50 +177,40 @@ def create_application(
                 input_profile=self.profile,
             )
 
-        def infer(self, request, artifact, workspace):
-            nonlocal request_count
-            with lock:
-                request_count += 1
-                hold_for_scene_close = request_count == hold_request
-            record({"kind": "inference-start", "profile": self.profile})
-            if hold_for_scene_close:
-                deadline = time.monotonic() + 45
-                while not released.is_file():
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("Scene-close harness did not release inference")
-                    time.sleep(0.01)
-            image = sitk.ReadImage(str(request.image))
-            values = sitk.GetArrayFromImage(image)
-            mask = values > 0
-            parameters = request.parameters.model_dump(mode="json")
-            if self.profile == "polylines":
-                covered = np.zeros(values.shape, bool)
-                for line in request.parameters.polylines_zyx:
-                    for first, last in zip(line[:-1], line[1:], strict=True):
-                        points = np.linspace(
-                            first, last, max(2, int(np.linalg.norm(np.array(last) - first) * 4) + 1)
-                        )
-                        indices = np.rint(points).astype(np.int64)
-                        indices = indices[np.all((indices >= 0) & (indices < values.shape), axis=1)]
-                        if len(indices):
-                            covered[tuple(indices.T)] = True
-                mask &= covered
-            result = sitk.GetImageFromArray(mask.astype(np.uint8))
-            result.CopyInformation(image)
-            path = workspace / "mask.nrrd"
-            sitk.WriteImage(result, str(path), True)
-            record(
-                {
-                    "kind": "inference",
-                    "profile": self.profile,
-                    "parameters": parameters,
-                    "shape_zyx": list(values.shape),
-                    "foreground_voxels": int(mask.sum()),
-                    "origin_lps": list(image.GetOrigin()),
-                    "spacing_xyz": list(image.GetSpacing()),
-                }
+        def prepare(self, request, artifact, workspace):
+            invocation = super().prepare(request, artifact, workspace)
+            parameters = workspace / "parameters.json"
+            parameters.write_text(request.parameters.model_dump_json())
+            return replace(
+                invocation,
+                arguments=(
+                    *invocation.arguments,
+                    "--parameters",
+                    FileArgument("parameters"),
+                    "--profile",
+                    self.profile,
+                ),
+                bindings=(*invocation.bindings, FileBinding("parameters", parameters)),
             )
-            return InferenceResult(path, {"test_only": True, "synthetic_input_dependent": True})
+
+        def infer(self, request, artifact, workspace):
+            raise NotImplementedError("The workflow fixture requires its process executor")
+
+    executor = LocalProcessExecutor(
+        ProcessConfig(
+            mode="process",
+            command=(
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--worker",
+                "--events-file",
+                str(events_file),
+                "--hold-request",
+                str(hold_request),
+            ),
+            timeout_seconds=45,
+        )
+    )
 
     artifact = FixedArtifactSource(
         ResolvedArtifact(
@@ -233,10 +223,13 @@ def create_application(
             work_dir,
             {
                 MODELS["arg"]: ModelDeployment(
-                    SyntheticWorkflow("image"), artifact, None, NoParameters.model_validate
+                    SyntheticWorkflow("image"), artifact, executor, NoParameters.model_validate
                 ),
                 MODELS["model_o"]: ModelDeployment(
-                    SyntheticWorkflow("polylines"), artifact, None, ModelOParameters.model_validate
+                    SyntheticWorkflow("polylines"),
+                    artifact,
+                    executor,
+                    ModelOParameters.model_validate,
                 ),
             },
         )
@@ -315,5 +308,69 @@ def main() -> None:
         )
 
 
+def worker_main() -> None:
+    """Exercise the production process executor with input-dependent synthetic work."""
+    import numpy as np
+    import SimpleITK as sitk
+
+    parser = argparse.ArgumentParser()
+    for name in ("input", "output", "metadata", "parameters", "events-file"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--profile", required=True)
+    parser.add_argument("--hold-request", type=int, default=0)
+    args = parser.parse_args(sys.argv[2:])
+
+    def record(event):
+        with args.events_file.open("a") as stream:
+            stream.write(json.dumps({"timestamp": time.time(), **event}) + "\n")
+
+    starts = sum(
+        json.loads(line)["kind"] == "inference-start"
+        for line in args.events_file.read_text().splitlines()
+    )
+    record({"kind": "inference-start", "profile": args.profile})
+    if starts + 1 == args.hold_request:
+        released = args.events_file.parent / "inference-released"
+        deadline = time.monotonic() + 40
+        while not released.is_file():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Scene-close harness did not release inference")
+            time.sleep(0.01)
+    image = sitk.ReadImage(str(args.input))
+    values = sitk.GetArrayFromImage(image)
+    mask = values > 0
+    parameters = json.loads(args.parameters.read_text())
+    if args.profile == "polylines":
+        covered = np.zeros(values.shape, bool)
+        for line in parameters["polylines_zyx"]:
+            for first, last in zip(line[:-1], line[1:], strict=True):
+                points = np.linspace(
+                    first, last, max(2, int(np.linalg.norm(np.array(last) - first) * 4) + 1)
+                )
+                indices = np.rint(points).astype(np.int64)
+                indices = indices[np.all((indices >= 0) & (indices < values.shape), axis=1)]
+                if len(indices):
+                    covered[tuple(indices.T)] = True
+        mask &= covered
+    result = sitk.GetImageFromArray(mask.astype(np.uint8))
+    result.CopyInformation(image)
+    sitk.WriteImage(result, str(args.output), True)
+    args.metadata.write_text(json.dumps({"test_only": True, "synthetic_input_dependent": True}))
+    record(
+        {
+            "kind": "inference",
+            "profile": args.profile,
+            "parameters": parameters,
+            "shape_zyx": list(values.shape),
+            "foreground_voxels": int(mask.sum()),
+            "origin_lps": list(image.GetOrigin()),
+            "spacing_xyz": list(image.GetSpacing()),
+        }
+    )
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--worker":
+        worker_main()
+    else:
+        main()

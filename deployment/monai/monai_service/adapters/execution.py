@@ -8,7 +8,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -21,8 +20,6 @@ from monai_service.adapters.bindings import (
     resolve_binding_paths,
 )
 from monai_service.contracts import (
-    ExecutionCancelled,
-    ExecutionControl,
     ExecutionError,
     ExecutionResult,
     ExecutionTimeout,
@@ -139,40 +136,17 @@ def _run_process(
     timeout: float,
     environment: Mapping[str, str] | None,
     cleanup: ProcessCleanup | None = None,
-    control: ExecutionControl | None = None,
 ) -> None:
     # Spool stderr to disk; only the bounded tail is read on failure.
-    if control is not None and control.cancelled.is_set():
-        raise ExecutionCancelled("Inference stream was cancelled")
     with tempfile.TemporaryFile() as stderr_log:
         process = _start_process(command, environment, stderr_log)
         exit_code: int | None = None
         try:
-            exit_code = (
-                _wait_for_exit(process, timeout)
-                if control is None
-                else _wait_observed(process, timeout, control)
-            )
+            exit_code = _wait_for_exit(process, timeout)
         finally:
             _finish_process(process, exit_code, stderr_log, cleanup)
         if exit_code != 0:
             raise ExecutionError(f"Inference process exited unsuccessfully with status {exit_code}")
-
-
-def _wait_observed(
-    process: subprocess.Popen[bytes], timeout: float, control: ExecutionControl
-) -> int:
-    deadline = time.monotonic() + timeout
-    while True:
-        if control.cancelled.is_set():
-            raise ExecutionCancelled("Inference stream was cancelled")
-        control.poll()
-        if (exit_code := process.poll()) is not None:
-            return exit_code
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ExecutionTimeout("Inference process exceeded its execution deadline")
-        control.cancelled.wait(min(0.1, remaining))
 
 
 def _container_bindings(
@@ -200,16 +174,6 @@ class LocalProcessExecutor:
             [*self.config.command, *expand_arguments(invocation, paths)],
             self.config.timeout_seconds,
             self.config.environment,
-        )
-        return ExecutionResult("process", " ".join(self.config.command))
-
-    def run_observed(self, invocation: Invocation, control: ExecutionControl) -> ExecutionResult:
-        paths = resolve_binding_paths(invocation.bindings)
-        _run_process(
-            [*self.config.command, *expand_arguments(invocation, paths)],
-            self.config.timeout_seconds,
-            self.config.environment,
-            control=control,
         )
         return ExecutionResult("process", " ".join(self.config.command))
 
@@ -256,16 +220,5 @@ class DockerExecutor:
             self.config.timeout_seconds,
             None,
             cleanup=lambda: self._remove_container(name),
-        )
-        return ExecutionResult("docker", self.config.image)
-
-    def run_observed(self, invocation: Invocation, control: ExecutionControl) -> ExecutionResult:
-        name = f"inference-{uuid.uuid4().hex}"
-        _run_process(
-            self._command(invocation, name),
-            self.config.timeout_seconds,
-            None,
-            cleanup=lambda: self._remove_container(name),
-            control=control,
         )
         return ExecutionResult("docker", self.config.image)

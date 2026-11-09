@@ -94,6 +94,22 @@ serving files. The service derives the response's model name and version from
 that path. These settings take precedence over registry lookup. A symlink to the
 selected version can be used for updates.
 
+## Inference requests
+
+The client follows the [MONAI Label Slicer extension](https://github.com/Project-MONAI/MONAILabel/blob/main/plugins/slicer/MONAILabel/MONAILabelLib/client.py):
+upload the CT into a native image session, submit `POST /infer/{model}?output=all&session_id=...`,
+and import the returned segmentation and metadata. The service retains MONAI
+Label's native response and background-task cleanup. Request workspaces use
+`TemporaryDirectory`; the terminal result transfers to the response owner.
+[MONAIAuto3DSeg's remote server](https://github.com/lassoan/SlicerMONAIAuto3DSeg/blob/main/MONAIAuto3DSeg/MONAIAuto3DSegServer/main.py)
+uses the same response-owned cleanup pattern.
+
+The UI shows measured upload progress where the transport exposes it, followed
+by pending-request activity. This endpoint does not expose worker liveness or
+inference percentages. A timeout or lost connection leaves the request outcome
+unknown. Discarding prevents a late result from being imported; it does not
+cancel remote work.
+
 ## Containers
 
 The build context is this repository, including both deployment packages:
@@ -126,8 +142,8 @@ then checks discovery, direct/process HTTP inference, exact mask voxels, oblique
 image geometry, runtime metadata and request cleanup. It repeats HTTP inference
 in the built `label_arg` container and runs the separate ARG container.
 
-The standalone backend tests include authentication, validation, cancellation,
-streaming, session lifetime and executor behavior. Desktop-client and cluster
-manifest tests remain in the internal repository until those components migrate.
+The standalone backend tests include authentication, validation, native response
+cleanup, session lifetime and executor behavior. Client and real Slicer/SlicerWeb
+acceptance tests live in this repository.
 Synthetic inference proves packaging and integration. It does not establish
 trained-model quality or accelerator parity.

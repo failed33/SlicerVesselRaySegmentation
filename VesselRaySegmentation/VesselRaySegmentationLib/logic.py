@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import sys
+from concurrent.futures import Future
 
 from slicer.ScriptedLoadableModule import ScriptedLoadableModuleLogic
 
 from . import centerlines, scene
-from .monai.client import ConnectionSettings, ModelDescriptor
+from .monai.client import ConnectionSettings, ModelDescriptor, MonaiClientError
 from .monai.sessions import VolumeSession
 from .monai.submission import InferenceRequest
+from .ui.background import run_in_background
+
+logger = logging.getLogger(__name__)
+
+
+def _session_closed(future: Future[None]) -> None:
+    try:
+        future.result()
+    except MonaiClientError as error:
+        logger.warning("Could not delete MONAI image session: %s", error)
 
 
 class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
@@ -63,8 +75,7 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
             if self.session and (
                 self.session.snapshot is not snapshot or self.session.connection != connection
             ):
-                self.session.close_in_background()
-                self.session = None
+                self._release_session()
             self.session = self.session or VolumeSession(connection, snapshot)
         return InferenceRequest(
             snapshot,
@@ -116,8 +127,13 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
         curve.SetCurveTypeToLinear()
         return curve
 
-    def cleanup(self) -> None:
+    def _release_session(self) -> None:
         if self.session:
-            self.session.close_in_background()
+            session = self.session
             self.session = None
+            session.begin_close()
+            run_in_background(session.close, _session_closed)
+
+    def cleanup(self) -> None:
+        self._release_session()
         self.snapshot = None

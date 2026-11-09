@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,8 +12,6 @@ from tempfile import TemporaryDirectory
 from .client import ConnectionSettings, MonaiClient, MonaiClientError, SessionInput
 from .images import VolumeSnapshot
 from .progress import RequestPhase, RequestProgress
-
-logger = logging.getLogger(__name__)
 
 
 class VolumeSession:
@@ -57,8 +54,12 @@ class VolumeSession:
                 self._uncertain = True
                 raise
 
-    def close(self) -> None:
+    def begin_close(self) -> None:
+        """Reject new requests immediately, without waiting for an active reader."""
         self._closed.set()
+
+    def close(self) -> None:
+        self.begin_close()
         with self._lock:
             session_id, self._session_id = self._session_id, None
             if session_id is not None and not self._uncertain:
@@ -66,15 +67,3 @@ class VolumeSession:
                     self.connection, timeout_seconds=min(5, self.connection.timeout_seconds)
                 )
                 MonaiClient(connection).delete_session(session_id)
-
-    def close_in_background(self) -> None:
-        """Dispose without blocking the Slicer UI or interrupting an active reader."""
-        self._closed.set()
-
-        def release() -> None:
-            try:
-                self.close()
-            except MonaiClientError as error:
-                logger.warning("Could not delete MONAI image session: %s", error)
-
-        threading.Thread(target=release, name="monai-session-cleanup", daemon=True).start()

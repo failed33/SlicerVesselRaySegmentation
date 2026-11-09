@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from threading import Event
-from typing import Generic, Protocol, TypeVar, runtime_checkable
+from typing import Generic, Protocol, TypeVar
 
 Parameters = TypeVar("Parameters")
 
@@ -29,10 +28,6 @@ class ExecutionError(InferenceError):
 
 class ExecutionTimeout(ExecutionError):
     """Execution exceeded the configured deadline."""
-
-
-class ExecutionCancelled(ExecutionError):
-    """The requesting client stopped consuming inference."""
 
 
 @dataclass(frozen=True)
@@ -119,21 +114,6 @@ class InferenceResult:
     metadata: Mapping[str, object] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class InferencePreview:
-    """An immutable snapshot whose owner releases it after transmission."""
-
-    path: Path
-    metadata: Mapping[str, object]
-    release: Callable[[], None]
-
-
-@dataclass(frozen=True)
-class ExecutionControl:
-    cancelled: Event
-    poll: Callable[[], None]
-
-
 class ArtifactSource(Protocol):
     def resolve(self) -> ResolvedArtifact:
         """Capture one immutable version and return its complete local directory."""
@@ -144,25 +124,6 @@ class Executor(Protocol):
     def run(self, invocation: Invocation) -> ExecutionResult:
         """Execute, retrieve writable outputs, and finish execution cleanup."""
         ...
-
-
-@runtime_checkable
-class ObservableExecutor(Protocol):
-    def run_observed(self, invocation: Invocation, control: ExecutionControl) -> ExecutionResult:
-        """Poll request progress and stop isolated execution on cancellation."""
-        ...
-
-
-@runtime_checkable
-class StreamingWorkflow(Protocol[Parameters]):
-    def prepare_stream(
-        self,
-        request: InferenceRequest[Parameters],
-        artifact: ResolvedArtifact,
-        workspace: Path,
-    ) -> Invocation: ...
-
-    def read_preview(self, workspace: Path) -> InferencePreview | None: ...
 
 
 class InferenceWorkflow(Protocol[Parameters]):

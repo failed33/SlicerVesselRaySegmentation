@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import qt
 
@@ -26,15 +26,12 @@ MIB = 2**20
 class RequestFeedback:
     """Status line, activity bar, elapsed time and the discard action.
 
-    Transports report phases and byte counts only. Render measured transfer
-    progress or an indeterminate activity indicator. The owner supplies endpoint
-    check results independently of how the request is executed.
+    Render measured transfer progress or an indeterminate activity indicator.
     """
 
     def __init__(self, discard: Callable[[], None]) -> None:
         self.discard = discard
         self.started: float | None = None
-        self.last_check: tuple[bool, datetime] | None = None
         self.widget = qt.QWidget()
         layout = qt.QVBoxLayout(self.widget)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -42,7 +39,7 @@ class RequestFeedback:
         layout.addWidget(self.status)
         self.progress = qt.QProgressBar()
         self.progress.visible = False
-        self.progress.toolTip = "Shows request activity and measured upload progress."
+        self.progress.toolTip = "Shows request activity and measured progress."
         layout.addWidget(self.progress)
         self.detail = self._label("")
         self.detail.visible = False
@@ -64,7 +61,6 @@ class RequestFeedback:
 
     def begin(self, text: str) -> None:
         self.started = time.monotonic()
-        self.last_check = None
         self.discard_button.enabled = True
         self.detail.visible = False
         self.progress.visible = True
@@ -127,21 +123,8 @@ class RequestFeedback:
         )
 
     def _tick(self) -> None:
-        text = f"Elapsed {self.elapsed()}."
-        if self.last_check is not None:
-            reachable, at = self.last_check
-            clock = at.strftime("%H:%M:%S")
-            text += (
-                f" Endpoint responded at {clock}."
-                if reachable
-                else f" Endpoint check failed at {clock}. The request outcome is unknown."
-            )
-        self.detail.text = text
+        self.detail.text = f"Elapsed {self.elapsed()}."
         self.detail.visible = True
-
-    def checked(self, reachable: bool) -> None:
-        self.last_check = (reachable, datetime.now())
-        self._tick()
 
     def _reveal(self) -> None:
         """Scroll the module panel so a request started further down shows its feedback."""

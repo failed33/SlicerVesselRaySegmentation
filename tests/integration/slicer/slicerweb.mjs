@@ -137,7 +137,11 @@ json.dumps(test_installed_module(sysconfig.get_paths()["purelib"] + "/slicer_hom
       }
       throw new Error(`The final ModelO request did not reach ${kind}`);
     }
-    await page.exposeFunction("_workflowRequestStarted", () => waitForInference("inference-start"));
+    await page.exposeFunction("_workflowRequestStarted", async () => {
+      await waitForInference("inference-start");
+      await page.getByText("Waiting for response", { exact: true }).waitFor();
+      assert(await page.getByRole("button", { name: "Running ModelO inference...", exact: true }).isDisabled());
+    });
     await page.exposeFunction("_workflowReleaseRequest", async () => {
       await writeFile(path.join(output, "endpoint/inference-released"), "");
       await waitForInference("inference");

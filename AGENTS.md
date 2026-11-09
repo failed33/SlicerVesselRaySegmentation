@@ -32,16 +32,17 @@ the root tool environment intentionally has no application runtime dependencies.
   intentionally omits size and checksum comparisons. Download/extraction errors
   and launcher discovery still fail acceptance.
 
-- Inference feedback uses the native session and inference routes. Endpoint
-  checks establish reachability only, not model progress. Upload byte counts
-  include HTTPX's multipart framing; the session response confirms server receipt.
-  Keep transport callbacks as phase/measurement data; user-facing wording belongs
-  to the feedback view. Schedule checks with Qt timers and the existing request
-  controller rather than separate desktop/browser transport monitor loops.
-  The workflow panel owns probe scheduling and rejects late check results; the
-  feedback view only renders them. Desktop inference owns one context-managed
-  HTTPX client across discovery, upload/session lookup and inference. Pass that
-  client into the session owner instead of constructing another transport there.
+- Follow MONAI Label's Slicer extension: native image sessions, one native
+  inference request, then import the terminal result. Keep result-file cleanup
+  with Label's response background tasks. Do not introduce a separate streaming
+  protocol or poll `/info/` to infer worker state. Show pending-request activity
+  and measured transfer progress; neither establishes worker health.
+  Upload byte counts include HTTPX's multipart framing; the session response
+  confirms server receipt. Transport callbacks carry phase/measurement data;
+  user-facing wording belongs to the feedback view. The request controller owns
+  delivery and rejects discarded results. Desktop inference owns one context-managed
+  HTTPX client across discovery, upload/session lookup and inference.
+  Declare browser packages in `slicerweb-extension.json`; do not add another installer.
   Fetch exposes no upload-byte callbacks, and SlicerWeb's progress bar has no
   animated busy state, so its elapsed counter supplies activity feedback.
   SlicerWeb's QLabel interprets text containing angle brackets as HTML, and its

@@ -10,10 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from collections.abc import Callable
-from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Literal
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Annotated, Literal
 
 from model_o_inference.schemas import ModelOParameters
 from pydantic import BeforeValidator, TypeAdapter, model_validator
@@ -22,7 +21,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from monai_service.contracts import (
     FileArgument,
     FileBinding,
-    InferencePreview,
     InferenceRequest,
     InferenceResult,
     Invocation,
@@ -31,30 +29,9 @@ from monai_service.contracts import (
     TaskDefinition,
 )
 from monai_service.worker_io import (
-    PreviewPublisher,
     prepare_worker_files,
-    read_worker_preview,
     read_worker_result,
 )
-
-if TYPE_CHECKING:
-    import SimpleITK as sitk
-    from model_o_inference.preview import PatchProgress
-
-
-@dataclass(frozen=True)
-class _ModelOPreviews:
-    """Adapt cumulative model images to the worker's bounded preview output."""
-
-    publisher: PreviewPublisher
-
-    def on_progress(self, progress: PatchProgress, snapshot: Callable[[], sitk.Image]) -> None:
-        import SimpleITK as sitk
-
-        self.publisher.publish(
-            asdict(progress),
-            lambda path: sitk.WriteImage(snapshot(), str(path), useCompression=True),
-        )
 
 
 class ModelOSettings(BaseSettings):
@@ -121,25 +98,6 @@ class ModelOWorkflow:
         result = read_worker_result(workspace)
         return InferenceResult(result.path, {**result.metadata, "test_only": False})
 
-    def prepare_stream(
-        self,
-        request: InferenceRequest[ModelOParameters],
-        artifact: ResolvedArtifact,
-        workspace: Path,
-    ) -> Invocation:
-        invocation = self.prepare(request, artifact, workspace)
-        return replace(
-            invocation,
-            arguments=(
-                *invocation.arguments,
-                "--preview-directory",
-                FileArgument("output", PurePosixPath("previews")),
-            ),
-        )
-
-    def read_preview(self, workspace: Path) -> InferencePreview | None:
-        return read_worker_preview(workspace)
-
     def infer(
         self,
         request: InferenceRequest[ModelOParameters],
@@ -187,15 +145,11 @@ def main() -> None:
     parser.add_argument("--parameters", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--metadata", type=Path)
-    parser.add_argument("--preview-directory", type=Path)
     parser.add_argument("--queue-depth", type=int, choices=(1, 2, 4), default=1)
     arguments = parser.parse_args()
     parameters = ModelOParameters.model_validate_json(arguments.parameters.read_bytes())
     from model_o_inference.runtime import ModelOExecution, predict_model_o
 
-    observer = None
-    if arguments.preview_directory is not None:
-        observer = _ModelOPreviews(PreviewPublisher(arguments.preview_directory))
     metadata = predict_model_o(
         arguments.input,
         arguments.model,
@@ -204,7 +158,6 @@ def main() -> None:
         ModelOExecution(
             assets=arguments.assets,
             backend=arguments.backend,
-            observer=observer,
             queue_depth=arguments.queue_depth,
         ),
     )

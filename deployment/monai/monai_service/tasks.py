@@ -30,7 +30,6 @@ class LabelInferTask(InferTask, Generic[Parameters]):
             description=descriptor.description,
             config={
                 "input_profile": descriptor.input_profile,
-                "streaming": service.supports_streaming,
             },
         )
         self.service = service

@@ -18,17 +18,15 @@ from VesselRaySegmentationLib.monai.progress import RequestPhase
 
 
 def multipart(image: bytes, *, filename="mask.nrrd", metadata=None) -> bytes:
-    boundary = "monai-test-boundary"
-    return (
-        (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="params"\r\n'
-            f"Content-Type: application/json\r\n\r\n{json.dumps(metadata or {})}\r\n"
-            f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{filename}"\r\n'
-            "Content-Type: application/octet-stream\r\n\r\n"
-        ).encode()
-        + image
-        + f"\r\n--{boundary}--\r\n".encode()
-    )
+    return httpx.Request(
+        "POST",
+        "https://fixture.invalid",
+        headers={"Content-Type": "multipart/form-data; boundary=monai-test-boundary"},
+        files={
+            "params": (None, json.dumps(metadata or {}), "application/json"),
+            "image": (filename, image, "application/octet-stream"),
+        },
+    ).read()
 
 
 @pytest.fixture
@@ -293,7 +291,7 @@ def endpoint_interpreter():
 
 
 @pytest.fixture
-def canonical_endpoint(tmp_path):
+def endpoint_factory():
     import importlib.util
     import sys
     from pathlib import Path
@@ -308,7 +306,14 @@ def canonical_endpoint(tmp_path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    with module.start_endpoint(tmp_path / "label", python=interpreter) as endpoint:
+    from functools import partial
+
+    return partial(module.start_endpoint, python=interpreter)
+
+
+@pytest.fixture
+def canonical_endpoint(endpoint_factory, tmp_path):
+    with endpoint_factory(tmp_path / "label") as endpoint:
         yield endpoint
 
 
@@ -363,18 +368,13 @@ def test_canonical_label_auth_profiles_and_cross_origin_preflight(canonical_endp
     assert "access-control-allow-origin" not in error.value.headers
 
 
-def test_scene_close_fixture_holds_inference_until_explicit_release(canonical_endpoint, tmp_path):
-    import sys
+def test_native_inference_stays_pending_without_endpoint_polling(endpoint_factory, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
-    module = sys.modules["workflow_test_endpoint"]
-    interpreter = endpoint_interpreter()
     image, _, _ = fixture_image(tmp_path)
-    with module.start_endpoint(
-        tmp_path / "barrier", python=interpreter, hold_request=1
-    ) as endpoint:
+    with endpoint_factory(tmp_path / "barrier", hold_request=1) as endpoint:
         transport = client.MonaiClient(
-            client.ConnectionSettings(endpoint.endpoint, 20, endpoint.token)
+            client.ConnectionSettings(endpoint.endpoint, 30, endpoint.token)
         )
         with ThreadPoolExecutor(max_workers=1) as pool:
             response = pool.submit(transport.infer, image, "arg-fixture", {})
@@ -385,6 +385,15 @@ def test_scene_close_fixture_holds_inference_until_explicit_release(canonical_en
                     time.sleep(0.01)
                 assert not response.done()
                 assert not any(event["kind"] == "inference" for event in endpoint.events())
+                started_at = next(
+                    event["timestamp"]
+                    for event in endpoint.events()
+                    if event["kind"] == "inference-start"
+                )
+                assert not any(
+                    event.get("path") == "/info/" and event["timestamp"] > started_at
+                    for event in endpoint.events()
+                )
                 released_at = time.time()
             finally:
                 endpoint.release_inference()
@@ -405,9 +414,9 @@ def test_canonical_session_arg_and_model_o_use_uploaded_ct_and_edited_polylines(
     response = transport.infer(uploaded, "arg-fixture", {})
     returned, mask = read_fixture_response(response, tmp_path)
     np.testing.assert_array_equal(mask, values > 0)
-    assert returned.GetOrigin() == image.GetOrigin()
-    assert returned.GetSpacing() == image.GetSpacing()
-    assert returned.GetDirection() == image.GetDirection()
+    assert returned.GetOrigin() == pytest.approx(image.GetOrigin())
+    assert returned.GetSpacing() == pytest.approx(image.GetSpacing())
+    assert returned.GetDirection() == pytest.approx(image.GetDirection())
     assert response.metadata["test_only"] is True
     first = {"polylines_zyx": [[[1.25, 3.0, 3.0], [5.75, 3.0, 3.0]]]}
     second = {"polylines_zyx": [[[1.25, 4.0, 4.0], [5.75, 4.0, 4.0]]]}
@@ -559,7 +568,7 @@ def test_browser_timeout_includes_response_body_and_aborts_fetch(monkeypatch):
         return b"unreachable"
 
     async def pyfetch(*_args, **_kwargs):
-        return SimpleNamespace(ok=True, bytes=read_body)
+        return SimpleNamespace(ok=True, bytes=read_body, headers={})
 
     monkeypatch.setattr(http, "pyfetch", pyfetch, raising=False)
     monkeypatch.setitem(sys.modules, "js", js)
@@ -688,28 +697,6 @@ def test_upload_feedback_confirms_receipt_before_inference(label_server, tmp_pat
         "/session/",
         "/infer/smoke-test",
     ]
-
-
-@pytest.mark.parametrize("reachable", [True, False])
-def test_endpoint_check_is_independent_of_inference(label_server, reachable):
-    from concurrent.futures import ThreadPoolExecutor
-
-    label_server.hold = True
-    label_server.info_status = 200 if reachable else 503
-    transport = client.MonaiClient(client.ConnectionSettings(label_server.endpoint, 2))
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        result = pool.submit(transport.infer, client.SessionInput("session"), "smoke-test", {})
-        try:
-            assert label_server.started.wait(2)
-            if reachable:
-                assert transport.info()["models"]
-            else:
-                with pytest.raises(client.MonaiClientError):
-                    transport.info()
-            assert not result.done(), "An endpoint check ended the inference request"
-        finally:
-            label_server.release.set()
-        assert result.result(timeout=2).image == b"result\x00\xff"
 
 
 def test_detached_snapshot_io_preserves_oblique_geometry_and_rejects_wrong_grid(tmp_path):

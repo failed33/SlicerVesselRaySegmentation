@@ -5,6 +5,7 @@ set(MODULE_PYTHON_SCRIPTS
     VesselRaySegmentationLib/browser.py
     VesselRaySegmentationLib/centerlines.py
     VesselRaySegmentationLib/ui/__init__.py
+    VesselRaySegmentationLib/ui/background.py
     VesselRaySegmentationLib/ui/feedback.py
     VesselRaySegmentationLib/logic.py
     VesselRaySegmentationLib/monai/__init__.py

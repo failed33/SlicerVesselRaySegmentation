@@ -57,6 +57,12 @@ def test_automatic_centerlines() -> dict:
     curve, summary = VesselRaySegmentationLogic.extract_centerlines(segmentation, segment_id)
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
     lines = collect_polylines(hierarchy.GetItemByDataNode(curve), np.eye(4))
+    from VesselRaySegmentationLib.centerlines import _markup_nodes
+
+    for branch in _markup_nodes(hierarchy.GetItemByDataNode(curve)):
+        branch_lines = collect_polylines(hierarchy.GetItemByDataNode(branch), np.eye(4))
+        if branch_lines != lines:
+            raise AssertionError("Selecting a branch must submit the complete centerline group")
     coverage = float(np.ptp(np.concatenate([np.asarray(line)[:, 0] for line in lines])))
     if coverage < 25 or summary["failed_components"]:
         raise AssertionError(f"VMTK did not cover the straight tube: {coverage} mm, {summary}")
@@ -105,14 +111,12 @@ def _assert_idle(panel, outcome: str) -> None:
 
 
 async def _assert_waiting(panel) -> None:
-    """A held HTTP request keeps activity visible and reports real endpoint checks."""
+    """A pending native request keeps feedback visible and workflow controls locked."""
     feedback = panel.feedback
     await _pump_until(
         panel,
-        lambda: (
-            "Endpoint responded" in str(feedback.detail.text) and not feedback.detail.isHidden()
-        ),
-        "Held request showed no endpoint check",
+        lambda: "Waiting for response" in str(feedback.status.text),
+        "Held request showed no activity feedback",
     )
     status = str(feedback.status.text)
     assert not feedback.progress.isHidden() and feedback.progress.maximum == 0, status
@@ -218,8 +222,6 @@ async def test_hosted_workflow(
         assert second is not first, str(panel.feedback.status.text)
         assert int(_segment_mask(second, volume).sum()) == 2
         _assert_idle(panel, "Finished in")
-        # Check sooner than the production interval so the held request sees a check.
-        panel.check_timer.setInterval(200)
         panel.run_model_o()
         # Pump Qt so the deferred submission is sent, then check the held request's feedback.
         await _assert_waiting(panel)
@@ -247,7 +249,6 @@ async def test_hosted_workflow(
             "scene_closed_at": closed_at,
         }
     finally:
-        panel.check_timer.setInterval(15000)
         panel.logic.cleanup()
         panel.tasks.release_session()
         panel.token.text = ""

@@ -130,7 +130,7 @@ def _read_result(response: httpx.Response, tmp_path: Path) -> tuple[sitk.Image, 
 
 
 def test_routes_and_rbac_dependencies_are_retained(client: TestClient) -> None:
-    assert _route_inventory(client.app) == UPSTREAM_ROUTES | {("POST", "/infer/{model}/stream")}
+    assert _route_inventory(client.app) == UPSTREAM_ROUTES
     dependencies = {
         (tuple(sorted(route.methods)), route.path): tuple(
             dependency.call for dependency in route.dependant.dependencies
@@ -628,7 +628,7 @@ def test_registration_descriptors_are_advertised(client: TestClient, tmp_path: P
     assert models["arbitrary-polyline-id"]["config"]["input_profile"] == "polylines"
     assert models["arbitrary-image-id"]["labels"] == {"background": 0, "vessel": 1}
     assert models["arbitrary-image-id"]["title"] == ArgWorkflow().descriptor.title
-    assert _route_inventory(client.app) == UPSTREAM_ROUTES | {("POST", "/infer/{model}/stream")}
+    assert _route_inventory(client.app) == UPSTREAM_ROUTES
 
 
 def test_dicom_seg_is_deferred_before_artifact_or_execution(

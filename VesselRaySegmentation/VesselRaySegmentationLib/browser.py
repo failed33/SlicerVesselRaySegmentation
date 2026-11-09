@@ -10,11 +10,12 @@ from typing import Any
 from urllib.parse import quote
 
 from .monai.client import (
+    InferenceResponse,
     ModelDescriptor,
     MonaiClientError,
     Upload,
     _decode_info,
-    _decode_result,
+    decode_result,
 )
 from .monai.progress import ReportProgress, RequestPhase, RequestProgress, ignore_progress
 from .monai.submission import _read_result
@@ -74,7 +75,7 @@ class BrowserClient:
         self.connection = connection
         self.report: ReportProgress = ignore_progress
 
-    async def request(self, path: str, method: str = "GET", upload=None) -> tuple[str, bytes]:
+    async def request(self, path: str, method: str = "GET", upload=None):
         from js import AbortController
         from pyodide.http import pyfetch
 
@@ -87,29 +88,37 @@ class BrowserClient:
         controller = AbortController.new()
         options.update(headers=headers, signal=controller.signal)
 
-        async def receive():
-            response = await pyfetch(self.connection.endpoint.rstrip("/") + path, **options)
-            if upload is not None and response.ok:
-                self.report(RequestProgress(RequestPhase.RECEIVING))
-            return response, await response.bytes()
-
         try:
-            response, body = await asyncio.wait_for(receive(), self.connection.timeout_seconds)
-            if not response.ok:
-                raise MonaiClientError(
-                    f"MONAI Label request failed (HTTP {response.status})",
-                    status_code=response.status,
-                )
-            return response.headers.get("content-type", ""), body
+            async with asyncio.timeout(self.connection.timeout_seconds):
+                response = await pyfetch(self.connection.endpoint.rstrip("/") + path, **options)
+                if not response.ok:
+                    raise MonaiClientError(
+                        f"MONAI Label request failed (HTTP {response.status})",
+                        status_code=response.status,
+                    )
+                if upload is not None:
+                    self.report(RequestProgress(RequestPhase.RECEIVING))
+                return response.headers.get("content-type", ""), await response.bytes()
         except TimeoutError as error:
-            controller.abort()
-            raise MonaiClientError("MONAI Label request timed out") from error
+            raise MonaiClientError(
+                "MONAI Label request timed out; request outcome unknown"
+            ) from error
         except MonaiClientError:
             raise
         except Exception as error:
             raise MonaiClientError(
-                "Cannot reach MONAI Label. Check the URL, HTTPS and endpoint CORS policy."
+                "MONAI Label connection lost; request outcome unknown. "
+                "Check the URL, HTTPS and endpoint CORS policy."
             ) from error
+        finally:
+            controller.abort()
+
+    async def infer(self, model, session_id, parameters) -> InferenceResponse:
+        route = f"/infer/{quote(model, safe='')}?output=all&session_id=" + quote(
+            session_id, safe=""
+        )
+        kind, body = await self.request(route, "POST", Upload(parameters=parameters))
+        return decode_result(kind, body)
 
     async def info(self) -> dict[str, Any]:
         _content_type, body = await self.request("/info/")
@@ -183,14 +192,8 @@ class BrowserSession:
                 raise MonaiClientError("MONAI image session is closed")
             try:
                 report(RequestProgress(RequestPhase.WAITING))
-                kind, body = await self.client.request(
-                    f"/infer/{quote(request.model, safe='')}?output=all&session_id="
-                    + quote(session_id, safe=""),
-                    "POST",
-                    Upload(parameters=request.parameters),
-                )
+                response = await self.client.infer(request.model, session_id, request.parameters)
                 report(RequestProgress(RequestPhase.READING))
-                response = _decode_result(kind, body)
                 with TemporaryDirectory(prefix="vessel-result-") as temporary:
                     return _read_result(request, response, Path(temporary))
             except BaseException:

@@ -21,9 +21,8 @@ class RegisteredInferenceApp(MONAILabelApp):
             from vessel_deployment import from_env
 
             conf = {**conf, "service_settings": from_env()}
+        from label_inference.routes import configure_routes
         from monailabel.app import app
-
-        from monai_service.native_api import configure_routes
 
         configure_routes(app)
         service_settings = cast(ServiceSettings, conf["service_settings"])

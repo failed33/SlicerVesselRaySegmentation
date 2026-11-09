@@ -3,11 +3,11 @@
 from pathlib import Path
 
 from fastapi import FastAPI
+from label_inference.routes import configure_routes
 from monailabel.config import settings
 from monailabel.interfaces.utils.app import clear_cache
 
 from monai_service.config import ServiceSettings
-from monai_service.native_api import configure_routes
 
 
 def create_app(service_settings: ServiceSettings) -> FastAPI:

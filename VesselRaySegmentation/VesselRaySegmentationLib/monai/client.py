@@ -122,7 +122,8 @@ def _image_query(image: Path | SessionInput) -> dict[str, str]:
     return {"session_id": image.session_id} if isinstance(image, SessionInput) else {}
 
 
-def _decode_result(content_type: str, body: bytes) -> InferenceResponse:
+def decode_result(content_type: str, body: bytes) -> InferenceResponse:
+    """Decode the ordinary, non-streaming native Label response using MIME."""
     message = BytesParser(policy=policy.default).parsebytes(
         f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii") + body
     )
@@ -221,21 +222,24 @@ class MonaiClient:
                     )
                 response = transport.send(request, stream=True)
                 resources.callback(response.close)
+                if response.status_code >= 300:
+                    message = _http_error_message(response.status_code, response.read()[:8192])
+                    token = self.connection.bearer_token
+                    raise MonaiClientError(
+                        message.replace(token, "[redacted]") if token else message,
+                        status_code=response.status_code,
+                    )
                 if upload is not None:
                     self.report(RequestProgress(RequestPhase.RECEIVING))
-                body = response.read()
-            if response.status_code >= 300:
-                message = _http_error_message(response.status_code, body[:8192])
-                token = self.connection.bearer_token
-                raise MonaiClientError(
-                    message.replace(token, "[redacted]") if token else message,
-                    status_code=response.status_code,
-                )
-            return response.headers.get("Content-Type", ""), body
+                return response.headers.get("Content-Type", ""), response.read()
         except httpx.TimeoutException as error:
-            raise MonaiClientError("MONAI Label request timed out") from error
+            raise MonaiClientError(
+                "MONAI Label request timed out; request outcome unknown"
+            ) from error
         except httpx.RequestError as error:
-            raise MonaiClientError("Cannot reach MONAI Label: " + str(error)) from error
+            raise MonaiClientError(
+                "MONAI Label connection lost; request outcome unknown: " + str(error)
+            ) from error
         except OSError as error:
             raise MonaiClientError("MONAI Label connection failed: " + str(error)) from error
 
@@ -280,15 +284,20 @@ class MonaiClient:
                 raise
 
     def infer(
-        self, path: Path | SessionInput, model: str, parameters: dict[str, Any]
+        self,
+        path: Path | SessionInput,
+        model: str,
+        parameters: dict[str, Any],
     ) -> InferenceResponse:
-        query = {"output": "all", **_image_query(path)}
-        route = f"/infer/{quote(model, safe='')}?{urlencode(query)}"
+        query = {"output": "all"}
+        query.update(_image_query(path))
+        route = f"/infer/{quote(model, safe='')}"
+        route += "?" + urlencode(query)
         upload = Upload(None if isinstance(path, SessionInput) else path, parameters)
         self.report(RequestProgress(RequestPhase.WAITING))
         response_type, response_body = self._open(route, "POST", upload)
         self.report(RequestProgress(RequestPhase.READING))
-        return _decode_result(response_type, response_body)
+        return decode_result(response_type, response_body)
 
 
 def _http_error_message(status: int, body: bytes) -> str:

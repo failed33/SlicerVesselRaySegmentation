@@ -26,7 +26,7 @@ try:
         from endpoint import start_endpoint
 
         with start_endpoint(
-            report.parent / "endpoint", python=Path(endpoint_python), hold_request=4
+            report.parent / f"{report.stem}-endpoint", python=Path(endpoint_python), hold_request=4
         ) as endpoint:
 
             async def wait_for_event(kind):

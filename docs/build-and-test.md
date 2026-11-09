@@ -47,6 +47,9 @@ the platform packages when the extension is submitted. The retired VPT C++ appli
   pending response and reject stale result imports. Browser requests cross the
   real fetch/CORS boundary. Endpoint dependencies live in a separate test
   environment and are not installed in Slicer or Pyodide.
+  The synthetic tasks run through the production process executor and native
+  inference route. A server-side barrier holds completion while the test checks
+  request activity and locked controls. Playwright also checks that feedback in the DOM.
 - Automatic VMTK extraction is checked when ExtractCenterline is installed,
   including endpoint coverage. Otherwise the test verifies an explicit unavailable
   state; manual/imported editable Markups remain supported. SlicerWeb currently
@@ -224,6 +227,14 @@ component count or minimum physical volume and preserves the raw ARG segmentatio
 Trimming opens the host's Segment Editor on the selected cleanup segment.
 
 Pure geometry/transport tests live in `VesselRaySegmentation/Testing/Python`.
+Native response decoding is checked there with binary payloads and malformed
+responses. Real socket tests hold inference behind a server barrier and verify
+that the request stays pending without endpoint polling. Service tests cover
+terminal errors, response cleanup and worker cleanup. Keep these checks at their
+owning seams rather than repeating every failure scenario in the GUI matrix.
+MIME fixtures use HTTPX's encoder. Event validation and ordering tests consume
+typed events without HTTP or Qt; the HTTP test holds the real worker behind an
+explicit release barrier instead of asserting response timing.
 Run them with the installed Label test environment to include real HTTP tests:
 
 ```sh

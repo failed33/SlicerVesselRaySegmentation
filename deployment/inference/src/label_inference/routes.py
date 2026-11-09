@@ -38,6 +38,7 @@ class _CleanupResponse(Response):
         try:
             await self.native_response(scope, receive, send)
         finally:
+            # FIXME: Class member `_CleanupResponse.background` overrides parent class `Response` in an inconsistent manner `_CleanupResponse.background` has type `None`, which is not consistent with `BackgroundTask | None` in `Response.background` (the type of read-write attributes cannot be changed). Pyreflybad-override-mutable-attribute
             cleanup, self.background = self.background, None
             if cleanup is not None:
                 with anyio.CancelScope(shield=True):
@@ -53,8 +54,7 @@ class InferenceFormRoute(APIRoute):
             # normal streaming/spooling and close on every handler outcome.
             async with request.form(max_part_size=request.app.state.label_infer_max_part_size):
                 response = await native_handler(request)
-            # The preview response already owns its producer and file cleanup.
-            return _CleanupResponse(response) if self.endpoint is api_run_inference else response
+            return _CleanupResponse(response)
 
         return parse_form
 
@@ -113,7 +113,8 @@ def _validate_datastore_image(instance: MONAILabelApp, image_id: str) -> None:
         raise HTTPException(status_code=404, detail="Datastore image not found")
     if Path(image_id).exists():
         raise HTTPException(
-            status_code=422, detail="Image identifier collides with a server filesystem path"
+            status_code=422,
+            detail="Image identifier collides with a server filesystem path",
         )
 
 
@@ -135,8 +136,10 @@ def _run_inference(values: dict[str, Any]) -> Any:
     values.pop("user", None)
     validate_parameters(values.get("params") or "{}")
     instance = app_instance()
+    # FIXME: Object of class `object` has no attribute `info`
     if values["model"] not in instance.info()["models"]:
         raise HTTPException(status_code=404, detail=f"Unknown inference model: {values['model']}")
+    # FIXME: Argument `object | Any` is not assignable to parameter `instance` with type `MONAILabelApp` in function `_validate_input`
     _validate_input(instance, values)
     if values.get("output") == "dicom_seg":
         raise HTTPException(status_code=501, detail="Not yet implemented")

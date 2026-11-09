@@ -10,7 +10,7 @@ import slicer
 
 from . import scene
 from .monai.client import ConnectionSettings
-from .monai.progress import RequestPhase, RequestProgress
+from .monai.progress import RequestProgress
 from .tasks import TaskController
 from .ui.feedback import RequestFeedback
 
@@ -23,12 +23,6 @@ class WorkflowPanel:
     def __init__(self, layout, logic) -> None:
         self.logic = logic
         self.tasks = TaskController()
-        # A separate controller checks the endpoint while the request controller waits.
-        self.probe = TaskController()
-        self.check_timer = qt.QTimer()
-        self.check_timer.setInterval(15000)
-        self.check_timer.connect("timeout()", self._check_endpoint)
-        self.check_generation = 0
         self.pending = False
         self.running_button: tuple[Any, str] | None = None
         self.models = {}
@@ -152,9 +146,11 @@ class WorkflowPanel:
     def _setup_model_o(self, layout) -> None:
         fields = self._group(layout, "5. ModelO inference")
         self.centerline = self._node(
-            fields, "Edited centerlines:", ["vtkMRMLMarkupsCurveNode", "vtkMRMLMarkupsLineNode"]
+            fields, "Centerline group:", ["vtkMRMLMarkupsCurveNode", "vtkMRMLMarkupsLineNode"]
         )
-        self.centerline.toolTip = "Select the root curve to include all nested branch curves."
+        self.centerline.toolTip = (
+            "Select the centerline group or any of its branches. ModelO uses the entire group."
+        )
         self.model_o_model = qt.QComboBox()
         fields.addRow("ModelO model:", self.model_o_model)
         self.controls.append(self.model_o_model)
@@ -177,7 +173,6 @@ class WorkflowPanel:
         self.feedback.begin(text)
 
     def _end(self, text: str) -> None:
-        self._stop_checks()
         self.pending = False
         for control in self.controls:
             control.enabled = True
@@ -188,40 +183,10 @@ class WorkflowPanel:
         self.feedback.finish(text)
 
     def _progress(self, update: RequestProgress) -> None:
-        if update.phase is RequestPhase.WAITING:
-            if not self.check_timer.active:
-                self.check_timer.start()
-        else:
-            self._stop_checks()
         self.feedback.show(update)
 
-    def _stop_checks(self) -> None:
-        self.check_generation += 1
-        self.check_timer.stop()
-        self.probe.cancel()
-
     def _discard(self) -> None:
-        self._stop_checks()
         self.tasks.cancel()
-
-    def _check_endpoint(self) -> None:
-        if (
-            not self.pending
-            or not self.check_timer.active
-            or self.probe.busy
-            or self.probe.disposed
-        ):
-            return  # The previous check has not settled; skip this interval.
-        generation = self.check_generation
-        self.probe.check_endpoint(
-            self.connection(),
-            lambda _info: self._endpoint_checked(generation, True),
-            lambda _error: self._endpoint_checked(generation, False),
-        )
-
-    def _endpoint_checked(self, generation: int, reachable: bool) -> None:
-        if self.pending and self.check_timer.active and generation == self.check_generation:
-            self.feedback.checked(reachable)
 
     def failed(self, error) -> None:
         self._end(str(error))
@@ -296,7 +261,6 @@ class WorkflowPanel:
         )
 
     def _inference_ready(self, result) -> None:
-        self._stop_checks()
         self.feedback.step("Importing result")
         qt.QTimer.singleShot(ACKNOWLEDGE_DELAY_MS, lambda: self._import_result(result))
 
@@ -355,10 +319,8 @@ class WorkflowPanel:
 
     def cleanup(self) -> None:
         slicer.mrmlScene.RemoveObserver(self.scene_observer)
-        self._stop_checks()
         self.feedback.stop()
         self.tasks.dispose()
-        self.probe.dispose()
         self.logic.cleanup()
         self.token.text = ""
         if self.tasks.browser:
