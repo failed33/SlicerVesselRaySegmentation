@@ -561,6 +561,30 @@ present:
 python -m unittest discover -s tests/integration/runtime -p test_model_p_operators.py -v
 ```
 
+A session that ONNX Runtime rejects keeps its partially created native session alive
+in the exception's traceback; released after the Dawn host and provider library are
+gone, it crashed the process. `dawn_ort.GpuSession` and
+`cuda_ort.session.create_cuda_session` therefore raise plain `RuntimeError`s that
+hold no native object. `packages/vessel-gpu/tests/test_native_session_errors.py`
+keeps such an error past device teardown in a subprocess and requires a clean exit.
+
+`tests/integration/runtime/test_model_p_runtime.py` runs whole ModelP requests
+without a trained model. `model_p_bundle.py` writes a synthetic bundle with
+deterministic weights that satisfies the serving contract, including the safe-sink
+partial scatter, and a CPU reference built only from the public NumPy specifications
+(`plan_tiles`, `crop_context`, `build_atlas`, `sample_atlas`,
+`reference_patch_inputs`, `merge_partials`) and the three graphs on the CPU provider.
+Its decoder maps occupied voxels to logits above 0.25 and empty ones below -0.25, so
+masks compare exactly while the logits carry every numerical step. The request has
+three patches near the CT faces, 48-ray chunks with padded last chunks and 8-voxel
+tile cores. CPU checks prove that the rays graph deposits as `deposit` specifies and
+that the reference does not depend on ray chunk or tile core. On Dawn and CUDA,
+`predict_model_p_image` must reproduce the merged mask exactly and every patch's
+logits within `rtol=atol=1e-5`; Metal measured at most 1.8e-6. Device doubles in
+`packages/vessel-inference/tests/test_model_p_runtime.py` check chunk order, tile
+encoding, progress, cancellation and resource release on failure and abandonment.
+Realistic chunk sizes and tile cores need a large-memory GPU host.
+
 `tests/integration/runtime/fixtures.py` generates the existing shared ORT cases
 and `model_o/` fixtures from `ray_patch_inference.inputs.reference_patch_inputs`,
 the NumPy specification of the kernel. It reuses the SciPy raw sampler and the
