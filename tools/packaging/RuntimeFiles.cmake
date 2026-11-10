@@ -1,11 +1,13 @@
 # Optional compiled runtime payloads, shared by SDK and scripted CI packaging.
-if(VRS_INFERENCE_WHEEL)
+if(VRS_INFERENCE_WHEELS)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_inference_staging "${CMAKE_CURRENT_BINARY_DIR}/inference-package")
   file(REMOVE_RECURSE "${_inference_staging}")
-  execute_process(
-    COMMAND "${Python3_EXECUTABLE}" -m zipfile -e "${VRS_INFERENCE_WHEEL}"
-            "${_inference_staging}" COMMAND_ERROR_IS_FATAL ANY)
+  foreach(_wheel IN LISTS VRS_INFERENCE_WHEELS)
+    execute_process(
+      COMMAND "${Python3_EXECUTABLE}" -m zipfile -e "${_wheel}" "${_inference_staging}"
+              COMMAND_ERROR_IS_FATAL ANY)
+  endforeach()
   install(
     DIRECTORY "${_inference_staging}/"
     DESTINATION "${module_destination}"

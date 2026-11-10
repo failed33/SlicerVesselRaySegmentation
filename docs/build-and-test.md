@@ -271,7 +271,7 @@ release gates. Scripted packaging does not establish a catalog-ready SDK build.
 ## Backend validation
 
 `backend-ci.yml` runs independently from the stable/nightly/SlicerWeb application checks.
-It builds wheel and source distributions for both production packages using uv
+It builds wheel and source distributions for all workspace distributions using uv
 0.12.23. A fresh dependency environment comes from the workspace lockfile; built
 wheels replace source-built packages before acceptance. `python -I` and package
 origin assertions reject accidental source imports. Tests start the installed
@@ -322,11 +322,12 @@ parity, clinical accuracy, the complete workflow or a catalog-ready SDK release.
 Build a desktop package after compiling and bundling native assets:
 
 ```sh
+uv build packages/vessel-rays --out-dir build/backend/dist
 uv build packages/vessel-inference --out-dir build/backend/dist
 python tools/packaging/bundle_desktop.py --native-archive build/backend/native/dawn-ort-linux-x86_64.zip \
-  --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
+  --wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
 python tools/packaging/build_scripted.py --slicer-version 5.10 \
-  --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl \
+  --inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl \
   --desktop-runtime build/desktop-runtime/desktop-linux-x86_64 --output build/desktop-package
 build/desktop-runtime/desktop-linux-x86_64/python/bin/python3 tests/integration/runtime/fixtures.py --output build/runtime-fixtures
 ```
@@ -337,8 +338,8 @@ Software-only hosts also need `VRS_RUNTIME_ALLOW_SOFTWARE=1` and
 directory for the current platform; use the downloaded Slicer's reported version.
 
 For browser acceptance, build the [WASM component](../packages/vessel-inference/wasm/README.md),
-then add `--inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl`
-and `--wasm-runtime build/wasm/dist` to the scripted packaging command above.
+then add both `--inference-wheel` arguments and `--wasm-runtime build/wasm/dist`
+to the scripted packaging command above.
 After creating the SlicerWeb wheel and building its web app, invoke:
 
 ```sh

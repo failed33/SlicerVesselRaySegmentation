@@ -50,6 +50,7 @@ members = [
     "monai-label-service",
     "slicer-vessel-ray-segmentation-dev",
     "vessel-inference",
+    "vessel-rays",
 ]
 constraints = [
     { name = "scikit-image", specifier = "==0.26.0" },
@@ -3098,29 +3099,24 @@ wheels = [
 name = "vessel-inference"
 version = "0.1.0"
 source = { editable = "packages/vessel-inference" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "vessel-rays" },
+]
 
 [package.optional-dependencies]
 arg = [
-    { name = "numpy" },
     { name = "onnxruntime" },
     { name = "scikit-image" },
-    { name = "scipy" },
     { name = "simpleitk" },
 ]
 arg-support = [
-    { name = "numpy" },
     { name = "scikit-image" },
-    { name = "scipy" },
     { name = "simpleitk" },
 ]
 dawn = [
-    { name = "numpy" },
     { name = "onnxruntime" },
-]
-jit-sampling = [
-    { name = "numba" },
-    { name = "numpy" },
-    { name = "scipy" },
 ]
 label = [
     { name = "fastapi" },
@@ -3129,23 +3125,15 @@ label = [
     { name = "pydicom" },
 ]
 model-o = [
-    { name = "numpy" },
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "pydantic" },
-    { name = "scipy" },
     { name = "simpleitk" },
 ]
 model-o-support = [
-    { name = "numpy" },
     { name = "onnx" },
     { name = "pydantic" },
-    { name = "scipy" },
     { name = "simpleitk" },
-]
-numerical = [
-    { name = "numpy" },
-    { name = "scipy" },
 ]
 registry = [
     { name = "filelock" },
@@ -3153,12 +3141,6 @@ registry = [
 ]
 schemas = [
     { name = "pydantic" },
-]
-torch-sampling = [
-    { name = "numpy" },
-    { name = "scipy" },
-    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
 ]
 
 [package.dev-dependencies]
@@ -3169,11 +3151,9 @@ native = [
     { name = "libclang" },
 ]
 test = [
-    { name = "numpy" },
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "pytest" },
-    { name = "scipy" },
 ]
 
 [package.metadata]
@@ -3182,9 +3162,7 @@ requires-dist = [
     { name = "filelock", marker = "extra == 'registry'", specifier = ">=4,<5" },
     { name = "mlflow-skinny", marker = "extra == 'registry'", specifier = ">=3.16,<4" },
     { name = "monailabel", marker = "extra == 'label'", specifier = "==0.8.5" },
-    { name = "numba", marker = "extra == 'jit-sampling'", specifier = "==0.68.1" },
-    { name = "numpy", marker = "extra == 'dawn'", specifier = ">=1.26,<3" },
-    { name = "numpy", marker = "extra == 'numerical'", specifier = ">=1.26,<3" },
+    { name = "numpy", specifier = ">=1.26,<3" },
     { name = "onnx", marker = "extra == 'model-o-support'", specifier = ">=1.23,<2" },
     { name = "onnxruntime", marker = "extra == 'arg'", specifier = "==1.30.0" },
     { name = "onnxruntime", marker = "extra == 'dawn'", specifier = "==1.30.0" },
@@ -3192,18 +3170,15 @@ requires-dist = [
     { name = "pydantic", marker = "extra == 'schemas'", specifier = ">=2.13,<3" },
     { name = "pydicom", marker = "extra == 'label'", specifier = ">=2.4,<3" },
     { name = "scikit-image", marker = "extra == 'arg-support'", specifier = ">=0.26,<1" },
-    { name = "scipy", marker = "extra == 'numerical'", specifier = ">=1.13,<2" },
+    { name = "scipy", specifier = ">=1.13,<2" },
     { name = "simpleitk", marker = "extra == 'arg-support'", specifier = ">=2.5,<3" },
     { name = "simpleitk", marker = "extra == 'model-o-support'", specifier = ">=2.5,<3" },
-    { name = "torch", marker = "extra == 'torch-sampling'", specifier = ">=2.6" },
     { name = "vessel-inference", extras = ["arg-support"], marker = "extra == 'arg'" },
     { name = "vessel-inference", extras = ["dawn", "model-o-support"], marker = "extra == 'model-o'" },
-    { name = "vessel-inference", extras = ["numerical"], marker = "extra == 'arg-support'" },
-    { name = "vessel-inference", extras = ["numerical"], marker = "extra == 'jit-sampling'" },
-    { name = "vessel-inference", extras = ["numerical"], marker = "extra == 'torch-sampling'" },
-    { name = "vessel-inference", extras = ["numerical", "schemas"], marker = "extra == 'model-o-support'" },
+    { name = "vessel-inference", extras = ["schemas"], marker = "extra == 'model-o-support'" },
+    { name = "vessel-rays", editable = "packages/vessel-rays" },
 ]
-provides-extras = ["numerical", "torch-sampling", "jit-sampling", "dawn", "arg-support", "arg", "model-o-support", "model-o", "registry", "schemas", "label"]
+provides-extras = ["dawn", "arg-support", "arg", "model-o-support", "model-o", "registry", "schemas", "label"]
 
 [package.metadata.requires-dev]
 native = [
@@ -3213,12 +3188,45 @@ native = [
     { name = "libclang", specifier = "==18.1.1" },
 ]
 test = [
-    { name = "numpy", specifier = ">=1.26,<3" },
     { name = "onnx", specifier = ">=1.23,<2" },
     { name = "onnxruntime", specifier = "==1.30.0" },
     { name = "pytest", specifier = ">=8" },
-    { name = "scipy", specifier = ">=1.13,<2" },
 ]
+
+[[package]]
+name = "vessel-rays"
+version = "0.1.0"
+source = { editable = "packages/vessel-rays" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
+
+[package.optional-dependencies]
+numba = [
+    { name = "numba" },
+]
+torch = [
+    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
+]
+
+[package.dev-dependencies]
+test = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numba", marker = "extra == 'numba'", specifier = "==0.68.1" },
+    { name = "numpy", specifier = ">=1.26,<3" },
+    { name = "scipy", specifier = ">=1.13,<2" },
+    { name = "torch", marker = "extra == 'torch'", specifier = ">=2.6" },
+]
+provides-extras = ["torch", "numba"]
+
+[package.metadata.requires-dev]
+test = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "waitress"

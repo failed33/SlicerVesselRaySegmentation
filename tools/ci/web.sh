@@ -15,7 +15,7 @@ if [[ "$mode" == runtime ]]; then
   uv sync --frozen --package vessel-inference --group test
   .venv/bin/python tests/integration/runtime/fixtures.py --output build/runtime-fixtures
   UV_PROJECT_ENVIRONMENT="$PWD/build/workflow-endpoint" uv sync --frozen --package monai-label-service --group dev
-  package_args+=(--inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --wasm-runtime build/wasm/dist)
+  package_args+=(--inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --wasm-runtime build/wasm/dist)
   test_args+=(--fixtures build/runtime-fixtures --allow-software --endpoint-python build/workflow-endpoint/bin/python)
 elif [[ "$mode" != scripted ]]; then
   echo "Unknown browser acceptance mode: $mode" >&2; exit 2

@@ -180,6 +180,7 @@ jobs:
           retention-days: 1
           path: |
             build/desktop-runtime.tar.gz
+            build/backend/dist/vessel_rays-*.whl
             build/backend/dist/vessel_inference-*.whl
       - name: Keep the native bundle and test evidence
         if: always()
@@ -239,6 +240,7 @@ jobs:
           path: |
             build/wasm/dist/
             build/wasm/build.log
+            build/backend/dist/vessel_rays-*.whl
             build/backend/dist/vessel_inference-*.whl
     env:
       UV_CACHE_DIR: ${{ github.workspace }}/build/cache/uv

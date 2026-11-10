@@ -21,8 +21,9 @@ def run(command: list[str]) -> str:
     return subprocess.check_output(command, text=True)
 
 
-def bundle(native: Path, wheel: Path, output: Path, uv: str) -> Path:
-    native, wheel, output = native.resolve(), wheel.resolve(), output.resolve()
+def bundle(native: Path, wheels: list[Path], output: Path, uv: str) -> Path:
+    native, output = native.resolve(), output.resolve()
+    wheels = [wheel.resolve() for wheel in wheels]
     workspace = Path(__file__).resolve().parents[2]
     if run([uv, "--version"]).split()[1] != UV_VERSION:
         raise ValueError(f"Desktop packaging requires uv {UV_VERSION}")
@@ -42,7 +43,7 @@ def bundle(native: Path, wheel: Path, output: Path, uv: str) -> Path:
             "--extra",
             "model-o",
             "--no-default-groups",
-            "--no-emit-project",
+            "--no-emit-workspace",
             "--output-file",
             str(requirements),
         ],
@@ -101,7 +102,7 @@ def bundle(native: Path, wheel: Path, output: Path, uv: str) -> Path:
             "--system",
             "--break-system-packages",
             "--no-deps",
-            str(wheel),
+            *map(str, wheels),
         ],
         check=True,
     )
@@ -145,7 +146,9 @@ print(json.dumps({'python': sys.version.split()[0], 'onnxruntime': onnxruntime._
         "architecture": platform.machine().lower(),
         "uv": UV_VERSION,
         "python_executable": executable.relative_to(staging).as_posix(),
-        "inference_wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
+        "wheel_sha256": {
+            wheel.name: hashlib.sha256(wheel.read_bytes()).hexdigest() for wheel in wheels
+        },
         "lock_sha256": hashlib.sha256((workspace / "uv.lock").read_bytes()).hexdigest(),
         "native_manifest": native_manifest,
         **metadata,
@@ -171,7 +174,7 @@ print(json.dumps({'python': sys.version.split()[0], 'onnxruntime': onnxruntime._
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-archive", type=Path, required=True)
-    parser.add_argument("--wheel", type=Path, required=True)
+    parser.add_argument("--wheel", type=Path, action="append", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--uv", default="uv")
     args = parser.parse_args()

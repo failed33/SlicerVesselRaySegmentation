@@ -17,6 +17,7 @@ The rest is AI generated slop, as I haven't cleaned it up.
 | Path | Contents |
 | --- | --- |
 | `VesselRaySegmentation/` | Production Slicer workflow and scene/client helpers |
+| `packages/vessel-rays/` | Installable ray lattice and CT profile sampling library |
 | `packages/vessel-inference/` | Installable ARG/ModelO runtime and pinned native build |
 | `deployment/monai/` | MONAI Label service, worker images and service tests |
 | `tools/packaging/` | Scripted archive, SlicerWeb wheel and native bundle builders |
@@ -72,7 +73,7 @@ reused. Both hosts run shared Python preparation and deterministic GPU fixtures;
 the browser selects its own WebGPU implementation. These jobs use standard public
 GitHub-hosted runners and explicitly identify software GPU adapters.
 
-See [inference packaging](packages/vessel-inference/README.md) and
+See [ray library](packages/vessel-rays/README.md), [inference packaging](packages/vessel-inference/README.md) and
 [MONAI service packaging](deployment/monai/README.md) for build and run commands.
 The extension archive, server containers, Python wheels and native asset ZIP are
 separate deliverables. The desktop archive carries its private dependencies;
@@ -81,7 +82,8 @@ code remains Python. Typed Slang generates the packaged WGSL and reflection;
 ONNX graph preparation lowers normalization to centered axiswise FP32 standard
 operations without a Torch dependency in the application.
 
-`deployment/migration-source.json` records the selected initial source snapshot.
+`deployment/migration-source.json` records the selected initial source snapshot
+with its paths in the source repository at that commit.
 Research and private deployment files remain in the internal repository. The
 synthetic fixture validates packaging and transport, not trained-model quality.
 Physical GPU, full workflow and extension-installation checks remain release gates.

@@ -6,17 +6,14 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE.txt"]
 requires-python = ">=3.12,<3.15"
-dependencies = []
+# Shared array preparation also runs in SlicerWeb; native/server extras are separate.
+dependencies = ["vessel-rays", "numpy>=1.26,<3", "scipy>=1.13,<2"]
 
 [project.optional-dependencies]
-# Shared array preparation also runs in SlicerWeb; native/server extras are separate.
-numerical = ["numpy>=1.26,<3", "scipy>=1.13,<2"]
-torch-sampling = ["vessel-inference[numerical]", "torch>=2.6"]
-jit-sampling = ["vessel-inference[numerical]", "numba==0.68.1"]
-dawn = ["numpy>=1.26,<3", "onnxruntime==1.30.0"]
-arg-support = ["vessel-inference[numerical]", "scikit-image>=0.26,<1", "SimpleITK>=2.5,<3"]
+dawn = ["onnxruntime==1.30.0"]
+arg-support = ["scikit-image>=0.26,<1", "SimpleITK>=2.5,<3"]
 arg = ["vessel-inference[arg-support]", "onnxruntime==1.30.0"]
-model-o-support = ["vessel-inference[numerical,schemas]", "SimpleITK>=2.5,<3", "onnx>=1.23,<2"]
+model-o-support = ["vessel-inference[schemas]", "SimpleITK>=2.5,<3", "onnx>=1.23,<2"]
 model-o = ["vessel-inference[dawn,model-o-support]"]
 registry = ["mlflow-skinny>=3.16,<4", "filelock>=4,<5"]
 schemas = ["pydantic>=2.13,<3"]
@@ -27,7 +24,7 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/vessel_rays", "src/dawn_ort", "src/cuda_ort", "src/arg_inference", "src/model_o_inference", "src/model_artifacts", "src/label_inference"]
+packages = ["src/dawn_ort", "src/cuda_ort", "src/arg_inference", "src/model_o_inference", "src/model_artifacts", "src/label_inference"]
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/README.md", "/LICENSE.txt", "/pyproject.toml"]
@@ -39,7 +36,10 @@ native = [
   "ctypeslib2==2.4.0",
   "libclang==18.1.1",
 ]
-test = ["numpy>=1.26,<3", "scipy>=1.13,<2", "onnxruntime==1.30.0", "onnx>=1.23,<2", "pytest>=8"]
+test = ["onnxruntime==1.30.0", "onnx>=1.23,<2", "pytest>=8"]
+
+[tool.uv.sources]
+vessel-rays = { workspace = true }
 
 [tool.pyrefly]
 python-version = "3.12"

@@ -69,7 +69,7 @@ def check_numerical_profile(application: Path) -> dict[str, object]:
         "profile": "numerical",
         "versions": {
             name: importlib.metadata.version(name)
-            for name in ("vessel-inference", "numpy", "scipy")
+            for name in ("vessel-rays", "vessel-inference", "numpy", "scipy")
         },
         "source_imports": False,
         "module_paths": locations,

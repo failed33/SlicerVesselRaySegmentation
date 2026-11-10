@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 uv sync --frozen --package vessel-inference --group native --group test
-.venv/bin/python -m pytest -q packages/vessel-inference/tests --junitxml=build/backend/inference-tests.xml
+.venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-inference/tests --junitxml=build/backend/inference-tests.xml
 
 # Compile the pinned host bridge and patched provider
 cmake -S packages/vessel-inference/native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -22,9 +22,10 @@ require_software_adapter build/backend/native/report.json
 
 
 # Bundle the isolated desktop Python runtime
+uv build packages/vessel-rays --out-dir build/backend/dist
 uv build packages/vessel-inference --out-dir build/backend/dist
 python tools/packaging/bundle_desktop.py --native-archive build/backend/native/dawn-ort-linux-x86_64.zip \
-  --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
+  --wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
 tar -czf build/desktop-runtime.tar.gz -C build/desktop-runtime/desktop-linux-x86_64 .
 
 
