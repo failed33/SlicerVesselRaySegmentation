@@ -518,19 +518,26 @@ physical prefix, and its patch indices to equal the raw voxel indices mapped int
 the patch with -1 off the patch or beyond the prefix, bit for bit. Capacity padding
 rays stay all-invalid with index -1.
 
-ModelP adds two kernels in `model_p_inference/webgpu/` and chunked ray input. The
+ModelP adds four kernels in `model_p_inference/webgpu/` and chunked ray input. The
 patch kernel's `rayStart` lets one geometry upload serve every ray chunk: output row
 `i` holds geometry row `rayStart + i`, and dispatching only the chunk's rays leaves
-`ct_patch` untouched. `context_crop.slang` crops the resident CT into `ct_context`
-with edge replication and HU / 1000 and writes the patch-frame context origin;
-`model_p_inference.context.crop_context` is its specification.
+`ct_patch` untouched. The CT context is encoded once per request in stride-aligned
+tiles that `model_p_inference.tiles.plan_tiles` selects from the rays' extents.
+`context_crop.slang` crops one tile input from the resident CT into `ct_context`
+with edge replication and HU / 1000; `model_p_inference.context.crop_context` is
+its specification. `store_core.slang` copies the kept core of one encoder level into
+the tile's atlas slot, and `sample_context.slang` samples the three atlas levels at
+a ray chunk's Q16 sample positions with `grid_sample` trilinear, zero-padding
+semantics into `context_features`; `model_p_inference.atlas` specifies both.
 `merge_partials.slang` assigns a patch's first chunk of deposits and then adds sums
 and counts and keeps maxima, as `model_p_inference.accumulation.merge_partials`
-specifies, without atomics. Both stride over their elements so a dispatch stays
+specifies, without atomics. All stride over their elements so a dispatch stays
 within 65535 workgroups. `tests/integration/runtime/test_model_p_kernels.py` compares
-all three with their NumPy specifications on Dawn and CUDA, also with a
-two-workgroup budget: the context is exact on CUDA and within three ulp on WGSL,
-whose float32 division may be off by 2.5 ulp; merges, indices and masks are exact.
+them and the chunked patch kernel with their NumPy specifications on Dawn and CUDA,
+also with a two-workgroup budget: the context is exact on CUDA and within three ulp
+on WGSL, whose float32 division may be off by 2.5 ulp; stores, merges, indices,
+masks and masked or tile-less zeros are exact, and sampled features stay within
+eight float32 ulps of the largest atlas magnitude.
 
 `tests/integration/runtime/test_model_p_operators.py` states the operator patterns
 ModelP's graphs need: 5D GridSample and its Gather-based trilinear form, channel
@@ -541,8 +548,8 @@ fallback disabled and every node required on the device; the CPU provider suppli
 the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
 lists the observed gaps per provider, so the test fails when support changes in
 either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+
-and IsNaN/IsInf/Or. ModelP therefore ships the Gather trilinear form and the finite
-guard `|x| <= float32 max`, and `ray_patch_inference.graph_preparation` lowers
+and IsNaN/IsInf/Or. ModelP therefore samples its context with `sample_context.slang`
+outside the graphs, ships the finite guard `|x| <= float32 max`, and `ray_patch_inference.graph_preparation` lowers
 ConvTranspose with kernel equal to stride and no padding, dilation or groups into a
 pointwise Conv followed by Reshape/Transpose depth-to-space; other ConvTranspose forms
 are rejected. On ONNX Runtime's CPU provider the lowering equals ConvTranspose bit
