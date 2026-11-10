@@ -544,19 +544,22 @@ eight float32 ulps of the largest atlas magnitude.
 
 `tests/integration/runtime/test_model_p_operators.py` states the operator patterns
 ModelP's graphs need: 5D GridSample and its Gather-based trilinear form, channel
-LayerNormalization, 3D/1D Conv, ConvTranspose, the MoE finite guard and routing,
-safe-sink ScatterElements add/max and the surrounding glue and casts. Each runs as a
+LayerNormalization, 3D/1D Conv, ConvTranspose, 3D MaxPool, the MoE finite guard and
+routing, safe-sink ScatterElements add/max and the surrounding glue and casts. Each runs as a
 tiny synthetic graph at the shipped opset with the production session policy, CPU
 fallback disabled and every node required on the device; the CPU provider supplies
 the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
 lists the observed gaps per provider, so the test fails when support changes in
-either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+
-and IsNaN/IsInf/Or. ModelP therefore samples its context with `sample_context.slang`
+either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+,
+MaxPool at the shipped opset, ReduceMin/ReduceMax of INT64 and IsNaN/IsInf/Or. ModelP therefore samples its context with `sample_context.slang`
 outside the graphs, ships the finite guard `|x| <= float32 max`, and `ray_patch_inference.graph_preparation` lowers
 ConvTranspose with kernel equal to stride and no padding, dilation or groups into a
 pointwise Conv followed by Reshape/Transpose depth-to-space; other ConvTranspose forms
 are rejected. On ONNX Runtime's CPU provider the lowering equals ConvTranspose bit
-for bit in FP32 and FP16. The raw operators remain listed as unsupported. The test
+for bit in FP32 and FP16. Preparation also lowers MaxPool with kernel equal to stride
+and no padding, dilation or ceiling into a Reshape and one ReduceMax, bit for bit, and
+runs the ReduceMin/ReduceMax that exporters write for `all` and `any` over integer
+casts of booleans in FP32. The raw operators remain listed as unsupported. The test
 runs with `DAWN_ORT_NATIVE_ASSETS` in the native CI job and on CUDA when a device is
 present:
 

@@ -11,7 +11,8 @@ opset. Exports therefore test finiteness as ``LessOrEqual(Abs(x), float32 max)``
 NaN fails every comparison and infinities exceed the bound, without NaN
 self-comparison or ``x - x``, which fast-math shader compilers may fold. Sums are
 chained ``Add``. The sampling kernel, not rays.onnx, samples the context, and graph
-preparation lowers ConvTranspose.
+preparation lowers ConvTranspose, MaxPool and the integer reductions of ``all`` and
+``any``.
 """
 
 from __future__ import annotations

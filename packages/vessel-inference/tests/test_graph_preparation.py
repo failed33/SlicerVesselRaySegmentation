@@ -1,14 +1,15 @@
-"""ConvTranspose lowering equals ONNX Runtime's CPU ConvTranspose bit for bit."""
+"""Graph preparation's lowerings equal ONNX Runtime's CPU operators."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import onnx
 import onnxruntime as ort
 import pytest
-from onnx import helper, numpy_helper
+from onnx import TensorProto, helper, numpy_helper
 from ray_patch_inference.graph_preparation import OPSET, prepare_graph
 
 
@@ -163,3 +164,122 @@ def test_conv_transpose_weights_must_be_initializers():
     model = conv_transpose_model((1, 4, 2, 3, 4), weight, None, weight_input=True, strides=[2] * 3)
     with pytest.raises(ValueError, match="initializer weights"):
         prepare_graph(model, {})
+
+
+def single_input_model(
+    nodes: list[onnx.NodeProto], data: np.ndarray, initializers: Sequence[onnx.TensorProto] = ()
+) -> onnx.ModelProto:
+    """A graph that maps input ``x``, with a dynamic batch, to output ``y``."""
+    tensor = helper.np_dtype_to_tensor_dtype(data.dtype)
+    graph = helper.make_graph(
+        nodes,
+        "lowering",
+        [helper.make_tensor_value_info("x", tensor, ["batch", *data.shape[1:]])],
+        [helper.make_value_info("y", onnx.TypeProto())],
+        initializers,
+    )
+    opsets = [helper.make_opsetid("", OPSET)]
+    model = helper.make_model(
+        graph, opset_imports=opsets, ir_version=helper.find_min_ir_version_for(opsets)
+    )
+    return onnx.shape_inference.infer_shapes(model, strict_mode=True)
+
+
+def operators(prepared: bytes) -> list[str]:
+    return [node.op_type for node in onnx.load_from_string(prepared).graph.node]
+
+
+@pytest.mark.parametrize(
+    ("data_shape", "kernel", "dtype"),
+    [
+        ((1, 12, 6, 8, 4), (2, 2, 2), np.float32),
+        # Floor division ignores the last voxel of an odd axis.
+        ((2, 3, 5, 6, 7), (2, 2, 2), np.float32),
+        ((1, 3, 7, 6, 9), (3, 1, 2), np.float16),
+        ((1, 4, 9, 5), (2, 2), np.float32),
+        ((3, 4, 7), (3,), np.float32),
+    ],
+)
+def test_lowered_max_pool_equals_cpu_max_pool(data_shape, kernel, dtype):
+    data = np.random.default_rng(sum(data_shape)).standard_normal(data_shape).astype(dtype)
+    pool = helper.make_node("MaxPool", ["x"], ["y"], kernel_shape=kernel, strides=kernel)
+    model = single_input_model([pool], data)
+    prepared = prepare_graph(model, {})
+    assert "MaxPool" not in operators(prepared)
+    expected = run(model.SerializeToString(), data)
+    actual = run(prepared, data)
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"strides": [1, 1, 1]},
+        {"pads": [1, 0, 0, 0, 0, 0]},
+        {"dilations": [2, 1, 1]},
+        {"ceil_mode": 1},
+        {"auto_pad": "SAME_UPPER"},
+    ],
+)
+def test_other_max_pool_forms_fail_explicitly(change):
+    attributes = {"kernel_shape": [2, 2, 2], "strides": [2, 2, 2]} | change
+    pool = helper.make_node("MaxPool", ["x"], ["y"], name="pool", **attributes)
+    model = single_input_model([pool], np.ones((1, 2, 4, 4, 4), np.float32))
+    with pytest.raises(ValueError, match="kernel equal to stride"):
+        prepare_graph(model, {})
+
+
+def boolean_reduction_model(data: np.ndarray, integer: int) -> onnx.ModelProto:
+    """``all`` over channels and ``any`` over samples, as exporters cast and reduce them."""
+    axis = numpy_helper.from_array(np.array([1]), "axis")
+    return single_input_model(
+        [
+            helper.make_node("Greater", ["x", "zero"], ["positive"]),
+            helper.make_node("Cast", ["positive"], ["positive_int"], to=integer),
+            helper.make_node("ReduceMin", ["positive_int", "axis"], ["all_int"], keepdims=0),
+            helper.make_node("Cast", ["all_int"], ["all"], to=TensorProto.BOOL),
+            helper.make_node("Cast", ["all"], ["any_input"], to=integer),
+            helper.make_node("ReduceMax", ["any_input", "axis"], ["any_int"], keepdims=1),
+            helper.make_node("Mul", ["any_int", "any_input"], ["y"]),
+        ],
+        data,
+        [axis, numpy_helper.from_array(np.zeros((), np.float32), "zero")],
+    )
+
+
+@pytest.mark.parametrize("integer", [TensorProto.INT64, TensorProto.INT32])
+def test_boolean_reductions_run_in_fp32_with_their_integer_results(integer):
+    rng = np.random.default_rng(integer)
+    data = rng.standard_normal((6, 3, 5)).astype(np.float32)
+    data[2] = -1.0
+    model = boolean_reduction_model(data, integer)
+    prepared = prepare_graph(model, {})
+    lowered = onnx.load_from_string(prepared)
+    produced = {name: node for node in lowered.graph.node for name in node.output}
+    for node in lowered.graph.node:
+        if node.op_type in ("ReduceMin", "ReduceMax"):
+            (target,) = (a.i for a in produced[node.input[0]].attribute if a.name == "to")
+            assert target == TensorProto.FLOAT
+    # The integer Cast that fed only the ``all`` reduction is gone; the other is still read.
+    assert "positive_int" not in produced
+    assert "any_input" in produced
+    expected = run(model.SerializeToString(), data)
+    actual = run(prepared, data)
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual, expected)
+    assert expected.any() and not expected.all()
+    assert prepare_graph(lowered, {}) == prepared
+
+
+def test_integer_reductions_of_other_values_stay_integer():
+    data = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+    model = single_input_model(
+        [
+            helper.make_node("Cast", ["x"], ["integers"], to=TensorProto.INT64),
+            helper.make_node("ReduceMax", ["integers", "axis"], ["y"], keepdims=0),
+        ],
+        data,
+        [numpy_helper.from_array(np.array([1]), "axis")],
+    )
+    assert operators(prepare_graph(model, {})) == ["Cast", "ReduceMax"]

@@ -43,13 +43,17 @@ _RTOL, _ATOL = 1e-4, 1e-5
 # EP, but fallback to CPU EP has been explicitly disabled"); a diagnostic session
 # with fallback names the nodes. Observed on Metal; the provider registers no kernel
 # for them ("webgpu kernel not found in registries"): GridSample only as 4D before
-# opset 20, ConvTranspose only before opset 22, IsNaN, IsInf and Or not at all.
+# opset 20, ConvTranspose only before opset 22, MaxPool not at this opset,
+# ReduceMin and ReduceMax not for INT64, IsNaN, IsInf and Or not at all.
 # Production samples the context with a Slang kernel outside the graphs and ships
-# the comparison finite guard and the ConvTranspose lowering of graph preparation.
+# the comparison finite guard and the lowerings of graph preparation.
 KNOWN_UNSUPPORTED: Mapping[str, Mapping[str, str]] = {
     _WEBGPU: {
         "grid_sample": "[('CPUExecutionProvider', 'GridSample')]",
         "conv_transpose3d_unprepared": "[('CPUExecutionProvider', 'ConvTranspose')]",
+        "max_pool3d_unprepared": "[('CPUExecutionProvider', 'MaxPool')]",
+        "moe_finite_guard_unprepared": "[('CPUExecutionProvider', 'ReduceMax'), "
+        "('CPUExecutionProvider', 'ReduceMin')]",
         "moe_finite_guard_isnan": "[('CPUExecutionProvider', 'IsInf'), "
         "('CPUExecutionProvider', 'IsNaN'), ('CPUExecutionProvider', 'Or')]",
     },
@@ -156,11 +160,22 @@ def convolution(
     return Pattern(g.model(output, prepare=prepare), g.inputs, reference)
 
 
-def moe_finite_guard(comparison: bool) -> Pattern:
-    """Router validity: ``ray_mask & isfinite(hidden).all(dim=1)``, zeroing other samples.
+def max_pool3d(prepare: bool) -> Pattern:
+    """The decoder's ``MaxPool3d(kernel_size=2, stride=2)``, with an odd depth and width."""
+    rng = np.random.default_rng(10)
+    g = _Graph(x=rng.standard_normal((1, 12, 5, 6, 7), np.float32))
+    pooled = g("MaxPool", "x", kernel_shape=[2] * 3, strides=[2] * 3)
+    reference = g.model(pooled, prepare=False) if prepare else None
+    return Pattern(g.model(pooled, prepare=prepare), g.inputs, reference)
 
+
+def moe_finite_guard(comparison: bool, prepare: bool = True) -> Pattern:
+    """Router validity and eligibility, zeroing invalid samples and ineligible rays.
+
+    ``valid = ray_mask & isfinite(hidden).all(dim=1)`` and ``eligible = valid.any(dim=1)``.
     Exports emit ``|x| <= float32 max``: NaN fails every comparison and infinities
-    exceed the bound. IsNaN, IsInf and Or are the raw form.
+    exceed the bound. IsNaN, IsInf and Or are the raw form. Exports reduce ``all``
+    and ``any`` over INT64 casts, which preparation lowers to FP32.
     """
     rng = np.random.default_rng(4)
     hidden = rng.standard_normal((16, 8, 10), np.float32)
@@ -169,19 +184,25 @@ def moe_finite_guard(comparison: bool) -> Pattern:
     ray_mask = rng.random((16, 10)) < 0.8
     # Only the guard can zero these unmasked samples.
     ray_mask[rays, samples] = True
+    # A ray without valid samples is ineligible.
+    ray_mask[12] = False
     g = _Graph(hidden=hidden, ray_mask=ray_mask)
     if comparison:
         largest = g.constant(np.finfo(np.float32).max)
         finite = g("LessOrEqual", g("Abs", "hidden"), largest)
     else:
         finite = g("Not", g("Or", g("IsNaN", "hidden"), g("IsInf", "hidden")))
-    all_finite = g("ReduceMin", g("Cast", finite, to=TensorProto.FLOAT), g.constant([1]))
-    mask = g("Unsqueeze", "ray_mask", g.constant([1]))
-    valid = g("And", mask, g("Cast", all_finite, to=TensorProto.BOOL))
-    reference = moe_finite_guard(comparison=False).model if comparison else None
-    return Pattern(
-        g.model(g("Where", valid, "hidden", g.constant(np.float32(0)))), g.inputs, reference
-    )
+    channels, samples = g.constant([1]), g.constant([2])
+    all_finite = g("ReduceMin", g("Cast", finite, to=TensorProto.INT64), channels, keepdims=0)
+    valid = g("And", "ray_mask", g("Cast", all_finite, to=TensorProto.BOOL))
+    any_valid = g("ReduceMax", g("Cast", valid, to=TensorProto.INT64), channels, keepdims=1)
+    eligible = g("Unsqueeze", g("Cast", any_valid, to=TensorProto.BOOL), samples)
+    kept = g("And", g("Unsqueeze", valid, channels), eligible)
+    zeroed = g("Where", kept, "hidden", g.constant(np.float32(0)))
+    reference = None
+    if comparison and prepare:
+        reference = moe_finite_guard(comparison=False, prepare=False).model
+    return Pattern(g.model(zeroed, any_valid, prepare=prepare), g.inputs, reference)
 
 
 def moe_routing() -> Pattern:
@@ -294,7 +315,10 @@ PATTERNS: Mapping[str, Callable[[], Pattern]] = {
         prepare=False,
         strides=[2] * 3,
     ),
+    "max_pool3d": partial(max_pool3d, prepare=True),
+    "max_pool3d_unprepared": partial(max_pool3d, prepare=False),
     "moe_finite_guard": partial(moe_finite_guard, comparison=True),
+    "moe_finite_guard_unprepared": partial(moe_finite_guard, comparison=True, prepare=False),
     "moe_finite_guard_isnan": partial(moe_finite_guard, comparison=False),
     "moe_routing": moe_routing,
     "scatter_add": partial(scatter, "add", 0.0),
@@ -432,7 +456,7 @@ def assert_matches(actual: Arrays, expected: Arrays) -> None:
 
 class ModelPOperatorTest(unittest.TestCase):
     def test_replacements_equal_their_reference_on_cpu(self) -> None:
-        # The comparison finite guard and the lowered ConvTranspose.
+        # The comparison finite guard and the lowered ConvTranspose, MaxPool and reductions.
         for name, build in PATTERNS.items():
             pattern = build()
             if pattern.reference is None:
