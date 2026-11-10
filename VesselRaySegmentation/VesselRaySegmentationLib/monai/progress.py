@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum, auto
+from uuid import uuid4
 
 
 class RequestPhase(Enum):
@@ -15,6 +17,7 @@ class RequestPhase(Enum):
     SESSION_READY = auto()
     UPLOADING = auto()
     WAITING = auto()
+    RUNNING = auto()
     RECEIVING = auto()
     READING = auto()
 
@@ -25,6 +28,43 @@ class RequestProgress:
     completed_bytes: int = 0
     total_bytes: int = 0
     bytes_per_second: float = 0
+    completed: int = 0
+    total: int = 0
+    cancellable: bool | None = None
+
+    @classmethod
+    def from_counts(cls, value: object) -> RequestProgress:
+        if not isinstance(value, dict):
+            raise ValueError("Invalid inference progress")
+        completed, total = value.get("completed"), value.get("total")
+        if type(completed) is not int or type(total) is not int or not 0 <= completed <= total:
+            raise ValueError("Invalid inference progress counts")
+        return cls(RequestPhase.RUNNING, completed=completed, total=total)
+
+
+class InferenceCancelled(RuntimeError):
+    """The request was cancelled before submission or the endpoint confirmed its stop."""
+
+
+class InferenceControl:
+    """One native request and its progress/cancellation identity."""
+
+    def __init__(self) -> None:
+        self.request_id = str(uuid4())
+        self.cancel_requested = threading.Event()
+        self.cancellable: bool | None = None
+        self.completed = False
+        self.stop_progress: Callable[[], None] = lambda: None
+        self.on_cancel: Callable[[], None] = lambda: None
+
+    def cancel(self) -> None:
+        if not self.cancel_requested.is_set():
+            self.cancel_requested.set()
+            self.on_cancel()
+
+    def check_cancelled(self) -> None:
+        if self.cancel_requested.is_set():
+            raise InferenceCancelled("Inference cancelled before submission.")
 
 
 ReportProgress = Callable[[RequestProgress], None]

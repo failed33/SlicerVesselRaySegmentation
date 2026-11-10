@@ -1,7 +1,15 @@
-"""The setup, ARG, cleanup, centerline and ModelO workflow panel."""
+"""Controller for the setup, presegmentation, cleanup, centerline and refinement panel.
+
+The layout lives in Resources/UI/VesselRaySegmentation.ui (Slicer's scripted-module layout:
+numbered collapsible steps, labelled rows with tooltips, a collapsed Advanced section). Each
+step's action is enabled only when its inputs are valid; below it, the step shows its missing
+input, progress and result.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +17,7 @@ import qt
 import slicer
 
 from . import scene
-from .monai.client import ConnectionSettings
-from .monai.progress import RequestProgress
+from .monai.contracts import ConnectionSettings
 from .tasks import TaskController
 from .ui.feedback import RequestFeedback
 
@@ -19,8 +26,24 @@ from .ui.feedback import RequestFeedback
 ACKNOWLEDGE_DELAY_MS = 50
 
 
+@dataclass(frozen=True)
+class Step:
+    """One workflow action, its feedback and the input it still needs ("" when ready)."""
+
+    button: Any
+    feedback: RequestFeedback
+    action: str
+    missing: Callable[[], str]
+
+
+def _count(number: int, singular: str, plural: str) -> str:
+    return f"{number} {singular if number == 1 else plural}"
+
+
 class WorkflowPanel:
-    def __init__(self, layout, logic) -> None:
+    """Run, validate and report the workflow steps of the module's .ui panel."""
+
+    def __init__(self, ui, logic) -> None:
         self.logic = logic
         self.tasks = TaskController()
         self.pending = False
@@ -28,149 +51,209 @@ class WorkflowPanel:
         self.models = {}
         self.arg_models = []
         self.model_o_models = []
-        self.controls = []
-        self._setup(layout)
-        # Beneath the setup and above every step that sends a request.
-        self.feedback = RequestFeedback(self._discard)
-        self.feedback.notify("Configure the endpoint, then refresh its available models.")
-        layout.addWidget(self.feedback.widget)
-        self._setup_arg(layout)
-        self._setup_cleanup(layout)
-        self._setup_centerlines(layout)
-        self._setup_model_o(layout)
-        layout.addStretch(1)
-        self.scene_observer = slicer.mrmlScene.AddObserver(
-            slicer.vtkMRMLScene.StartCloseEvent, self._scene_closing
+        self.parameters = None
+        self.restoring = False
+        self.volume = ui.volumeSelector
+        self.endpoint = ui.serverUrlLineEdit
+        self.token = ui.accessTokenLineEdit
+        self.timeout = ui.timeoutSpinBox
+        self.arg_model = ui.presegmentationModelComboBox
+        self.arg_segment = ui.presegmentationSelector
+        self.cleaned_segment = ui.cleanedSegmentationSelector
+        self.centerline = ui.centerlinesSelector
+        self.model_o_model = ui.refinementModelComboBox
+        self.refresh_button = ui.refreshButton
+        self.arg_button = ui.presegmentationButton
+        self.cleanup_button = ui.cleanupButton
+        self.extract_button = ui.centerlinesButton
+        self.model_o_button = ui.refinementButton
+        # Inputs locked while a step runs; actions follow _validate.
+        self.controls = [
+            self.volume,
+            self.endpoint,
+            self.token,
+            self.timeout,
+            self.arg_model,
+            self.arg_segment,
+            self.cleaned_segment,
+            self.centerline,
+            self.model_o_model,
+        ]
+        self.segment_fields = (
+            (self.arg_segment, "presegmentation", "presegmentationSegmentID"),
+            (self.cleaned_segment, "cleanedSegmentation", "cleanedSegmentID"),
         )
-
-    def _scene_closing(self, _caller, _event) -> None:
-        self._discard()
-        self.tasks.release_session()
-        self.logic.cleanup()
-        if self.pending:
-            self.feedback.discarding("Scene closed. The pending result will be discarded.")
-
-    def _group(self, layout, title):
-        group = qt.QGroupBox(title)
-        fields = qt.QFormLayout(group)
-        layout.addWidget(group)
-        return fields
-
-    def _button(self, fields, text, callback, name):
-        button = qt.QPushButton(text)
-        button.objectName = name
-        button.connect("clicked()", callback)
-        fields.addRow(button)
-        self.controls.append(button)
-        return button
-
-    def _node(self, fields, label, kinds):
-        widget = slicer.qMRMLNodeComboBox()
-        widget.nodeTypes = kinds
-        widget.noneEnabled = True
-        widget.addEnabled = False
-        widget.removeEnabled = False
-        widget.setMRMLScene(slicer.mrmlScene)
-        fields.addRow(label, widget)
-        self.controls.append(widget)
-        return widget
-
-    def _setup(self, layout) -> None:
-        fields = self._group(layout, "1. Setup")
-        settings = qt.QSettings()
-        self.endpoint = qt.QLineEdit(str(settings.value("VesselRaySegmentation/endpoint", "")))
-        self.endpoint.placeholderText = "https://your-monai-label-server"
-        fields.addRow("MONAI Label URL:", self.endpoint)
-        self.token = qt.QLineEdit()
+        self.steps = [
+            self._step(
+                ui.setupFeedback,
+                self.refresh_button,
+                self.refresh,
+                "Load the models available on the server.",
+                self._connection_missing,
+            ),
+            self._step(
+                ui.presegmentationFeedback,
+                self.arg_button,
+                self.run_arg,
+                "Segment the vessels in the CT volume.",
+                self._presegmentation_missing,
+            ),
+            self._step(
+                ui.cleanupFeedback,
+                self.cleanup_button,
+                self.prepare_cleanup,
+                "Copy the presegmentation and remove small islands in Segment Editor.",
+                lambda: "" if self.arg_segment.currentSegmentID() else "Select a presegmentation.",
+            ),
+            self._step(
+                ui.centerlinesFeedback,
+                self.extract_button,
+                self.extract,
+                "Trace centerlines through every vessel.",
+                self._centerlines_missing,
+            ),
+            self._step(
+                ui.refinementFeedback,
+                self.model_o_button,
+                self.run_model_o,
+                "Refine the vessel segmentation along the centerlines.",
+                self._refinement_missing,
+            ),
+        ]
+        self.feedback = self.steps[0].feedback  # the step that acted last
+        self.endpoint.text = str(qt.QSettings().value("VesselRaySegmentation/endpoint", ""))
         if self.tasks.browser:
             from .browser import mask_token_input
 
             self.token_observer = mask_token_input(self.token)
         else:
             self.token.setEchoMode(qt.QLineEdit.Password)
-        fields.addRow("Bearer token:", self.token)
-        self.timeout = qt.QSpinBox()
-        self.timeout.minimum = 1
-        self.timeout.maximum = 86400
-        self.timeout.value = 900
-        fields.addRow("Timeout in seconds:", self.timeout)
-        self.refresh_button = self._button(
-            fields, "Refresh models", self.refresh, "RefreshModelsButton"
+        for widget, signals in (
+            (self.volume, ["currentNodeChanged(vtkMRMLNode*)"]),
+            (self.centerline, ["currentNodeChanged(vtkMRMLNode*)"]),
+            (self.endpoint, ["textChanged(QString)"]),
+            (self.token, ["textChanged(QString)"]),
+            (self.timeout, ["valueChanged(int)"]),
+            (self.arg_model, ["currentIndexChanged(int)"]),
+            (self.model_o_model, ["currentIndexChanged(int)"]),
+        ):
+            for signal in signals:
+                widget.connect(signal, self._validate)
+        for selector, _node, _segment in self.segment_fields:
+            for signal in ("currentNodeChanged(vtkMRMLNode*)", "currentSegmentChanged(QString)"):
+                selector.connect(signal, self._segments_changed)
+        self.scene_observer = slicer.mrmlScene.AddObserver(
+            slicer.vtkMRMLScene.StartCloseEvent, self._scene_closing
         )
-        self.controls.extend([self.endpoint, self.token, self.timeout])
-        self.volume = self._node(fields, "Input CT:", ["vtkMRMLScalarVolumeNode"])
+        self._validate()
 
-    def _setup_arg(self, layout) -> None:
-        fields = self._group(layout, "2. ARG inference")
-        self.arg_model = qt.QComboBox()
-        fields.addRow("ARG model:", self.arg_model)
-        self.controls.append(self.arg_model)
-        self.arg_button = self._button(fields, "Run ARG inference", self.run_arg, "RunARGButton")
+    def _step(self, container, button, callback, action: str, missing) -> Step:
+        feedback = RequestFeedback(self.tasks.cancel)
+        qt.QVBoxLayout(container).addWidget(feedback.widget)
+        container.layout().setContentsMargins(0, 0, 0, 0)
+        button.connect("clicked()", callback)
+        return Step(button, feedback, action, missing)
 
-    def _setup_cleanup(self, layout) -> None:
-        fields = self._group(layout, "3. Component filtering and manual trimming")
-        self.arg_segment = slicer.qMRMLSegmentSelectorWidget()
-        self.arg_segment.setMRMLScene(slicer.mrmlScene)
-        self.arg_segment.noneEnabled = True
-        fields.addRow("ARG vessel segment:", self.arg_segment)
-        self.minimum_mass = qt.QDoubleSpinBox()
-        self.minimum_mass.minimum = 0
-        self.minimum_mass.maximum = 1000000000
-        self.minimum_mass.value = 0
-        fields.addRow("Minimum volume in mm³:", self.minimum_mass)
-        self.component_count = qt.QSpinBox()
-        self.component_count.minimum = 0
-        self.component_count.maximum = 1000000
-        self.component_count.value = 1
-        self.component_count.toolTip = (
-            "Keep this many largest components. Zero keeps all above the volume limit."
-        )
-        fields.addRow("Largest components:", self.component_count)
-        self._button(
-            fields, "Create editable cleanup copy", self.prepare_cleanup, "PrepareCleanupButton"
-        )
-        self.cleaned_segment = slicer.qMRMLSegmentSelectorWidget()
-        self.cleaned_segment.setMRMLScene(slicer.mrmlScene)
-        self.cleaned_segment.noneEnabled = True
-        fields.addRow("Cleaned vessel segment:", self.cleaned_segment)
-        self.controls.extend(
-            [self.arg_segment, self.cleaned_segment, self.minimum_mass, self.component_count]
-        )
+    def bind(self, parameters) -> None:
+        """Restore segment selections from the scene; connectGui cannot represent them."""
+        self.parameters = parameters
+        if parameters is None:
+            return
+        self.restoring = True
+        try:
+            for selector, node, segment in self.segment_fields:
+                selector.setCurrentNode(getattr(parameters, node))
+                if getattr(parameters, segment):
+                    selector.setCurrentSegmentID(getattr(parameters, segment))
+        finally:
+            self.restoring = False
+        self._segments_changed()
 
-    def _setup_centerlines(self, layout) -> None:
-        fields = self._group(layout, "4. Centerline generation")
-        self._button(
-            fields, "Generate VMTK network curves", self.extract, "GenerateCenterlinesButton"
-        )
+    def _segments_changed(self, *_args) -> None:
+        if self.parameters is not None and not self.restoring:
+            for selector, node, segment in self.segment_fields:
+                setattr(self.parameters, node, selector.currentNode())
+                setattr(self.parameters, segment, selector.currentSegmentID() or "")
+        self._validate()
 
-    def _setup_model_o(self, layout) -> None:
-        fields = self._group(layout, "5. ModelO inference")
-        self.centerline = self._node(
-            fields, "Centerline group:", ["vtkMRMLMarkupsCurveNode", "vtkMRMLMarkupsLineNode"]
-        )
-        self.centerline.toolTip = (
-            "Select the centerline group or any of its branches. ModelO uses the entire group."
-        )
-        self.model_o_model = qt.QComboBox()
-        fields.addRow("ModelO model:", self.model_o_model)
-        self.controls.append(self.model_o_model)
-        self.model_o_button = self._button(
-            fields, "Run ModelO inference", self.run_model_o, "RunModelOButton"
-        )
+    def _scene_closing(self, _caller, _event) -> None:
+        self.tasks.discard()
+        self.tasks.release_session()
+        self.logic.cleanup()
+        if self.pending:
+            self.feedback.discarding("Scene closed. The pending result will be discarded.")
+
+    # --- validation
+
+    def _connection_missing(self) -> str:
+        if not str(self.endpoint.text).strip():
+            return "Enter the server URL."
+        try:
+            self.connection()
+        except ValueError as error:
+            return str(error)
+        return ""
+
+    def _volume_missing(self) -> str:
+        volume = self.volume.currentNode()
+        if volume is None:
+            return "Select a CT volume in step 1."
+        if volume.GetParentTransformNode():
+            return "Harden the CT volume's transform."
+        return ""
+
+    def _presegmentation_missing(self) -> str:
+        if not self.arg_models:
+            return "Refresh models to choose a presegmentation model."
+        return self._volume_missing()
+
+    def _centerlines_missing(self) -> str:
+        if not self.logic.centerlines_available():
+            return "Install the SlicerVMTK extension to generate centerlines."
+        segmentation = self.cleaned_segment.currentNode()
+        if segmentation is None or not self.cleaned_segment.currentSegmentID():
+            return "Select a cleaned segmentation."
+        if segmentation.GetParentTransformNode():
+            return "Harden the segmentation's transform."
+        return ""
+
+    def _refinement_missing(self) -> str:
+        if not self.model_o_models:
+            return "Refresh models to choose a refinement model."
+        if self.centerline.currentNode() is None:
+            return "Select the centerlines."
+        return self._volume_missing()
+
+    def _validate(self, *_args) -> None:
+        """Enable each action only when its inputs are valid, and say what is missing."""
+        for combo in (self.arg_model, self.model_o_model):
+            combo.enabled = not self.pending and combo.count > 0
+        for step in self.steps:
+            missing = "" if self.pending else step.missing()
+            step.button.enabled = not self.pending and not missing
+            step.button.toolTip = missing or step.action
+            step.feedback.require(missing)
+
+    # --- actions
 
     def connection(self):
         return ConnectionSettings(
             str(self.endpoint.text).strip(), float(self.timeout.value), str(self.token.text)
         )
 
-    def _begin(self, text: str, button, running: str) -> None:
+    def _feedback_for(self, button) -> RequestFeedback:
+        return next(step.feedback for step in self.steps if step.button is button)
+
+    def _begin(self, text: str, button, running: str, cancellable: bool = True) -> None:
         """Lock the workflow until the request settles, including after a discard."""
         self.pending = True
+        self.feedback = self._feedback_for(button)
         for control in self.controls:
             control.enabled = False
         self.running_button = (button, button.text)
         button.text = running
-        self.feedback.begin(text)
+        self.feedback.begin(text, cancellable)
+        self._validate()
 
     def _end(self, text: str) -> None:
         self.pending = False
@@ -181,12 +264,7 @@ class WorkflowPanel:
             button.text = label
             self.running_button = None
         self.feedback.finish(text)
-
-    def _progress(self, update: RequestProgress) -> None:
-        self.feedback.show(update)
-
-    def _discard(self) -> None:
-        self.tasks.cancel()
+        self._validate()
 
     def failed(self, error) -> None:
         self._end(str(error))
@@ -201,9 +279,10 @@ class WorkflowPanel:
 
                 requirements = Path(__file__).parent / "Resources/requirements.txt"
                 pip_ensure(load_requirements(requirements), requester="Vessel Ray Segmentation")
-            self._begin("Checking endpoint models", self.refresh_button, "Refreshing models...")
+            self._begin("Checking server", self.refresh_button, "Refreshing models...")
             self.tasks.discover(connection, self._models_ready, self.failed)
         except Exception as error:
+            self.feedback = self._feedback_for(self.refresh_button)
             self.failed(error)
 
     def _models_ready(self, models) -> None:
@@ -215,18 +294,18 @@ class WorkflowPanel:
         ]:
             combo.clear()
             for model in available:
-                combo.addItem(f"{model.title} [{model.name}]")
-        unsupported = len(models) - len(self.arg_models) - len(self.model_o_models)
+                combo.addItem(model.title)
+                combo.setItemData(combo.count - 1, model.name, qt.Qt.ToolTipRole)
         self._end(
-            f"Endpoint ready. {len(self.arg_models)} image and "
-            f"{len(self.model_o_models)} centerline models. {unsupported} unsupported profiles.",
+            f"Connected. {_count(len(self.arg_models), 'presegmentation model', 'presegmentation models')} and "
+            f"{_count(len(self.model_o_models), 'refinement model', 'refinement models')}."
         )
         qt.QSettings().setValue("VesselRaySegmentation/endpoint", str(self.endpoint.text).strip())
 
     def _run(self, models, combo, button, running: str) -> None:
         if self.pending or self.tasks.disposed:
             return
-        self.tasks.cancelled = False
+        self.tasks.prepare_inference()
         self._begin("Preparing input", button, running)
         qt.QTimer.singleShot(ACKNOWLEDGE_DELAY_MS, lambda: self._submit(models, combo))
 
@@ -235,29 +314,29 @@ class WorkflowPanel:
             return
         try:
             if self.tasks.cancelled:
-                self._end("Request discarded before submission.")
+                self._end("Cancelled before submission.")
                 return
             if combo.currentIndex < 0 or combo.currentIndex >= len(models):
-                raise ValueError("Refresh the endpoint and select an available model")
+                raise ValueError("Refresh models and select one.")
             request = self.logic.request(
                 self.volume.currentNode(),
                 models[combo.currentIndex],
                 self.connection(),
                 self.centerline.currentNode(),
             )
-            self.tasks.infer(request, self._inference_ready, self.failed, self._progress)
+            self.tasks.infer(request, self._inference_ready, self.failed, self.feedback.show)
         except Exception as error:
             self.failed(error)
 
     def run_arg(self) -> None:
-        self._run(self.arg_models, self.arg_model, self.arg_button, "Running ARG inference...")
+        self._run(self.arg_models, self.arg_model, self.arg_button, "Running presegmentation...")
 
     def run_model_o(self) -> None:
         self._run(
             self.model_o_models,
             self.model_o_model,
             self.model_o_button,
-            "Running ModelO inference...",
+            "Running refinement...",
         )
 
     def _inference_ready(self, result) -> None:
@@ -271,10 +350,6 @@ class WorkflowPanel:
             if self.tasks.cancelled:
                 self._end("Result discarded before import.")
                 return
-            if not scene.source_is_unchanged(result.request.snapshot):
-                raise ValueError(
-                    "The submitted volume changed or was removed. Result discarded; run again."
-                )
             segmentation = self.logic.import_result(result)
             if result.request.input_profile == "image":
                 self.arg_segment.setCurrentNode(segmentation)
@@ -286,40 +361,55 @@ class WorkflowPanel:
             self.failed(error)
 
     def prepare_cleanup(self) -> None:
+        self.feedback = self._feedback_for(self.cleanup_button)
         try:
-            output, summary = self.logic.prepare_cleanup(
-                self.arg_segment.currentNode(),
-                self.arg_segment.currentSegmentID(),
-                float(self.minimum_mass.value),
-                int(self.component_count.value),
+            output = self.logic.prepare_cleanup(
+                self.arg_segment.currentNode(), self.arg_segment.currentSegmentID()
             )
+            segment_id = output.GetSegmentation().GetNthSegmentID(0)
             self.cleaned_segment.setCurrentNode(output)
-            self.cleaned_segment.setCurrentSegmentID(output.GetSegmentation().GetNthSegmentID(0))
-            self.feedback.notify(
-                f"Kept {summary['selected_components']} of {summary['source_components']} "
-                f"components, {summary['selected_volume_mm3']:.1f} mm³. "
-                "Trim this copy in Segment Editor."
-            )
+            self.cleaned_segment.setCurrentSegmentID(segment_id)
+            self.feedback.notify(f"Created {output.GetName()}.")
+            scene.open_segment_editor(output, self.volume.currentNode(), segment_id)
         except Exception as error:
             self.failed(error)
 
     def extract(self) -> None:
+        """VMTK and curve import block the event loop; acknowledge the click first."""
+        if self.pending:
+            return
+        self._begin(
+            "Generating centerlines",
+            self.extract_button,
+            "Generating centerlines...",
+            cancellable=False,
+        )
+        qt.QTimer.singleShot(ACKNOWLEDGE_DELAY_MS, self._extract)
+
+    def _extract(self) -> None:
+        if self.tasks.disposed:
+            return
         try:
             output, summary = self.logic.extract_centerlines(
                 self.cleaned_segment.currentNode(), self.cleaned_segment.currentSegmentID()
             )
             self.centerline.setCurrentNode(output)
-            self.feedback.notify(
-                f"Created {summary['curve_count']} network curves. "
-                f"{summary['failed_components']} failed and "
-                f"{summary['empty_components']} empty components. Inspect all branches."
+            missing = summary["failed_components"] + summary["empty_components"]
+            self._end(
+                f"Created {_count(summary['curve_count'], 'centerline branch', 'centerline branches')}."
+                + (
+                    f" {_count(missing, 'vessel part', 'vessel parts')} without centerlines."
+                    if missing
+                    else ""
+                )
             )
         except Exception as error:
             self.failed(error)
 
     def cleanup(self) -> None:
         slicer.mrmlScene.RemoveObserver(self.scene_observer)
-        self.feedback.stop()
+        for step in self.steps:
+            step.feedback.stop()
         self.tasks.dispose()
         self.logic.cleanup()
         self.token.text = ""

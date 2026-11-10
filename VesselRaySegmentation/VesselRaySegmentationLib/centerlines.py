@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -112,6 +114,7 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
     Each native VMTK cell becomes one Markups curve with the same world points.
     Radius measurements remain in the network; inference consumes only geometry.
     Call on Slicer's UI thread. The caller owns the parent and its existing children.
+    Batch processing defers per-node scene events, which dominate the import time.
     """
     import slicer
 
@@ -120,7 +123,7 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
     )
     parent_item = hierarchy.GetItemByDataNode(parent_curve)
     markups_logic = slicer.modules.markups.logic()
-    slicer.app.pauseRender()
+    slicer.mrmlScene.StartState(slicer.vtkMRMLScene.BatchProcessState)
     try:
         for cell_id in range(network.GetNumberOfCells()):
             curve = slicer.mrmlScene.AddNewNodeByClass(
@@ -136,7 +139,7 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
                 markups_logic.SetAllControlPointsVisibility(curve, False)
             hierarchy.SetItemParent(hierarchy.GetItemByDataNode(curve), parent_item)
     finally:
-        slicer.app.resumeRender()
+        slicer.mrmlScene.EndState(slicer.vtkMRMLScene.BatchProcessState)
 
 
 @dataclass(frozen=True)
@@ -184,6 +187,112 @@ class NetworkExtraction:
     summary: dict[str, Any]
 
 
+_OFFSETS = np.array([offset for offset in itertools.product((-1, 0, 1), repeat=3) if any(offset)])
+_FACES = _OFFSETS[np.abs(_OFFSETS).sum(axis=1) == 1]
+_FORWARD = _OFFSETS[len(_OFFSETS) // 2 :]  # one offset of each +/- pair
+_DIAGONALS = _FORWARD[np.abs(_FORWARD).sum(axis=1) >= 2]
+
+
+def bridge_diagonal_contacts(mask: np.ndarray) -> np.ndarray:
+    """Add minimal face paths so the 6-connected components equal the 26-connected ones.
+
+    Flying edges only joins face-adjacent voxels, so vessels touching at an edge or corner
+    would mesh as separate surfaces. Bridges form a spanning forest over the contact graph,
+    edge contacts first: none closes a loop or joins a third 26-component, and a contact
+    without such a bridge stays split. Dataset generation applies the same bridging.
+    """
+    from scipy import ndimage
+
+    if not mask.any():
+        return mask.copy()
+    occupied = (np.flatnonzero(mask.any(axis=axes)) for axes in ((1, 2), (0, 2), (0, 1)))
+    box = tuple(slice(axis[0], axis[-1] + 1) for axis in occupied)
+    crop = np.pad(mask[box], 1)
+    labels, regions = np.zeros(crop.shape, np.int32), np.zeros(crop.shape, np.int32)
+    ndimage.label(crop, ndimage.generate_binary_structure(3, 1), output=labels)
+    ndimage.label(crop, ndimage.generate_binary_structure(3, 3), output=regions)
+    strides = np.array(crop.strides) // crop.itemsize
+    faces, neighbours = strides @ _FACES.T, strides @ _OFFSETS.T
+    parent = np.arange(labels.max() + 1)
+
+    def root(label: Any) -> int:
+        label = int(label)
+        while parent[label] != label:
+            parent[label] = label = int(parent[parent[label]])
+        return label
+
+    for path, start, end in _contact_paths(crop, labels, strides):
+        if crop.flat[path].any() or root(labels.flat[start]) == root(labels.flat[end]):
+            continue
+        touched = np.unique(labels.flat[(path[:, None] + faces).ravel()])
+        roots = {root(label) for label in touched[touched > 0]}
+        near = (path[:, None] + neighbours).ravel()
+        if len(roots) < np.count_nonzero(touched) or np.any(
+            regions.flat[near[crop.flat[near]]] != regions.flat[start]
+        ):
+            continue
+        crop.flat[path] = True
+        labels.flat[path], regions.flat[path] = labels.flat[start], regions.flat[start]
+        parent[list(roots)] = root(labels.flat[end])
+    bridged = mask.copy()
+    bridged[box] = crop[1:-1, 1:-1, 1:-1]
+    return bridged
+
+
+def _contact_paths(
+    crop: np.ndarray, labels: np.ndarray, strides: np.ndarray
+) -> Iterator[tuple[np.ndarray, int, int]]:
+    """Yield every empty face path across a diagonal contact between two 6-components.
+
+    Order is deterministic: path length (edge before corner), axis-stepping order, offset,
+    then flat voxel index.
+    """
+    voxels = np.flatnonzero(crop)
+    candidates = []
+    for index, offset in enumerate(_DIAGONALS):
+        step = int(strides @ offset)
+        starts = voxels[
+            crop.flat[voxels + step] & (labels.flat[voxels + step] != labels.flat[voxels])
+        ]
+        for rank, axes in enumerate(itertools.permutations(np.flatnonzero(offset))):
+            moves = np.cumsum([offset[axis] * strides[axis] for axis in axes[:-1]])
+            candidates += [
+                (len(moves), rank, index, start, start + moves, start + step) for start in starts
+            ]
+    for _, _, _, start, path, end in sorted(candidates, key=lambda item: item[:4]):
+        yield path, int(start), int(end)
+
+
+def _bridged_surface(segmentation: Any, segment_id: str) -> tuple[Any, int]:
+    """Closed surface of the bridged segment, converted with the segmentation's own parameters.
+
+    Matches ``ExtractCenterlineLogic.polyDataFromNode`` except for the bridge voxels; the
+    segmentation itself is left unchanged.
+    """
+    import slicer
+    import vtk
+    from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+
+    binary = slicer.vtkSegmentationConverter.GetSegmentationBinaryLabelmapRepresentationName()
+    closed = slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
+    labelmap = slicer.vtkOrientedImageData()
+    segmentation.GetBinaryLabelmapRepresentation(segment_id, labelmap)
+    scalars = np.asarray(vtk_to_numpy(labelmap.GetPointData().GetScalars()))
+    voxels = scalars.reshape(labelmap.GetDimensions()[::-1]) > 0
+    bridged = bridge_diagonal_contacts(voxels)
+    labelmap.GetPointData().SetScalars(numpy_to_vtk(bridged.astype(np.uint8).ravel(), deep=True))
+    segment = slicer.vtkSegment()
+    segment.AddRepresentation(binary, labelmap)
+    converter = slicer.vtkSegmentation()
+    converter.SetSourceRepresentationName(binary)
+    converter.CopyConversionParameters(segmentation.GetSegmentation())
+    converter.AddSegment(segment, segment_id)
+    converter.CreateRepresentation(closed)
+    surface = vtk.vtkPolyData()
+    surface.DeepCopy(segment.GetRepresentation(closed))
+    return surface, int(np.count_nonzero(bridged & ~voxels))
+
+
 def _surface_components(surface: Any) -> Any:
     import vtk
 
@@ -228,13 +337,15 @@ def extract_networks(segmentation: Any, segment_id: str) -> NetworkExtraction:
 
     These are approximate networks, not Voronoi-refined centerlines. Empty and
     failed surface components are reported rather than replaced with traced paths.
+    Diagonal-only voxel contacts are bridged first, so surface components match the
+    segment's 26-connected components.
     Input is a prepared segmentation with its parent transform hardened.
     """
     import vtk
     from ExtractCenterline import ExtractCenterlineLogic
 
     logic = ExtractCenterlineLogic()
-    surface = logic.polyDataFromNode(segmentation, segment_id)
+    surface, bridged_voxels = _bridged_surface(segmentation, segment_id)
     append = vtk.vtkAppendPolyData()
     components = []
     for index, component in _surface_components(surface):
@@ -253,6 +364,7 @@ def extract_networks(segmentation: Any, segment_id: str) -> NetworkExtraction:
     )
     summary = {
         "method": "native approximate VMTK network, every selected surface component",
+        "bridged_voxels": bridged_voxels,
         "surface_components": len(components),
         "represented_components": len(represented),
         "empty_components": sum(

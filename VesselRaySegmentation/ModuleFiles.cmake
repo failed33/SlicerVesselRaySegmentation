@@ -4,18 +4,27 @@ set(MODULE_PYTHON_SCRIPTS
     VesselRaySegmentationLib/__init__.py
     VesselRaySegmentationLib/browser.py
     VesselRaySegmentationLib/centerlines.py
+    VesselRaySegmentationLib/islands.py
+    SegmentEditorVesselIslandsLib/__init__.py
+    SegmentEditorVesselIslandsLib/SegmentEditorEffect.py
     VesselRaySegmentationLib/ui/__init__.py
     VesselRaySegmentationLib/ui/background.py
     VesselRaySegmentationLib/ui/feedback.py
     VesselRaySegmentationLib/logic.py
     VesselRaySegmentationLib/monai/__init__.py
     VesselRaySegmentationLib/monai/client.py
+    VesselRaySegmentationLib/monai/contracts.py
     VesselRaySegmentationLib/monai/images.py
     VesselRaySegmentationLib/monai/progress.py
     VesselRaySegmentationLib/monai/sessions.py
     VesselRaySegmentationLib/monai/submission.py
+    VesselRaySegmentationLib/parameters.py
     VesselRaySegmentationLib/scene.py
     VesselRaySegmentationLib/tasks.py
     VesselRaySegmentationLib/widgets.py)
 set(MODULE_PYTHON_RESOURCES Resources/Icons/${MODULE_NAME}.png
-                            VesselRaySegmentationLib/Resources/requirements.txt)
+                            Resources/UI/${MODULE_NAME}.ui
+                            SegmentEditorVesselIslandsLib/SegmentEditorEffect.png
+                            VesselRaySegmentationLib/Resources/requirements.txt
+                            VesselRaySegmentationLib/Resources/eventsource.js
+                            VesselRaySegmentationLib/Resources/eventsource.LICENSE)

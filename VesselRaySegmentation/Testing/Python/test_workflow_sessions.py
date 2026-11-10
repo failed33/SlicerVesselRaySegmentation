@@ -6,9 +6,14 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from VesselRaySegmentationLib.monai import sessions
-from VesselRaySegmentationLib.monai.client import ConnectionSettings, MonaiClientError
+from VesselRaySegmentationLib.monai.contracts import (
+    ConnectionSettings,
+    InferenceRequest,
+    ModelDescriptor,
+    MonaiClientError,
+)
 from VesselRaySegmentationLib.monai.images import VolumeSnapshot
-from VesselRaySegmentationLib.monai.progress import ignore_progress
+from VesselRaySegmentationLib.monai.progress import InferenceCancelled, ignore_progress
 
 
 @pytest.fixture
@@ -115,6 +120,74 @@ def test_later_success_does_not_certify_an_earlier_failed_request_completed(sess
     assert state.uploads == 1 and state.deleted == []
 
 
+@pytest.mark.parametrize("earlier_unknown", [False, True])
+def test_only_confirmed_cancellation_releases_current_uncertainty(session, earlier_unknown):
+    owner, state = session
+    if earlier_unknown:
+        with pytest.raises(MonaiClientError):
+            with owner.use(state.client):
+                raise MonaiClientError("Gateway failure", status_code=504)
+    with pytest.raises(InferenceCancelled):
+        with owner.use(state.client):
+            raise InferenceCancelled("Inference cancelled")
+    owner.close()
+    assert state.deleted == ([] if earlier_unknown else ["session-1"])
+
+
+def test_unconfirmed_cancellation_leaves_session_to_expiry(session):
+    owner, state = session
+    with pytest.raises(MonaiClientError):
+        with owner.use(state.client):
+            raise MonaiClientError("Inference cancelled", status_code=409)
+    owner.close()
+    assert state.deleted == []
+
+
+def test_browser_close_waits_for_confirmed_cancellation():
+    import asyncio
+
+    from VesselRaySegmentationLib.browser import BrowserSession
+
+    async def scenario():
+        snapshot = VolumeSnapshot.capture(np.zeros((2, 3, 4)), np.eye(4), ("id", "CT"))
+        owner = BrowserSession(ConnectionSettings(), snapshot)
+        owner.session_id = "session"
+        requests = []
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def models():
+            return {
+                "model": ModelDescriptor.from_info("model", {"config": {"input_profile": "image"}})
+            }
+
+        async def infer(*_args, **_options):
+            started.set()
+            await release.wait()
+            raise InferenceCancelled("Inference cancelled")
+
+        async def request(path, method="GET", upload=None, **_options):
+            requests.append((method, path))
+            return "application/json", b"{}"
+
+        owner.client._open = request
+        owner.client.models = models
+        owner.client.infer = infer
+        pending = asyncio.create_task(
+            owner.infer(InferenceRequest(snapshot, owner.client.connection, "model", {}, "image"))
+        )
+        await started.wait()
+        closing = asyncio.create_task(owner.aclose())
+        await asyncio.sleep(0)
+        assert requests == [("GET", "/session/session?update_ts=true")]
+        release.set()
+        with pytest.raises(InferenceCancelled):
+            await pending
+        await closing
+        assert requests[-1] == ("DELETE", "/session/session")
+
+    asyncio.run(scenario())
+
+
 def test_recreated_session_has_independent_completion_ownership(session):
     owner, state = session
     with pytest.raises(MonaiClientError, match="Gateway failure"):
@@ -176,7 +249,7 @@ def test_close_during_upload_does_not_start_inference(session, monkeypatch):
     assert not worker.is_alive() and deleted.wait(2)
     cleanup.join(2)
     assert not cleanup.is_alive()
-    assert submitted == [] and errors == ["MONAI image session is closed"]
+    assert submitted == [] and errors == ["The server image session is closed."]
     assert state.uploads == 1 and state.deleted == ["session-1"]
 
 
@@ -221,7 +294,7 @@ def test_close_rejects_a_request_waiting_for_the_active_session(session, monkeyp
     assert deleted.wait(2)
     cleanup.join(2)
     assert not cleanup.is_alive()
-    assert submitted == [] and errors == ["MONAI image session is closed"]
+    assert submitted == [] and errors == ["The server image session is closed."]
     assert state.uploads == 1 and state.deleted == ["session-1"]
 
 

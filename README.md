@@ -3,7 +3,7 @@
 This repository contains the ... inference backend, MONAI Label
 service, scripted module. Model files will be provided separately
 
-The workflow is endpoint setup → ARG vessel inference → component/mass filtering and manual trimming → centerline generation and editing → ModelO inference.
+The workflow is endpoint setup → ARG vessel inference → island removal and manual trimming → centerline generation and editing → ModelO inference.
 
 Another part of this repository is to provide the runtime for local fully WebGPU based and WASM ready ONNX based inference for the nnU-Net and other ray based model. We also want to provide the MONAI Label inference server, that can be hosted on the same machine with native GPU  acceleration, including scheduling on a kubernetes cluster and ROCm GPU (RX 6600, RX 7900XT), DGX Spark and HPC environment with NVIDIA A100 and H100. The setup was tested for all of these use cases (and I dont have a consumer NVIDIA card ...).
 
@@ -90,11 +90,16 @@ Physical GPU, full workflow and extension-installation checks remain release gat
 
 Configure one MONAI Label endpoint and refresh its model catalogue. The module
 uses the server's image and polyline input profiles to offer ARG and ModelO models.
-Choose the CT and run ARG. Create a separate cleanup segmentation, retain the
-wanted components by count and minimum physical volume, then use native Segment
-Editor tools for trimming. The original ARG prediction is retained.
+Choose the CT and run ARG. "Clean up a copy" creates a separate segmentation and
+opens it in Segment Editor with the module's "Vessel islands" effect: a log-scale
+island-size histogram, a minimum-size slider with live preview, and Apply. Islands
+are 26-connected, matching centerline extraction. SlicerWeb cannot load scripted
+effects and opens its native Islands effect instead. The original ARG prediction
+is retained. The panel names steps by role (presegmentation, refinement), not by model.
 
 Automatic network extraction requires SlicerVMTK's ExtractCenterline module.
+Before meshing, vessels that touch only at a voxel edge or corner are bridged so
+each 26-connected vessel yields one network; the segmentation is not modified.
 Review and edit the resulting native Markups curves before ModelO. Curves can
 also be created manually or imported; the client reads their world coordinates
 and preserves continuous positions on the submitted CT grid.

@@ -9,9 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .client import ConnectionSettings, MonaiClient, MonaiClientError, SessionInput
+from .client import MonaiClient
+from .contracts import ConnectionSettings, MonaiClientError, SessionInput
 from .images import VolumeSnapshot
-from .progress import RequestPhase, RequestProgress
+from .progress import InferenceCancelled, RequestPhase, RequestProgress
 
 
 class VolumeSession:
@@ -41,13 +42,15 @@ class VolumeSession:
         """Serialize access and retain the upload until its request has finished."""
         with self._lock:
             if self._closed.is_set():
-                raise MonaiClientError("MONAI image session is closed")
+                raise MonaiClientError("The server image session is closed.")
             client.report(RequestProgress(RequestPhase.CHECKING_SESSION))
             session_id = self._ensure_session(client)
             if self._closed.is_set():
-                raise MonaiClientError("MONAI image session is closed")
+                raise MonaiClientError("The server image session is closed.")
             try:
                 yield SessionInput(session_id)
+            except InferenceCancelled:
+                raise
             except BaseException:
                 # Even an HTTP error may come from a gateway while native work
                 # continues. Only successful requests prove remote completion.

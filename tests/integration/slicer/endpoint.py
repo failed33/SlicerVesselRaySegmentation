@@ -34,16 +34,18 @@ class Endpoint:
     def events(self) -> list[dict]:
         return [json.loads(line) for line in self.events_file.read_text().splitlines()]
 
-    def release_inference(self) -> None:
-        (self.events_file.parent / "inference-released").touch()
+    def release_inference(self, number: int = 0) -> None:
+        suffix = f"-{number}" if number else ""
+        (self.events_file.parent / f"inference-released{suffix}").touch()
 
 
 @contextmanager
 def start_endpoint(
-    work_dir: Path, *, python: Path | None = None, hold_request: int = 0
+    work_dir: Path, *, python: Path | None = None, hold_request: int | tuple[int, ...] = 0
 ) -> Iterator[Endpoint]:
     """Start an isolated official Label process with the service dependency set."""
     root = Path(__file__).resolve().parents[3]
+    held = (hold_request,) if isinstance(hold_request, int) else hold_request
     interpreter = python or Path(os.environ.get("VRS_TEST_ENDPOINT_PYTHON", sys.executable))
     work_dir.mkdir(parents=True, exist_ok=True)
     ready, events, log = (work_dir / name for name in ("ready.json", "events.jsonl", "server.log"))
@@ -84,8 +86,7 @@ def start_endpoint(
                 str(ready),
                 "--events-file",
                 str(events),
-                "--hold-request",
-                str(hold_request),
+                *(word for number in held for word in ("--hold-request", str(number))),
             ],
             env=environment,
             stdout=output,
@@ -122,7 +123,7 @@ def start_endpoint(
 
 
 def create_application(
-    work_dir: Path, events_file: Path, token: str, origins: list[str], hold_request: int = 0
+    work_dir: Path, events_file: Path, token: str, origins: list[str], hold_request=()
 ):
     """Compose deterministic tasks through the production service contracts."""
     import shutil
@@ -158,6 +159,8 @@ def create_application(
     events_file.write_text("")
     released = work_dir / "inference-released"
     released.unlink(missing_ok=True)
+    for number in hold_request:
+        (work_dir / f"inference-released-{number}").unlink(missing_ok=True)
 
     def record(event: dict) -> None:
         with lock, events_file.open("a") as stream:
@@ -175,6 +178,8 @@ def create_application(
                 labels={"background": 0, "vessel": 1},
                 dimension=3,
                 input_profile=self.profile,
+                progress=self.profile == "polylines",
+                cancellable=True,
             )
 
         def prepare(self, request, artifact, workspace):
@@ -205,8 +210,7 @@ def create_application(
                 "--worker",
                 "--events-file",
                 str(events_file),
-                "--hold-request",
-                str(hold_request),
+                *(word for number in hold_request for word in ("--hold-request", str(number))),
             ),
             timeout_seconds=45,
         )
@@ -258,7 +262,7 @@ def create_application(
         CORSMiddleware,
         allow_origins=origins,
         allow_methods=["GET", "PUT", "POST", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Inference-Request-ID", "Cache-Control"],
     )
 
     @app.middleware("http")
@@ -283,7 +287,7 @@ def main() -> None:
     parser.add_argument("--ready-file", type=Path, required=True)
     parser.add_argument("--events-file", type=Path, required=True)
     parser.add_argument("--token", default=DEFAULT_TOKEN)
-    parser.add_argument("--hold-request", type=int, default=0)
+    parser.add_argument("--hold-request", type=int, action="append", default=[])
     parser.add_argument(
         "--origin", action="append", default=["http://127.0.0.1:4173", "http://localhost:4173"]
     )
@@ -317,7 +321,7 @@ def worker_main() -> None:
     for name in ("input", "output", "metadata", "parameters", "events-file"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--profile", required=True)
-    parser.add_argument("--hold-request", type=int, default=0)
+    parser.add_argument("--hold-request", type=int, action="append", default=[])
     args = parser.parse_args(sys.argv[2:])
 
     def record(event):
@@ -329,10 +333,13 @@ def worker_main() -> None:
         for line in args.events_file.read_text().splitlines()
     )
     record({"kind": "inference-start", "profile": args.profile})
-    if starts + 1 == args.hold_request:
+    if args.profile == "polylines":
+        print(json.dumps({"completed": 1, "total": 2}), flush=True)
+    if starts + 1 in args.hold_request:
         released = args.events_file.parent / "inference-released"
+        numbered_release = args.events_file.parent / f"inference-released-{starts + 1}"
         deadline = time.monotonic() + 40
-        while not released.is_file():
+        while not (released.is_file() or numbered_release.is_file()):
             if time.monotonic() >= deadline:
                 raise TimeoutError("Scene-close harness did not release inference")
             time.sleep(0.01)
@@ -353,6 +360,8 @@ def worker_main() -> None:
                     covered[tuple(indices.T)] = True
         mask &= covered
     result = sitk.GetImageFromArray(mask.astype(np.uint8))
+    if args.profile == "polylines":
+        print(json.dumps({"completed": 2, "total": 2}), flush=True)
     result.CopyInformation(image)
     sitk.WriteImage(result, str(args.output), True)
     args.metadata.write_text(json.dumps({"test_only": True, "synthetic_input_dependent": True}))

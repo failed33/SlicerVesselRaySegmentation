@@ -1,4 +1,4 @@
-"""Present request activity and measured transfer progress."""
+"""Present request phases, measured progress and cancellation."""
 
 from __future__ import annotations
 
@@ -11,12 +11,13 @@ import qt
 from ..monai.progress import RequestPhase, RequestProgress
 
 PHASES = {
-    RequestPhase.VALIDATING: "Checking endpoint",
+    RequestPhase.VALIDATING: "Checking server",
     RequestPhase.PREPARING: "Preparing input",
     RequestPhase.CHECKING_SESSION: "Checking uploaded input",
-    RequestPhase.SESSION_READY: "Input available on the endpoint",
+    RequestPhase.SESSION_READY: "Input available on the server",
     RequestPhase.UPLOADING: "Uploading input",
     RequestPhase.WAITING: "Waiting for response",
+    RequestPhase.RUNNING: "Processing",
     RequestPhase.RECEIVING: "Receiving response",
     RequestPhase.READING: "Reading response",
 }
@@ -24,18 +25,21 @@ MIB = 2**20
 
 
 class RequestFeedback:
-    """Status line, activity bar, elapsed time and the discard action.
+    """One step's status line, activity bar, elapsed time and cancellation action.
 
-    Render measured transfer progress or an indeterminate activity indicator.
+    While idle, the status line shows the step's missing input, or else its last result.
     """
 
     def __init__(self, discard: Callable[[], None]) -> None:
         self.discard = discard
         self.started: float | None = None
+        self.cancellable = True
+        self.result = ""
         self.widget = qt.QWidget()
         layout = qt.QVBoxLayout(self.widget)
         layout.setContentsMargins(0, 0, 0, 0)
         self.status = self._label("")
+        self.status.visible = False
         layout.addWidget(self.status)
         self.progress = qt.QProgressBar()
         self.progress.visible = False
@@ -44,8 +48,9 @@ class RequestFeedback:
         self.detail = self._label("")
         self.detail.visible = False
         layout.addWidget(self.detail)
-        self.discard_button = qt.QPushButton("Discard pending result")
+        self.discard_button = qt.QPushButton("Cancel")
         self.discard_button.enabled = False
+        self.discard_button.visible = False
         self.discard_button.connect("clicked()", self._discard)
         layout.addWidget(self.discard_button)
         self.clock = qt.QTimer()
@@ -59,9 +64,12 @@ class RequestFeedback:
         label.wordWrap = True
         return label
 
-    def begin(self, text: str) -> None:
+    def begin(self, text: str, cancellable: bool = True) -> None:
         self.started = time.monotonic()
-        self.discard_button.enabled = True
+        self.cancellable = cancellable
+        self.discard_button.text = "Cancel"
+        self.discard_button.enabled = cancellable
+        self.discard_button.visible = cancellable
         self.detail.visible = False
         self.progress.visible = True
         self.clock.start()
@@ -72,16 +80,27 @@ class RequestFeedback:
         """Show unmeasured work, such as local preparation or result import."""
         self.progress.setRange(0, 0)
         self.progress.textVisible = False
-        self.status.text = text
+        self._status(text)
 
     def show(self, update: RequestProgress) -> None:
         if self.started is None:
+            return
+        if update.cancellable is not None:
+            self.cancellable = update.cancellable
+            self.discard_button.text = "Cancel" if update.cancellable else "Discard pending result"
+        if update.phase is RequestPhase.RUNNING and update.total:
+            self.progress.setRange(0, update.total)
+            self.progress.value = update.completed
+            self.progress.textVisible = True
+            self.progress.format = "%v / %m"
+            self.status.text = f"Processing: {update.completed} / {update.total}"
             return
         if not update.total_bytes:
             self.step(PHASES[update.phase])
             return
         self.progress.setRange(0, 100)
         self.progress.textVisible = True
+        self.progress.format = "%p%"
         self.progress.value = round(100 * update.completed_bytes / update.total_bytes)
         text = (
             f"{PHASES[update.phase]}: {update.completed_bytes / MIB:.1f} "
@@ -100,12 +119,23 @@ class RequestFeedback:
         self.started = None
         self.clock.stop()
         self.discard_button.enabled = False
+        self.discard_button.visible = False
         self.progress.visible = False
         self.detail.visible = False
-        self.status.text = text
+        self.notify(text)
 
     def notify(self, text: str) -> None:
+        self.result = text
+        self._status(text)
+
+    def require(self, missing: str) -> None:
+        """Show what the idle step still needs; once ready, show its last result again."""
+        if self.started is None:
+            self._status(missing or self.result)
+
+    def _status(self, text: str) -> None:
         self.status.text = text
+        self.status.visible = bool(text)
 
     def elapsed(self) -> timedelta:
         if self.started is None:
@@ -117,10 +147,7 @@ class RequestFeedback:
 
     def _discard(self) -> None:
         self.discard()
-        self.discarding(
-            "Discarding the result. Controls unlock when the endpoint responds "
-            "or the request times out."
-        )
+        self.discarding("Cancelling…" if self.cancellable else "Discarding the pending result…")
 
     def _tick(self) -> None:
         self.detail.text = f"Elapsed {self.elapsed()}."

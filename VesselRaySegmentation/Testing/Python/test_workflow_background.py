@@ -2,12 +2,32 @@
 
 import sys
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
-from VesselRaySegmentationLib.monai.progress import RequestPhase, RequestProgress, ignore_progress
+from VesselRaySegmentationLib import tasks
+from VesselRaySegmentationLib.monai.contracts import (
+    ConnectionSettings,
+    InferenceRequest,
+    MonaiClientError,
+)
+from VesselRaySegmentationLib.monai.images import VolumeSnapshot
+from VesselRaySegmentationLib.monai.progress import (
+    InferenceCancelled,
+    RequestPhase,
+    RequestProgress,
+    ignore_progress,
+)
 from VesselRaySegmentationLib.tasks import TaskController
 from VesselRaySegmentationLib.ui import background
+
+
+@pytest.fixture
+def inference_request():
+    snapshot = VolumeSnapshot.capture(np.zeros((2, 3, 4)), np.eye(4), ("ct-id", "CT"))
+    return InferenceRequest(snapshot, ConnectionSettings(), "fixture", {}, "image")
 
 
 @pytest.fixture
@@ -183,3 +203,123 @@ def test_active_worker_yields_without_publishing_completion(timers, monkeypatch)
         timers.join_workers()
     timers[0].fire()
     assert calls == ["yield", "progress", "finished"]
+
+
+@pytest.mark.parametrize("cancel_fails", [False, True])
+def test_cancel_waits_for_confirmation_and_never_delivers_late_result(
+    timers, monkeypatch, cancel_fails, inference_request
+):
+    controller = TaskController()
+    started, cancel_started, confirm, finished = (threading.Event() for _ in range(4))
+    observer_closed = threading.Event()
+    delivered = []
+
+    def infer(_request, _report, control, *, session):
+        try:
+            control.cancellable = True
+            control.on_cancel = cancel_started.set
+            control.stop_progress = observer_closed.set
+            started.set()
+            assert cancel_started.wait(2)
+            assert confirm.wait(2)
+            if cancel_fails:
+                raise RuntimeError("Cancellation could not be confirmed")
+            raise InferenceCancelled("Inference cancelled.")
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(tasks, "run_inference", infer)
+    controller.infer(
+        inference_request,
+        delivered.append,
+        delivered.append,
+    )
+    assert started.wait(2)
+    controller.cancel()
+    assert cancel_started.wait(2)
+    assert not observer_closed.is_set(), "Cancel must retain the registered task observer"
+    assert len(timers) == 1
+    timers[0].fire()
+    assert controller.busy and delivered == [], "Unlocked before cancellation was confirmed"
+    confirm.set()
+    assert finished.wait(2)
+    timers.join_workers()
+    timers[0].fire()
+    assert not controller.busy
+    assert len(delivered) == 1
+    if cancel_fails:
+        assert "Cancellation could not be confirmed" in str(delivered[0])
+    else:
+        assert str(delivered[0]) == "Inference cancelled."
+
+
+def test_discard_closes_progress_without_cancelling_native_request(
+    timers, monkeypatch, inference_request
+):
+    controller = TaskController()
+    started, release, finished = (threading.Event() for _ in range(3))
+    observed = []
+
+    def infer(_request, _report, control, *, session):
+        try:
+            control.cancellable = True
+            control.stop_progress = lambda: observed.append("observer closed")
+            started.set()
+            assert release.wait(2)
+            assert not control.cancel_requested.is_set()
+            return "late result"
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(tasks, "run_inference", infer)
+    controller.infer(
+        inference_request,
+        observed.append,
+        observed.append,
+    )
+    assert started.wait(2)
+    controller.discard()
+    assert controller.busy and observed == ["observer closed"]
+    release.set()
+    assert finished.wait(2)
+    timers.join_workers()
+    timers[0].fire()
+    assert str(observed[1]) == "Result discarded. The server request was not cancelled."
+    assert not controller.busy
+
+
+def test_controller_owns_session_reuse_replacement_and_disposal(
+    timers, monkeypatch, inference_request
+):
+    controller = TaskController()
+    delivered = []
+
+    def infer(_request, _report, _control, *, session):
+        return session
+
+    def submit(request):
+        controller.infer(request, delivered.append, delivered.append)
+        timers.join_workers()
+        for timer in timers:
+            if timer.active:
+                timer.fire()
+        return delivered[-1]
+
+    def assert_closed(owner):
+        with pytest.raises(MonaiClientError, match="session is closed"):
+            with owner.use(SimpleNamespace(report=ignore_progress)):
+                pytest.fail("A released session accepted another request")
+
+    monkeypatch.setattr(tasks, "run_inference", infer)
+    original = submit(inference_request)
+    assert submit(inference_request) is original
+    changed = replace(inference_request, connection=ConnectionSettings("http://localhost:8001"))
+    replacement = submit(changed)
+    assert replacement is not original
+    assert_closed(original)
+    controller.dispose()
+    assert_closed(replacement)
+    timers.join_workers()
+    for timer in timers:
+        if timer.active:
+            timer.fire()

@@ -2,19 +2,47 @@
 
 import json
 import ssl
+import subprocess
+import sys
 import threading
 import time
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import numpy as np
 import pytest
-from VesselRaySegmentationLib.monai import client, submission
+from VesselRaySegmentationLib.monai import client, contracts, submission
 from VesselRaySegmentationLib.monai.images import VolumeSnapshot
-from VesselRaySegmentationLib.monai.progress import RequestPhase
+from VesselRaySegmentationLib.monai.progress import (
+    InferenceCancelled,
+    InferenceControl,
+    RequestPhase,
+    RequestProgress,
+)
+
+
+def test_browser_and_contracts_import_without_desktop_transport_or_ui():
+    modules = Path(__file__).resolve().parents[2]
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "from VesselRaySegmentationLib import browser; "
+            "from VesselRaySegmentationLib.monai import contracts; "
+            "assert not {'httpx', 'httpx_sse', 'qt', 'slicer', "
+            "'VesselRaySegmentationLib.monai.client', "
+            "'VesselRaySegmentationLib.monai.submission'} & sys.modules.keys()",
+            str(modules),
+        ],
+        check=True,
+        timeout=10,
+    )
 
 
 def multipart(image: bytes, *, filename="mask.nrrd", metadata=None) -> bytes:
@@ -45,6 +73,9 @@ def label_server():
         started=threading.Event(),
         release=threading.Event(),
         info_status=200,
+        hold_sse_headers=False,
+        sse_headers_started=threading.Event(),
+        release_sse_headers=threading.Event(),
     )
 
     class Handler(BaseHTTPRequestHandler):
@@ -53,6 +84,11 @@ def label_server():
         def do_GET(self):
             state.connections.append(self.client_address)
             state.requests.append((self.path, self.headers, b""))
+            if self.path.endswith("/events") and state.hold_sse_headers:
+                state.sse_headers_started.set()
+                state.release_sse_headers.wait(5)
+                self.close_connection = True
+                return
             session_id = self.path.split("/")[-1].split("?")[0]
             is_session = self.path.startswith("/session/")
             self.send_response(
@@ -64,7 +100,10 @@ def label_server():
             body = json.dumps({"models": state.models}).encode()
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def do_PUT(self):
             state.connections.append(self.client_address)
@@ -133,7 +172,7 @@ def label_server():
 def test_actual_multipart_upload_and_response(label_server, tmp_path, filename, uploaded_filename):
     image = tmp_path / filename
     image.write_bytes(b"submitted\x00\r\n\xff")
-    connection = client.ConnectionSettings(label_server.endpoint, 2, "private-test-token")
+    connection = contracts.ConnectionSettings(label_server.endpoint, 2, "private-test-token")
     transport = client.MonaiClient(connection)
     assert transport.info()["models"]["smoke-test"]["config"]["input_profile"] == "image"
     parameters = {"polylines_zyx": [[[0.25, 1.5, 2.75], [1.75, 2.25, 3.5]]]}
@@ -169,9 +208,9 @@ def test_http_failures_are_visible_and_redact_tokens(label_server, tmp_path, sta
     label_server.content_type = "application/json"
     label_server.body = json.dumps({"detail": "Not yet implemented private-token"}).encode()
     transport = client.MonaiClient(
-        client.ConnectionSettings(label_server.endpoint, 2, "private-token")
+        contracts.ConnectionSettings(label_server.endpoint, 2, "private-token")
     )
-    with pytest.raises(client.MonaiClientError, match=text) as error:
+    with pytest.raises(contracts.MonaiClientError, match=text) as error:
         transport.infer(path, "model_o", {})
     assert "private-token" not in str(error.value)
     assert error.value.status_code == status
@@ -181,7 +220,7 @@ def test_native_session_upload_and_parameters_only_inference(label_server, tmp_p
     path = tmp_path / "patient-secret.nii.gz"
     path.write_bytes(b"submitted-ct")
     transport = client.MonaiClient(
-        client.ConnectionSettings(label_server.endpoint, 2, "private-token")
+        contracts.ConnectionSettings(label_server.endpoint, 2, "private-token")
     )
     session_id = transport.create_session(path)
     _url, headers, body = label_server.requests[-1]
@@ -195,7 +234,7 @@ def test_native_session_upload_and_parameters_only_inference(label_server, tmp_p
     assert parts[0].get_payload(decode=True) == path.read_bytes()
     assert headers["Authorization"] == "Bearer private-token"
     assert transport.session_exists(session_id)
-    transport.infer(client.SessionInput(session_id), "model_o", {"overlap": 0.25})
+    transport.infer(contracts.SessionInput(session_id), "model_o", {"overlap": 0.25})
     url, headers, body = label_server.requests[-1]
     assert url == f"/infer/model_o?output=all&session_id={session_id}"
     assert b'name="file"' not in body and b"submitted-ct" not in body
@@ -206,22 +245,22 @@ def test_native_session_upload_and_parameters_only_inference(label_server, tmp_p
 
 def test_session_input_requires_an_identifier():
     with pytest.raises(ValueError, match="nonempty"):
-        client.SessionInput("")
+        contracts.SessionInput("")
 
 
 def test_network_timeout_and_redirect_are_explicit(label_server, tmp_path):
     path = tmp_path / "ct.nrrd"
     path.write_bytes(b"ct")
     label_server.delay = 0.15
-    transport = client.MonaiClient(client.ConnectionSettings(label_server.endpoint, 0.02))
-    with pytest.raises(client.MonaiClientError, match="timed out"):
+    transport = client.MonaiClient(contracts.ConnectionSettings(label_server.endpoint, 0.02))
+    with pytest.raises(contracts.MonaiClientError, match="timed out"):
         transport.infer(path, "smoke-test", {})
     label_server.delay = 0
     label_server.status = 302
     transport = client.MonaiClient(
-        client.ConnectionSettings(label_server.endpoint, 2, "private-token")
+        contracts.ConnectionSettings(label_server.endpoint, 2, "private-token")
     )
-    with pytest.raises(client.MonaiClientError, match="HTTP 302"):
+    with pytest.raises(contracts.MonaiClientError, match="HTTP 302"):
         transport.infer(path, "smoke-test", {})
     assert not any(path == "/redirected" for path, _headers, _body in label_server.requests)
 
@@ -239,7 +278,7 @@ def test_https_uses_certificate_and_hostname_verification(monkeypatch):
         return original(**options)
 
     monkeypatch.setattr(httpx, "Client", create_client)
-    client.MonaiClient(client.ConnectionSettings("https://example.invalid")).info()
+    client.MonaiClient(contracts.ConnectionSettings("https://example.invalid")).info()
     assert contexts[0].verify_mode == ssl.CERT_REQUIRED
     assert contexts[0].check_hostname is True
 
@@ -249,8 +288,8 @@ def test_missing_segmentation_multipart_is_rejected(label_server, tmp_path):
     path.write_bytes(b"ct")
     label_server.content_type = "application/json"
     label_server.body = b'{"test_only":true}'
-    with pytest.raises(client.MonaiClientError, match="no segmentation"):
-        client.MonaiClient(client.ConnectionSettings(label_server.endpoint)).infer(
+    with pytest.raises(contracts.MonaiClientError, match="no segmentation"):
+        client.MonaiClient(contracts.ConnectionSettings(label_server.endpoint)).infer(
             path, "smoke-test", {}
         )
 
@@ -259,10 +298,10 @@ def test_unadvertised_model_fails_before_upload(label_server):
     snapshot = VolumeSnapshot.capture(
         np.zeros((3, 4, 5), dtype=np.float32), np.eye(4), ("id", "CT")
     )
-    request = submission.InferenceRequest(
-        snapshot, client.ConnectionSettings(label_server.endpoint), "model_o", {}, "polylines"
+    request = contracts.InferenceRequest(
+        snapshot, contracts.ConnectionSettings(label_server.endpoint), "model_o", {}, "polylines"
     )
-    with pytest.raises(client.MonaiClientError, match="input requirements changed"):
+    with pytest.raises(contracts.MonaiClientError, match="input requirements changed"):
         submission.run_inference(request)
     assert len(label_server.requests) == 1
 
@@ -272,10 +311,10 @@ def test_changed_input_profile_is_rejected_before_upload(label_server):
     snapshot = VolumeSnapshot.capture(
         np.zeros((3, 4, 5), dtype=np.float32), np.eye(4), ("id", "CT")
     )
-    request = submission.InferenceRequest(
-        snapshot, client.ConnectionSettings(label_server.endpoint), "selected", {}, "image"
+    request = contracts.InferenceRequest(
+        snapshot, contracts.ConnectionSettings(label_server.endpoint), "selected", {}, "image"
     )
-    with pytest.raises(client.MonaiClientError, match="input requirements changed"):
+    with pytest.raises(contracts.MonaiClientError, match="input requirements changed"):
         submission.run_inference(request)
     assert len(label_server.requests) == 1
 
@@ -343,13 +382,13 @@ def test_canonical_label_auth_profiles_and_cross_origin_preflight(canonical_endp
     from urllib.request import Request, urlopen
 
     endpoint = canonical_endpoint
-    connection = client.ConnectionSettings(endpoint.endpoint, 10, endpoint.token)
+    connection = contracts.ConnectionSettings(endpoint.endpoint, 10, endpoint.token)
     models = client.MonaiClient(connection).models()
     assert models["arg-fixture"].input_profile == "image"
     assert models["model-o-fixture"].input_profile == "polylines"
     for token in ("", "wrong-token"):
-        with pytest.raises(client.MonaiClientError) as error:
-            client.MonaiClient(client.ConnectionSettings(endpoint.endpoint, 10, token)).models()
+        with pytest.raises(contracts.MonaiClientError) as error:
+            client.MonaiClient(contracts.ConnectionSettings(endpoint.endpoint, 10, token)).models()
         assert error.value.status_code == 401
     headers = {
         "Origin": "http://127.0.0.1:4173",
@@ -374,7 +413,7 @@ def test_native_inference_stays_pending_without_endpoint_polling(endpoint_factor
     image, _, _ = fixture_image(tmp_path)
     with endpoint_factory(tmp_path / "barrier", hold_request=1) as endpoint:
         transport = client.MonaiClient(
-            client.ConnectionSettings(endpoint.endpoint, 30, endpoint.token)
+            contracts.ConnectionSettings(endpoint.endpoint, 30, endpoint.token)
         )
         with ThreadPoolExecutor(max_workers=1) as pool:
             response = pool.submit(transport.infer, image, "arg-fixture", {})
@@ -402,15 +441,160 @@ def test_native_inference_stays_pending_without_endpoint_polling(endpoint_factor
         assert finishes[0]["timestamp"] > released_at
 
 
+@pytest.mark.parametrize("disconnect_once", [False, True])
+def test_patch_counts_arrive_before_native_completion(
+    endpoint_factory, tmp_path, monkeypatch, disconnect_once
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    image, _, _ = fixture_image(tmp_path)
+    observed = threading.Event()
+    updates = []
+    subscriptions = []
+
+    class Disconnect(httpx.SyncByteStream):
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __iter__(self):
+            try:
+                yield next(iter(self.stream))
+                raise httpx.ReadError("Fixture interrupted the progress connection")
+            finally:
+                self.stream.close()
+
+    class Transport(httpx.HTTPTransport):
+        def handle_request(self, request):
+            response = super().handle_request(request)
+            if request.url.path.endswith("/events"):
+                subscriptions.append(request.url.path)
+                if disconnect_once and len(subscriptions) == 1:
+                    response.stream = Disconnect(response.stream)
+            return response
+
+    def report(update):
+        updates.append(update)
+        counts = [value for value in updates if value.phase is RequestPhase.RUNNING]
+        if len(counts) >= (2 if disconnect_once else 1):
+            observed.set()
+
+    with endpoint_factory(tmp_path / "progress", hold_request=1) as endpoint:
+        connection = contracts.ConnectionSettings(endpoint.endpoint, 20, endpoint.token)
+        monkeypatch.setattr(
+            client.MonaiClient,
+            "_create_transport",
+            lambda _: httpx.Client(
+                transport=Transport(),
+                headers={"Authorization": f"Bearer {endpoint.token}"},
+                timeout=20,
+            ),
+        )
+        with client.MonaiClient(connection, report) as transport, ThreadPoolExecutor(1) as pool:
+            response = pool.submit(
+                transport.infer,
+                image,
+                "model-o-fixture",
+                {"polylines_zyx": [[[1, 3, 3], [5, 3, 3]]]},
+                progress=True,
+                cancellable=True,
+            )
+            try:
+                assert observed.wait(10), "No patch count arrived while inference was held"
+                assert not response.done()
+                counts = [update for update in updates if update.phase is RequestPhase.RUNNING]
+                assert (counts[0].completed, counts[0].total) == (1, 2)
+                if disconnect_once:
+                    assert len(subscriptions) >= 2 and len(set(subscriptions)) == 1
+            finally:
+                endpoint.release_inference()
+            assert response.result(timeout=10).image
+        assert updates[-1].phase is RequestPhase.READING
+        paths = [event.get("path", "") for event in endpoint.events()]
+        assert sum(path == "/infer/model-o-fixture" for path in paths) == 1
+        assert not any(path == "/info/" for path in paths[1:])
+
+
+def test_early_cancel_does_not_wait_for_stalled_sse_headers(label_server):
+    from concurrent.futures import ThreadPoolExecutor
+
+    label_server.hold_sse_headers = True
+    control = InferenceControl()
+    connection = contracts.ConnectionSettings(label_server.endpoint, 900)
+    with client.MonaiClient(connection) as transport, ThreadPoolExecutor(1) as pool:
+        result = pool.submit(
+            transport.infer,
+            contracts.SessionInput("session"),
+            "smoke-test",
+            {},
+            control=control,
+            progress=True,
+            cancellable=True,
+        )
+        try:
+            assert label_server.sse_headers_started.wait(2)
+            control.cancel()
+            with pytest.raises(InferenceCancelled):
+                result.result(timeout=3)
+            assert not label_server.release_sse_headers.is_set()
+            assert not any(
+                path.startswith("/infer/smoke-test") for path, _, _ in label_server.requests
+            )
+        finally:
+            label_server.release_sse_headers.set()
+
+
+@pytest.mark.parametrize("progress", [False, True])
+def test_cancellation_stops_held_native_execution(endpoint_factory, tmp_path, progress):
+    from concurrent.futures import ThreadPoolExecutor
+
+    image, _, _ = fixture_image(tmp_path)
+    control = InferenceControl()
+    with endpoint_factory(tmp_path / "cancel", hold_request=1) as endpoint:
+        connection = contracts.ConnectionSettings(endpoint.endpoint, 20, endpoint.token)
+        with client.MonaiClient(connection) as transport, ThreadPoolExecutor(1) as pool:
+            response = pool.submit(
+                transport.infer,
+                image,
+                "model-o-fixture",
+                {"polylines_zyx": [[[1, 3, 3], [5, 3, 3]]]},
+                control=control,
+                progress=progress,
+                cancellable=True,
+            )
+            try:
+                deadline = time.monotonic() + 10
+                while not any(event["kind"] == "inference-start" for event in endpoint.events()):
+                    assert time.monotonic() < deadline, "Inference did not start"
+                    time.sleep(0.01)
+                control.cancel()
+                with pytest.raises(InferenceCancelled):
+                    response.result(timeout=10)
+                assert any(
+                    event.get("method") == "DELETE" and event.get("status") == 202
+                    for event in endpoint.events()
+                )
+                assert not any(event["kind"] == "inference" for event in endpoint.events())
+            finally:
+                endpoint.release_inference()
+
+
+@pytest.mark.parametrize("completed,total", [(2, 1), (-1, 2), (True, 2), (1, "2")])
+def test_progress_contract_rejects_invalid_counts(completed, total):
+    with pytest.raises(ValueError, match="progress counts"):
+        RequestProgress.from_counts({"completed": completed, "total": total})
+
+
 def test_canonical_session_arg_and_model_o_use_uploaded_ct_and_edited_polylines(
     canonical_endpoint,
     tmp_path,
 ):
     endpoint = canonical_endpoint
     path, image, values = fixture_image(tmp_path)
-    transport = client.MonaiClient(client.ConnectionSettings(endpoint.endpoint, 20, endpoint.token))
+    transport = client.MonaiClient(
+        contracts.ConnectionSettings(endpoint.endpoint, 20, endpoint.token)
+    )
     session_id = transport.create_session(path)
-    uploaded = client.SessionInput(session_id)
+    uploaded = contracts.SessionInput(session_id)
     response = transport.infer(uploaded, "arg-fixture", {})
     returned, mask = read_fixture_response(response, tmp_path)
     np.testing.assert_array_equal(mask, values > 0)
@@ -443,14 +627,14 @@ def test_canonical_session_arg_and_model_o_use_uploaded_ct_and_edited_polylines(
 def test_canonical_model_profile_guard_precedes_upload(canonical_endpoint):
     endpoint = canonical_endpoint
     snapshot = VolumeSnapshot.capture(np.ones((3, 4, 5), np.float32), np.eye(4), ("id", "CT"))
-    request = submission.InferenceRequest(
+    request = contracts.InferenceRequest(
         snapshot,
-        client.ConnectionSettings(endpoint.endpoint, 10, endpoint.token),
+        contracts.ConnectionSettings(endpoint.endpoint, 10, endpoint.token),
         "model-o-fixture",
         {},
         "image",
     )
-    with pytest.raises(client.MonaiClientError, match="input requirements changed"):
+    with pytest.raises(contracts.MonaiClientError, match="input requirements changed"):
         submission.run_inference(request)
     assert not any(event.get("method") == "PUT" for event in endpoint.events())
     assert not any(event["kind"] == "inference" for event in endpoint.events())
@@ -459,8 +643,10 @@ def test_canonical_model_profile_guard_precedes_upload(canonical_endpoint):
 def test_canonical_invalid_polyline_does_not_execute(canonical_endpoint, tmp_path):
     endpoint = canonical_endpoint
     path, _image, _values = fixture_image(tmp_path)
-    transport = client.MonaiClient(client.ConnectionSettings(endpoint.endpoint, 10, endpoint.token))
-    with pytest.raises(client.MonaiClientError) as error:
+    transport = client.MonaiClient(
+        contracts.ConnectionSettings(endpoint.endpoint, 10, endpoint.token)
+    )
+    with pytest.raises(contracts.MonaiClientError) as error:
         transport.infer(path, "model-o-fixture", {"polylines_zyx": []})
     assert error.value.status_code in (400, 422)
     assert not any(event["kind"] == "inference" for event in endpoint.events())
@@ -477,7 +663,7 @@ def test_native_session_owner_reuses_real_upload_and_deletes_after_success(
 
     path, _image, values = fixture_image(tmp_path)
     endpoint = canonical_endpoint
-    connection = client.ConnectionSettings(endpoint.endpoint, 10, endpoint.token)
+    connection = contracts.ConnectionSettings(endpoint.endpoint, 10, endpoint.token)
     snapshot = VolumeSnapshot.capture(values, np.eye(4), ("id", "CT"))
     monkeypatch.setattr(
         VolumeSnapshot, "write_image", lambda self, target: shutil.copyfile(path, target)
@@ -505,7 +691,8 @@ def test_browser_disposal_during_discovery_or_upload_prevents_inference(stage):
     from VesselRaySegmentationLib.browser import BrowserSession
 
     async def scenario():
-        owner = BrowserSession(client.ConnectionSettings(), SimpleNamespace())
+        snapshot = VolumeSnapshot.capture(np.zeros((2, 3, 4)), np.eye(4), ("id", "CT"))
+        owner = BrowserSession(contracts.ConnectionSettings(), snapshot)
         started, release = asyncio.Event(), asyncio.Event()
         calls = []
 
@@ -514,7 +701,7 @@ def test_browser_disposal_during_discovery_or_upload_prevents_inference(stage):
                 started.set()
                 await release.wait()
             return {
-                "selected": client.ModelDescriptor.from_info(
+                "selected": contracts.ModelDescriptor.from_info(
                     "selected", {"config": {"input_profile": "image"}}
                 )
             }
@@ -525,21 +712,25 @@ def test_browser_disposal_during_discovery_or_upload_prevents_inference(stage):
             owner.session_id = "uploaded-session"
             return owner.session_id
 
-        async def request(path, method="GET", upload=None):
+        async def request(path, method="GET", upload=None, **_options):
             calls.append((method, path))
             return "application/json", b"{}"
 
         owner.client.models = models
-        owner.client.request = request
-        owner.ensure = ensure
+        owner.client._open = request
+        owner._ensure_session = ensure
         operation = asyncio.create_task(
-            owner.infer(SimpleNamespace(model="selected", input_profile="image", parameters={}))
+            owner.infer(
+                contracts.InferenceRequest(
+                    snapshot, owner.client.connection, "selected", {}, "image"
+                )
+            )
         )
         await started.wait()
-        closing = asyncio.create_task(owner.close())
+        closing = asyncio.create_task(owner.aclose())
         await asyncio.sleep(0)
         release.set()
-        with pytest.raises(client.MonaiClientError, match="session is closed"):
+        with pytest.raises(contracts.MonaiClientError, match="session is closed"):
             await operation
         await closing
         assert not any(method == "POST" for method, _path in calls)
@@ -576,9 +767,9 @@ def test_browser_timeout_includes_response_body_and_aborts_fetch(monkeypatch):
     monkeypatch.setitem(sys.modules, "pyodide.http", http)
 
     async def scenario():
-        transport = BrowserClient(client.ConnectionSettings("http://127.0.0.1:9999", 0.02))
-        with pytest.raises(client.MonaiClientError, match="timed out"):
-            await asyncio.wait_for(transport.request("/info/"), timeout=0.3)
+        transport = BrowserClient(contracts.ConnectionSettings("http://127.0.0.1:9999", 0.02))
+        with pytest.raises(contracts.MonaiClientError, match="timed out"):
+            await asyncio.wait_for(transport._open("/info/"), timeout=0.3)
         assert state.aborted
 
     asyncio.run(scenario())
@@ -606,7 +797,7 @@ def test_endpoint_service_interpreter_ignores_embedded_slicer_python_environment
         monkeypatch.setenv(name, value)
     with module.start_endpoint(tmp_path / "isolated", python=interpreter) as endpoint:
         models = client.MonaiClient(
-            client.ConnectionSettings(endpoint.endpoint, 10, endpoint.token)
+            contracts.ConnectionSettings(endpoint.endpoint, 10, endpoint.token)
         ).models()
         assert models["arg-fixture"].input_profile == "image"
         assert models["model-o-fixture"].input_profile == "polylines"
@@ -645,7 +836,7 @@ def test_large_upload_streams_and_closes_the_source(label_server, tmp_path, monk
         return stream
 
     monkeypatch.setattr(Path, "open", open_source)
-    transport = client.MonaiClient(client.ConnectionSettings(label_server.endpoint, 2))
+    transport = client.MonaiClient(contracts.ConnectionSettings(label_server.endpoint, 2))
     transport.create_session(path)
     assert opened and all(stream.closed for stream in opened)
     assert len(label_server.requests[0][2]) > path.stat().st_size
@@ -670,8 +861,8 @@ def test_failed_upload_closes_the_source(label_server, tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "open", open_source)
     monkeypatch.setattr(httpx.Client, "send", fail)
-    transport = client.MonaiClient(client.ConnectionSettings(label_server.endpoint, 2))
-    with pytest.raises(client.MonaiClientError, match="timed out"):
+    transport = client.MonaiClient(contracts.ConnectionSettings(label_server.endpoint, 2))
+    with pytest.raises(contracts.MonaiClientError, match="timed out"):
         transport.create_session(path)
     assert opened and all(stream.closed for stream in opened)
 
@@ -681,7 +872,7 @@ def test_upload_feedback_confirms_receipt_before_inference(label_server, tmp_pat
     path.write_bytes(b"ct" * 100000)
     updates = []
     transport = client.MonaiClient(
-        client.ConnectionSettings(label_server.endpoint, 2), updates.append
+        contracts.ConnectionSettings(label_server.endpoint, 2), updates.append
     )
     session_id = transport.create_session(path)
     uploads = [update for update in updates if update.total_bytes]
@@ -690,7 +881,7 @@ def test_upload_feedback_confirms_receipt_before_inference(label_server, tmp_pat
     assert uploads[-1].bytes_per_second > 0
     receipt = len(updates) - 1
     assert updates[receipt].phase is RequestPhase.SESSION_READY
-    transport.infer(client.SessionInput(session_id), "smoke-test", {})
+    transport.infer(contracts.SessionInput(session_id), "smoke-test", {})
     assert updates[receipt + 1].phase is RequestPhase.WAITING
     assert updates[-1].phase is RequestPhase.READING
     assert [request[0].split("?")[0] for request in label_server.requests] == [
@@ -725,11 +916,9 @@ def test_inference_reuses_and_closes_http_client(label_server, tmp_path, monkeyp
     path = tmp_path / "result.nrrd"
     snapshot.write_image(path)
     label_server.body = multipart(path.read_bytes())
-    connection = client.ConnectionSettings(label_server.endpoint, 2)
+    connection = contracts.ConnectionSettings(label_server.endpoint, 2)
     owner = VolumeSession(connection, snapshot)
-    request = submission.InferenceRequest(
-        snapshot, connection, "smoke-test", {}, "image", session=owner
-    )
+    request = contracts.InferenceRequest(snapshot, connection, "smoke-test", {}, "image")
     clients = []
     original_client, original_send = httpx.Client, httpx.Client.send
 
@@ -751,18 +940,18 @@ def test_inference_reuses_and_closes_http_client(label_server, tmp_path, monkeyp
         label_server.status = 503
     try:
         if outcome == "success":
-            result = submission.run_inference(request)
+            result = submission.run_inference(request, session=owner)
             np.testing.assert_array_equal(result.mask, snapshot.array)
             assert len(label_server.connections) == 3
             assert len(set(label_server.connections)) == 1
         else:
-            with pytest.raises(client.MonaiClientError):
-                submission.run_inference(request)
+            with pytest.raises(contracts.MonaiClientError):
+                submission.run_inference(request, session=owner)
         assert len(clients) == 1 and clients[0].is_closed
         assert label_server.deleted_sessions == []
         if outcome == "success":
             updates = []
-            submission.run_inference(request, updates.append)
+            submission.run_inference(request, updates.append, session=owner)
             assert len(clients) == 2 and all(transport.is_closed for transport in clients)
             assert len(set(label_server.connections[3:])) == 1
             assert sum(path == "/session/" for path, _headers, _body in label_server.requests) == 1

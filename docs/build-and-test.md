@@ -205,6 +205,11 @@ xvfb-run -a /path/to/Slicer --no-splash --no-main-window --testing \
   --python-script "$PWD/tests/integration/slicer/desktop.py"
 ```
 
+Acceptance installs the module's declared requirements through Slicer's Python
+launcher. If that launcher is unavailable, install them into an isolated directory
+on Slicer's Python path and set `VRS_TEST_PREINSTALLED_REQUIREMENTS=1`. The harness
+validates their installed versions and records this setup in the report.
+
 Browser tests need Python 3.12+, CMake, Make, Git, Node 22+ and Chrome:
 
 ```sh
@@ -221,16 +226,17 @@ node tests/integration/slicer/slicerweb.mjs build/web-runtime/SlicerWeb build/we
 
 ## Application workflow acceptance
 
-The shipped module implements endpoint setup, ARG inference, connected-component
-cleanup and trimming, editable centerlines, and ModelO inference. Cleanup uses
-component count or minimum physical volume and preserves the raw ARG segmentation.
+The shipped module implements endpoint setup, ARG inference, island
+cleanup and trimming, editable centerlines, and ModelO inference. Cleanup removes
+islands below a minimum voxel size and preserves the raw ARG segmentation.
 Trimming opens the host's Segment Editor on the selected cleanup segment.
 
 Pure geometry/transport tests live in `VesselRaySegmentation/Testing/Python`.
 Native response decoding is checked there with binary payloads and malformed
 responses. Real socket tests hold inference behind a server barrier and verify
 that the request stays pending without endpoint polling. Service tests cover
-terminal errors, response cleanup and worker cleanup. Keep these checks at their
+SSE counts, disconnect/reconnection, cancellation, terminal errors and cleanup.
+Keep these checks at their
 owning seams rather than repeating every failure scenario in the GUI matrix.
 MIME fixtures use HTTPX's encoder. Event validation and ordering tests consume
 typed events without HTTP or Qt; the HTTP test holds the real worker behind an

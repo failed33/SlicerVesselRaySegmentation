@@ -2,43 +2,33 @@
 
 from __future__ import annotations
 
-import logging
-import sys
-from concurrent.futures import Future
-
 from slicer.ScriptedLoadableModule import ScriptedLoadableModuleLogic
 
 from . import centerlines, scene
-from .monai.client import ConnectionSettings, ModelDescriptor, MonaiClientError
-from .monai.sessions import VolumeSession
-from .monai.submission import InferenceRequest
-from .ui.background import run_in_background
-
-logger = logging.getLogger(__name__)
-
-
-def _session_closed(future: Future[None]) -> None:
-    try:
-        future.result()
-    except MonaiClientError as error:
-        logger.warning("Could not delete MONAI image session: %s", error)
+from .monai.contracts import ConnectionSettings, InferenceRequest, InferenceResult, ModelDescriptor
+from .monai.images import VolumeSnapshot
+from .parameters import VesselRaySegmentationParameterNode
 
 
 class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
     def __init__(self) -> None:
         super().__init__()
-        self.snapshot = None
-        self.session = None
+        self.snapshot: VolumeSnapshot | None = None
+
+    def getParameterNode(self) -> VesselRaySegmentationParameterNode:
+        return VesselRaySegmentationParameterNode(super().getParameterNode())
 
     @staticmethod
-    def select_models(models: dict[str, ModelDescriptor]) -> tuple[list, list]:
+    def select_models(
+        models: dict[str, ModelDescriptor],
+    ) -> tuple[list[ModelDescriptor], list[ModelDescriptor]]:
         """Use endpoint metadata; unknown model profiles are unsupported."""
         return (
             [model for model in models.values() if model.input_profile == "image"],
             [model for model in models.values() if model.input_profile == "polylines"],
         )
 
-    def _snapshot(self, volume):
+    def _snapshot(self, volume) -> VolumeSnapshot:
         import slicer
         import vtk
 
@@ -64,55 +54,56 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
         parameters = {}
         if model.input_profile == "polylines":
             if centerline_node is None:
-                raise ValueError("Select the edited centerline curves for ModelO")
+                raise ValueError("Select the centerlines")
             hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
             parameters["polylines_zyx"] = centerlines.collect_polylines(
                 hierarchy.GetItemByDataNode(centerline_node), snapshot.geometry.ijk_to_ras()
             )
         elif model.input_profile != "image":
-            raise ValueError(f"Unsupported model input profile: {model.input_profile}")
-        if sys.platform != "emscripten":
-            if self.session and (
-                self.session.snapshot is not snapshot or self.session.connection != connection
-            ):
-                self._release_session()
-            self.session = self.session or VolumeSession(connection, snapshot)
+            raise ValueError(f"Unsupported model: {model.title}")
         return InferenceRequest(
             snapshot,
             connection,
             model.name,
             parameters,
             model.input_profile,
-            "ARG prediction" if model.input_profile == "image" else "ModelO segmentation",
-            session=self.session,
+            "Presegmentation" if model.input_profile == "image" else "Refined segmentation",
         )
 
     @staticmethod
-    def import_result(result):
+    def import_result(result: InferenceResult):
+        if not scene.source_is_unchanged(result.request.snapshot):
+            raise ValueError(
+                "The submitted volume changed or was removed. Result discarded; run again."
+            )
         return scene.import_result(result)
 
     @staticmethod
-    def prepare_cleanup(
-        segmentation, segment_id: str, minimum_mm3: float = 0, largest_count: int = 1
-    ):
-        return scene.prepare_cleanup(segmentation, segment_id, minimum_mm3, largest_count)
+    def prepare_cleanup(segmentation, segment_id: str):
+        return scene.prepare_cleanup(segmentation, segment_id)
+
+    @staticmethod
+    def centerlines_available() -> bool:
+        import slicer
+
+        return hasattr(slicer.modules, "extractcenterline")
 
     @staticmethod
     def extract_centerlines(segmentation, segment_id: str):
         import slicer
 
-        if slicer.app.moduleManager().module("ExtractCenterline") is None:
+        if not VesselRaySegmentationLogic.centerlines_available():
             raise RuntimeError(
                 "Automatic centerlines require the SlicerVMTK extension. "
                 "Install it, or create and edit Markups curves manually."
             )
         if segmentation is None or not segment_id:
-            raise ValueError("Select the cleaned ARG vessel segment")
+            raise ValueError("Select the cleaned segmentation")
         if segmentation.GetParentTransformNode():
             raise ValueError("Harden the cleaned segmentation transform before extraction")
         extraction = centerlines.extract_networks(segmentation, segment_id)
         if not extraction.summary["curve_count"]:
-            raise ValueError("VMTK produced no usable centerlines; inspect the cleaned mask")
+            raise ValueError("No centerlines found. Check the cleaned segmentation.")
         root = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "Vessel centerlines")
         centerlines.add_network_curves(extraction.network, root)
         return root, extraction.summary
@@ -127,13 +118,5 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
         curve.SetCurveTypeToLinear()
         return curve
 
-    def _release_session(self) -> None:
-        if self.session:
-            session = self.session
-            self.session = None
-            session.begin_close()
-            run_in_background(session.close, _session_closed)
-
     def cleanup(self) -> None:
-        self._release_session()
         self.snapshot = None

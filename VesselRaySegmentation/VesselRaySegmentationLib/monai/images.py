@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .contracts import InferenceRequest, InferenceResponse, InferenceResult, MonaiClientError
+
 GEOMETRY_ATOL = 1e-6
 ORIGIN_ATOL = 1e-4  # NIfTI stores its physical origin as float32.
 IMAGE_SUFFIXES = (".nii.gz", ".nii", ".nrrd", ".mha")
@@ -62,7 +64,7 @@ class VolumeSnapshot:
     ) -> VolumeSnapshot:
         """Copy scalar CT voxels and their untransformed physical grid on the UI thread."""
         if array.ndim != 3 or not all(array.shape) or array.dtype.kind not in "iuf":
-            raise ValueError("MONAI inference requires a nonempty scalar 3D CT")
+            raise ValueError("Select a nonempty 3D CT volume")
         geometry = ImageGeometry.from_ijk_to_ras(array.shape, ijk_to_ras)
         copied = np.array(array, copy=True, order="C")
         copied.flags.writeable = False
@@ -149,3 +151,15 @@ class VolumeSnapshot:
         node.GetIJKToRASMatrix(matrix)
         returned = ImageGeometry.from_ijk_to_ras(mask.shape, slicer.util.arrayFromVTKMatrix(matrix))
         return mask, returned
+
+
+def read_result(
+    request: InferenceRequest, response: InferenceResponse, directory: Path
+) -> InferenceResult:
+    suffix = next((value for value in IMAGE_SUFFIXES if response.filename.endswith(value)), None)
+    if suffix is None:
+        raise MonaiClientError("The server returned an unsupported segmentation image format.")
+    output_path = directory / f"result{suffix}"
+    output_path.write_bytes(response.image)
+    mask = request.snapshot.read_mask(output_path)
+    return InferenceResult(mask, request, response.metadata)
