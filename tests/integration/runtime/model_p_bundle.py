@@ -178,7 +178,7 @@ def _rays_graph() -> onnx.ModelProto:
     valid = g("And", g("Reshape", "ray_mask", g.constant([-1])), in_patch)
     safe = g("Where", valid, index, g.constant(np.int64(VOXELS)))
     rows = g("Expand", g("Unsqueeze", safe, g.constant([1])), g.constant([1, HIDDEN]))
-    # Sums select zero for sink samples so that no padding value reaches the sink row.
+    # Where, not a mask product: a non-finite embedding of a sink sample adds nothing.
     summed = g("Where", g("Unsqueeze", valid, g.constant([1])), flat, g.constant(np.float32(0)))
     _scatter(g, rows, summed, (HIDDEN,), 0.0, "add", CHUNK_OUTPUTS[0])
     _scatter(g, rows, flat, (HIDDEN,), -np.inf, "max", CHUNK_OUTPUTS[1])
