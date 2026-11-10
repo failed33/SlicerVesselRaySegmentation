@@ -11,6 +11,11 @@
 !deployment/monai/label_app/**
 !deployment/monai/monai_service/**
 !packages/
+!packages/vessel-rays/
+!packages/vessel-rays/pyproject.toml
+!packages/vessel-rays/README.md
+!packages/vessel-rays/LICENSE.txt
+!packages/vessel-rays/src/**
 !packages/vessel-inference/
 !packages/vessel-inference/pyproject.toml
 !packages/vessel-inference/README.md

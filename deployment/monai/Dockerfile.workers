@@ -4,6 +4,8 @@ FROM python:3.12-slim AS dependencies
 WORKDIR /opt/src
 RUN pip install --no-cache-dir uv==0.12.23
 COPY pyproject.toml uv.lock ./
+COPY packages/vessel-rays/pyproject.toml packages/vessel-rays/README.md packages/vessel-rays/LICENSE.txt packages/vessel-rays/
+COPY packages/vessel-rays/src packages/vessel-rays/src
 COPY packages/vessel-inference/pyproject.toml packages/vessel-inference/README.md packages/vessel-inference/LICENSE.txt packages/vessel-inference/
 COPY packages/vessel-inference/src packages/vessel-inference/src
 COPY deployment/monai/pyproject.toml deployment/monai/README.md deployment/monai/LICENSE.txt deployment/monai/
