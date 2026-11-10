@@ -12,29 +12,30 @@ dev = ["import-linter==2.16", "pyrefly==0.55.0", "ruff==0.15.6"]
 package = false
 required-version = ">=0.10.7"
 constraint-dependencies = ["scipy==1.13.1", "scikit-image==0.26.0"]
-# onnxruntime-gpu (service CUDA groups) and onnxruntime (every CPU profile) install
-# the same `onnxruntime` package; uv must never resolve them together.
+# onnxruntime-gpu (service CUDA groups) and onnxruntime (every CPU selector) install
+# the same `onnxruntime` package; uv must never resolve them together. uv rejects a
+# request by the names of its extras and groups in every workspace package, so one
+# entry per CPU selector name guards every package that defines it: the extras arg,
+# model-o and dawn and the groups test, arg, arg-webgpu, model-o and dev. Each entry
+# names a package that installs ONNX Runtime under that name. Further entries only
+# multiply resolver forks: 24 package-precise pairs did not lock within 15 minutes.
 conflicts = [
-    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", extra = "arg" }],
-    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", extra = "model-o" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", extra = "arg" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", extra = "model-o" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-gpu", extra = "dawn" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-gpu", group = "test" }],
     [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "arg" }],
     [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "arg-webgpu" }],
     [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "model-o" }],
     [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "dev" }],
-    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", extra = "arg" }],
-    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", extra = "dawn" }],
-    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", extra = "model-o" }],
-    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", group = "test" }],
-    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", extra = "arg" }],
-    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", extra = "model-o" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", extra = "arg" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", extra = "model-o" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-gpu", extra = "dawn" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-gpu", group = "test" }],
     [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "arg" }],
     [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "arg-webgpu" }],
     [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "model-o" }],
     [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "dev" }],
-    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", extra = "arg" }],
-    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", extra = "dawn" }],
-    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", extra = "model-o" }],
-    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", group = "test" }],
 ]
 
 [tool.uv.workspace]

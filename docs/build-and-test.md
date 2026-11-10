@@ -180,10 +180,10 @@ The Pyrefly configuration covers the distributions, the Slicer module,
 packaging/publication tools and infrastructure/integration tests. It explicitly
 permits missing host modules supplied by Slicer, SlicerVMTK and Pyodide; real
 application tests still validate those APIs. The root `pyproject.toml` declares
-the service's CUDA groups in conflict with every CPU ONNX Runtime extra and group
-of the service and `vessel-inference`. uv carries them to `vessel-gpu[dawn]`, which
-those extras select, so `vessel-gpu` needs no entries of its own. The CUDA groups are
-excluded from this environment
+the service's CUDA groups in conflict with every name of an extra or group that
+installs CPU ONNX Runtime. uv rejects a request by those names in every workspace
+package, so one entry per name covers the service, `vessel-inference` and `vessel-gpu`.
+The CUDA groups are excluded from this environment
 and selected only with `--package monai-label-service --group ...`.
 No type-error categories are disabled to pass these gates. Import Linter contracts
 in the root `pyproject.toml` layer the distributions (`vessel_rays` below the GPU
