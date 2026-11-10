@@ -4,6 +4,8 @@ Each wrapper owns its compiled kernel and config buffer and borrows the caller's
 tensors, which ONNX sessions bind. ``dispatch`` queues after earlier device work
 and returns the uploaded config record; keep it alive until the device
 synchronizes. Grid-stride loops keep every dispatch within ``max_workgroups``.
+Constructors reject sizes the shaders' 32-bit indices cannot address before they
+allocate anything.
 """
 
 from __future__ import annotations
@@ -25,8 +27,14 @@ if TYPE_CHECKING:
 
 
 def stride_invocations(shader: Shader, elements: int, max_workgroups: int) -> int:
-    """Return the whole-workgroup invocation count of a grid-stride loop over ``elements``."""
-    return min(shader.workgroups(elements), max_workgroups) * shader.workgroup_size
+    """Return the whole-workgroup invocation count of a grid-stride loop over ``elements``.
+
+    A uint32 loop index ends below ``elements + invocations``, which must not wrap.
+    """
+    invocations = min(shader.workgroups(elements), max_workgroups) * shader.workgroup_size
+    if elements + invocations > 2**32:
+        raise OverflowError("GPU grid-stride loops require elements + invocations <= 2**32")
+    return invocations
 
 
 class _ConfiguredKernel[Buffer]:
@@ -67,7 +75,13 @@ class ContextCropKernel[Buffer](_ConfiguredKernel[Buffer]):
         *,
         max_workgroups: int = MAX_WORKGROUPS,
     ) -> None:
+        # Signed voxel coordinates and the crop loop's index stay below 2**31.
+        if max(prod(volume_shape), prod(shape_zyx)) >= 2**31:
+            raise OverflowError("GPU context crop requires fewer than 2**31 CT and context voxels")
         shader = context_shader(device.shader_target)
+        self._volume_shape = tuple(volume_shape)
+        self._shape = tuple(shape_zyx)
+        self._invocations = stride_invocations(shader, prod(self._shape), max_workgroups)
         super().__init__(
             device,
             shader,
@@ -76,9 +90,6 @@ class ContextCropKernel[Buffer](_ConfiguredKernel[Buffer]):
                 **{name: outputs[name] for name in (CONTEXT_INPUT, CONTEXT_ORIGIN)},
             },
         )
-        self._volume_shape = tuple(volume_shape)
-        self._shape = tuple(shape_zyx)
-        self._invocations = stride_invocations(shader, prod(self._shape), max_workgroups)
 
     def dispatch(
         self, lower_zyx: Sequence[int] | np.ndarray, corner_zyx: Sequence[int] | np.ndarray
@@ -118,10 +129,10 @@ class MergeKernel[Buffer](_ConfiguredKernel[Buffer]):
         max_workgroups: int = MAX_WORKGROUPS,
     ) -> None:
         shader = merge_shader(device.shader_target)
-        names = (*CHUNK_OUTPUTS, *DECODER_INPUTS)
-        super().__init__(device, shader, {name: buffers[name] for name in names})
         self._voxels, self._features = voxels, voxels * hidden
         self._invocations = stride_invocations(shader, self._features, max_workgroups)
+        names = (*CHUNK_OUTPUTS, *DECODER_INPUTS)
+        super().__init__(device, shader, {name: buffers[name] for name in names})
 
     def dispatch(self, first_chunk: bool) -> np.ndarray:
         """Assign the first chunk of a patch; merge every later one."""
