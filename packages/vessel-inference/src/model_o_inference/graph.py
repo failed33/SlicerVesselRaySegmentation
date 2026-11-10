@@ -39,6 +39,14 @@ MODEL_METADATA: Final[Mapping[str, str]] = MappingProxyType(
         "gather_margin_voxels": str(GATHER_MARGIN_VOXELS),
     }
 )
+DAWN_PROVIDER_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "preferredLayout": "NCHW",
+        "enableInt64": "1",
+        # Ray intermediates exceed the bucket cache's 160 MiB limit.
+        "storageBufferCacheMode": "simple",
+    }
+)
 
 
 def prepare_model_o(path: str, n_rays: int | None) -> bytes:
@@ -99,13 +107,4 @@ def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
 def create_model_o_session(host: DawnHost, path: str, n_rays: int) -> GpuSession:
     from dawn_ort import GpuSession
 
-    return GpuSession(
-        host,
-        prepare_model_o(path, n_rays),
-        provider_options={
-            "preferredLayout": "NCHW",
-            "enableInt64": "1",
-            # Ray intermediates exceed the bucket cache's 160 MiB limit.
-            "storageBufferCacheMode": "simple",
-        },
-    )
+    return GpuSession(host, prepare_model_o(path, n_rays), provider_options=DAWN_PROVIDER_OPTIONS)

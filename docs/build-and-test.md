@@ -482,6 +482,21 @@ physical prefix, and its patch indices to equal the raw voxel indices mapped int
 the patch with -1 off the patch or beyond the prefix, bit for bit. Capacity padding
 rays stay all-invalid with index -1.
 
+`tests/integration/runtime/test_model_p_operators.py` states the operator patterns
+ModelP's graphs need: 5D GridSample and its Gather-based trilinear form, channel
+LayerNormalization, 3D/1D Conv, ConvTranspose, the MoE finite guard and routing,
+safe-sink ScatterElements add/max and the surrounding glue and casts. Each runs as a
+tiny synthetic graph at the shipped opset with the production session policy, CPU
+fallback disabled and every node required on the device; the CPU provider supplies
+the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
+lists the observed gaps per provider, so the test fails when support changes in
+either direction. It runs with `DAWN_ORT_NATIVE_ASSETS` in the native CI job and on
+CUDA when a device is present:
+
+```sh
+python -m unittest discover -s tests/integration/runtime -p test_model_p_operators.py -v
+```
+
 `tests/integration/runtime/fixtures.py` generates the existing shared ORT cases
 and `model_o/` fixtures from `ray_patch_inference.inputs.reference_patch_inputs`,
 the NumPy specification of the kernel. It reuses the SciPy raw sampler and the

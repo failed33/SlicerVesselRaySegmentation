@@ -9,13 +9,12 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import closing
-from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from cuda_ort import cuda_device_available
 from vessel_rays.geometry import FIXED_POINT_SCALE
 from vessel_rays.gpu_sampling import GpuRawProfileSampler
 from vessel_rays.sampling import CpuRawProfileSampler
@@ -24,17 +23,6 @@ from vessel_rays.sampling import CpuRawProfileSampler
 # corner; three stages and the reference's final float32 rounding stay within a
 # few float32 ulps of the volume's largest magnitude. Eight leaves a margin.
 _ULPS = 8
-
-
-def _cuda_available() -> bool:
-    if find_spec("cuda") is None or find_spec("cuda.bindings") is None:
-        return False
-    driver = import_module("cuda.bindings.driver")
-    try:
-        (status,) = driver.cuInit(0)
-    except RuntimeError:
-        return False
-    return int(status) == 0
 
 
 @pytest.fixture(params=["dawn", "cuda"])
@@ -47,7 +35,7 @@ def device(request: pytest.FixtureRequest) -> Iterator[Any]:
 
         host: Any = DawnHost(Path(assets).resolve() / "webgpu.py")
     else:
-        if not _cuda_available():
+        if not cuda_device_available():
             pytest.skip("No CUDA device")
         from cuda_ort.host import CudaHost
 

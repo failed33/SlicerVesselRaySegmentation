@@ -1,7 +1,21 @@
 """Initialize ONNX Runtime's CUDA provider without a training framework."""
 
 from functools import cache
+from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path
+
+
+def cuda_device_available() -> bool:
+    """Whether NVIDIA CUDA Python is installed and its driver finds a device."""
+    if find_spec("cuda") is None or find_spec("cuda.bindings") is None:
+        return False
+    driver = import_module("cuda.bindings.driver")
+    try:
+        (status,) = driver.cuInit(0)
+    except RuntimeError:
+        return False
+    return int(status) == 0
 
 
 @cache

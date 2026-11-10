@@ -35,6 +35,39 @@ class _PendingPatch:
         """ORT frees the snapshot with its last reference."""
 
 
+def create_cuda_session(
+    host: CudaHost, model: bytes, options: ort.SessionOptions | None = None
+) -> ort.InferenceSession:
+    """Open ``model`` on the host's stream; ``options`` may carry extra config entries."""
+    if options is None:
+        options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+    options.add_session_config_entry("session.disable_prepacking", "1")
+    options.add_session_config_entry("session.record_ep_graph_assignment_info", "1")
+    session = ort.InferenceSession(
+        model,
+        sess_options=options,
+        providers=[
+            (
+                _PROVIDER,
+                {
+                    "device_id": "0",
+                    "use_tf32": "0",
+                    "user_compute_stream": str(int(host.stream)),
+                    "arena_extend_strategy": "kSameAsRequested",
+                    "cudnn_conv_algo_search": "HEURISTIC",
+                },
+            )
+        ],
+    )
+    session.disable_fallback()
+    if _PROVIDER not in session.get_providers():
+        raise RuntimeError("CUDA session did not initialize CUDAExecutionProvider")
+    return session
+
+
 class CudaPatchInference:
     """Own one capacity group's session and sampler; retain uploads until collection."""
 
@@ -42,31 +75,9 @@ class CudaPatchInference:
         self, host: CudaHost, model_path: Path, case: PackedRayCase, volume: ort.OrtValue
     ) -> None:
         self.host = host
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
-        options.inter_op_num_threads = 1
-        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-        options.add_session_config_entry("session.disable_prepacking", "1")
-        options.add_session_config_entry("session.record_ep_graph_assignment_info", "1")
-        self.native_session = ort.InferenceSession(
-            prepare_model_o(str(model_path), case.n_rays),
-            sess_options=options,
-            providers=[
-                (
-                    _PROVIDER,
-                    {
-                        "device_id": "0",
-                        "use_tf32": "0",
-                        "user_compute_stream": str(int(host.stream)),
-                        "arena_extend_strategy": "kSameAsRequested",
-                        "cudnn_conv_algo_search": "HEURISTIC",
-                    },
-                )
-            ],
+        self.native_session = create_cuda_session(
+            host, prepare_model_o(str(model_path), case.n_rays)
         )
-        self.native_session.disable_fallback()
-        if _PROVIDER not in self.native_session.get_providers():
-            raise RuntimeError("ModelO CUDA session did not initialize CUDAExecutionProvider")
         self.logits = host.empty(OUTPUT_SHAPE, np.dtype(np.float32))
         self._inputs = CudaPatchInputs(host, case, volume)
         try:
