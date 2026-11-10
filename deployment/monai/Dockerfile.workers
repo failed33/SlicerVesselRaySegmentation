@@ -33,6 +33,7 @@ ENV PYTHONPATH=/opt/worker ORT_DISABLE_TELEMETRY=1
 COPY deployment/monai/monai_service/__init__.py deployment/monai/monai_service/contracts.py deployment/monai/monai_service/worker_io.py /opt/worker/monai_service/
 COPY deployment/monai/monai_service/models/__init__.py /opt/worker/monai_service/models/__init__.py
 COPY deployment/monai/monai_service/schemas/__init__.py deployment/monai/monai_service/schemas/base.py /opt/worker/monai_service/schemas/
+COPY deployment/monai/label_inference/__init__.py deployment/monai/label_inference/control.py deployment/monai/label_inference/requests.py /opt/worker/label_inference/
 
 FROM worker AS arg-code
 COPY deployment/monai/monai_service/models/arg.py /opt/worker/monai_service/models/arg.py
@@ -85,6 +86,8 @@ FROM arg_${ARG_BACKEND} AS arg
 FROM dependencies AS label-dependencies
 COPY deployment/monai/monai_service deployment/monai/monai_service
 COPY deployment/monai/label_app deployment/monai/label_app
+COPY deployment/monai/label_inference deployment/monai/label_inference
+COPY deployment/monai/model_artifacts deployment/monai/model_artifacts
 COPY deployment/monai/vessel_deployment.py deployment/monai/asgi.py deployment/monai/
 RUN apt-get update && apt-get install -y --no-install-recommends g++ && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --no-dev --package monai-label-service --python /usr/local/bin/python
@@ -100,6 +103,8 @@ ENV HOME=/home/monai
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --chown=monai:monai deployment/monai/monai_service ./monai_service
 COPY --chown=monai:monai deployment/monai/label_app ./label_app
+COPY --chown=monai:monai deployment/monai/label_inference ./label_inference
+COPY --chown=monai:monai deployment/monai/model_artifacts ./model_artifacts
 COPY --chown=monai:monai deployment/monai/asgi.py deployment/monai/vessel_deployment.py ./
 ENTRYPOINT ["/opt/monai/.venv/bin/uvicorn", "asgi:app", "--host", "0.0.0.0", "--port", "8000"]
 

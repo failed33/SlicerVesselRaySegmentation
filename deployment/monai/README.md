@@ -32,8 +32,8 @@ export MONAI_SERVICE_WORK_DIR=/absolute/writable/service-directory
 build/backend/installed/bin/python -m uvicorn asgi:app --host 127.0.0.1 --port 8000
 ```
 
-The wheel includes `asgi.py`, `vessel_deployment.py`, `label_app/main.py` and
-`monai_service`. Standard `python -m monailabel.main start_server --app <label_app>
+The wheel includes `asgi.py`, `vessel_deployment.py`, `label_app/main.py`,
+`monai_service`, `label_inference` and `model_artifacts`. Standard `python -m monailabel.main start_server --app <label_app>
 --studies <studies>` discovery is also supported. Keep the app directory writable
 for native Label's logs and auxiliary files. Use a persistent writable work
 and session directory. Configure authentication and TLS for external hosting.

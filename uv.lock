@@ -1456,6 +1456,7 @@ name = "monai-label-service"
 version = "0.1.0"
 source = { editable = "deployment/monai" }
 dependencies = [
+    { name = "anyio" },
     { name = "fastapi" },
     { name = "filelock" },
     { name = "jsonlines" },
@@ -1472,7 +1473,7 @@ dependencies = [
     { name = "torchvision", version = "0.29.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torchvision", version = "0.29.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "uvicorn" },
-    { name = "vessel-inference", extra = ["label", "registry"] },
+    { name = "vessel-inference" },
 ]
 
 [package.optional-dependencies]
@@ -1488,12 +1489,14 @@ model-o = [
 
 [package.dev-dependencies]
 arg = [
+    { name = "anyio" },
     { name = "jsonlines" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "vessel-inference", extra = ["arg"], marker = "extra == 'group-19-monai-label-service-arg' or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-arg-webgpu') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-dev') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-model-o') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
 ]
 arg-cuda = [
+    { name = "anyio" },
     { name = "jsonlines" },
     { name = "nvidia-cublas", version = "13.8.0.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
     { name = "onnxruntime-gpu", extra = ["cuda", "cudnn"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
@@ -1502,6 +1505,7 @@ arg-cuda = [
     { name = "vessel-inference", extra = ["arg-support"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
 ]
 arg-webgpu = [
+    { name = "anyio" },
     { name = "jsonlines" },
     { name = "onnxruntime-ep-webgpu" },
     { name = "pydantic" },
@@ -1509,6 +1513,7 @@ arg-webgpu = [
     { name = "vessel-inference", extra = ["arg"], marker = "extra == 'group-19-monai-label-service-arg-webgpu' or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-dev') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-model-o') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
 ]
 dev = [
+    { name = "anyio" },
     { name = "httpx" },
     { name = "httpx-sse" },
     { name = "jsonlines" },
@@ -1521,21 +1526,23 @@ dev = [
     { name = "vessel-inference", extra = ["arg", "model-o"], marker = "extra == 'group-19-monai-label-service-dev' or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-arg-webgpu') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-model-o') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
 ]
 model-o = [
+    { name = "anyio" },
     { name = "jsonlines" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "vessel-inference", extra = ["model-o"], marker = "extra == 'group-19-monai-label-service-model-o' or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-arg-webgpu') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-dev') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda')" },
 ]
 model-o-cuda = [
-    { name = "cuda-bindings" },
+    { name = "anyio" },
     { name = "jsonlines" },
     { name = "nvidia-cublas", version = "13.8.0.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
     { name = "onnxruntime-gpu", extra = ["cuda", "cudnn"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or extra == 'group-19-monai-label-service-model-o-cuda' or (extra != 'extra-19-monai-label-service-arg' and extra != 'extra-19-monai-label-service-model-o' and extra != 'group-19-monai-label-service-arg' and extra != 'group-19-monai-label-service-arg-webgpu' and extra != 'group-19-monai-label-service-dev' and extra != 'group-19-monai-label-service-model-o')" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "vessel-inference", extra = ["arg-support", "model-o-support"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or extra == 'group-19-monai-label-service-model-o-cuda' or (extra != 'extra-19-monai-label-service-arg' and extra != 'extra-19-monai-label-service-model-o' and extra != 'group-19-monai-label-service-arg' and extra != 'group-19-monai-label-service-arg-webgpu' and extra != 'group-19-monai-label-service-dev' and extra != 'group-19-monai-label-service-model-o')" },
+    { name = "vessel-inference", extra = ["arg-support", "cuda", "model-o-support"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or extra == 'group-19-monai-label-service-model-o-cuda' or (extra != 'extra-19-monai-label-service-arg' and extra != 'extra-19-monai-label-service-model-o' and extra != 'group-19-monai-label-service-arg' and extra != 'group-19-monai-label-service-arg-webgpu' and extra != 'group-19-monai-label-service-dev' and extra != 'group-19-monai-label-service-model-o')" },
 ]
 worker-common = [
+    { name = "anyio" },
     { name = "jsonlines" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1543,6 +1550,7 @@ worker-common = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "fastapi", specifier = "==0.142.2" },
     { name = "filelock", specifier = "==4.0.7" },
     { name = "jsonlines", specifier = ">=4,<5" },
@@ -1560,20 +1568,22 @@ requires-dist = [
     { name = "torchvision", marker = "sys_platform != 'linux'", specifier = "==0.29.0" },
     { name = "torchvision", marker = "sys_platform == 'linux'", specifier = "==0.29.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "uvicorn", specifier = "==0.54.0" },
+    { name = "vessel-inference", editable = "packages/vessel-inference" },
     { name = "vessel-inference", extras = ["arg"], marker = "extra == 'arg'", editable = "packages/vessel-inference" },
     { name = "vessel-inference", extras = ["model-o"], marker = "extra == 'model-o'", editable = "packages/vessel-inference" },
-    { name = "vessel-inference", extras = ["registry", "label"], editable = "packages/vessel-inference" },
 ]
 provides-extras = ["arg", "model-o", "kubernetes"]
 
 [package.metadata.requires-dev]
 arg = [
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "vessel-inference", extras = ["arg"], editable = "packages/vessel-inference" },
 ]
 arg-cuda = [
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "nvidia-cublas", marker = "sys_platform == 'win32'", specifier = "==13.8.0.4" },
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = "==1.30.0" },
@@ -1582,6 +1592,7 @@ arg-cuda = [
     { name = "vessel-inference", extras = ["arg-support"], editable = "packages/vessel-inference" },
 ]
 arg-webgpu = [
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "onnxruntime-ep-webgpu", specifier = "==0.4.0" },
     { name = "pydantic", specifier = "==2.13.5" },
@@ -1589,6 +1600,7 @@ arg-webgpu = [
     { name = "vessel-inference", extras = ["arg"], editable = "packages/vessel-inference" },
 ]
 dev = [
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "httpx", specifier = ">=0.28.1,<1" },
     { name = "httpx-sse", specifier = ">=0.4,<1" },
     { name = "jsonlines", specifier = ">=4,<5" },
@@ -1602,22 +1614,24 @@ dev = [
     { name = "vessel-inference", extras = ["model-o"], editable = "packages/vessel-inference" },
 ]
 model-o = [
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "vessel-inference", extras = ["model-o"], editable = "packages/vessel-inference" },
 ]
 model-o-cuda = [
-    { name = "cuda-bindings", specifier = ">=13,<14" },
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "nvidia-cublas", marker = "sys_platform == 'win32'", specifier = "==13.8.0.4" },
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = "==1.30.0" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "vessel-inference", extras = ["arg-support"], editable = "packages/vessel-inference" },
-    { name = "vessel-inference", extras = ["model-o-support"], editable = "packages/vessel-inference" },
+    { name = "vessel-inference", extras = ["model-o-support", "cuda"], editable = "packages/vessel-inference" },
 ]
 worker-common = [
+    { name = "anyio", specifier = "==4.15.1" },
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
@@ -3115,14 +3129,11 @@ arg-support = [
     { name = "scikit-image" },
     { name = "simpleitk" },
 ]
+cuda = [
+    { name = "cuda-bindings", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
 dawn = [
     { name = "onnxruntime" },
-]
-label = [
-    { name = "fastapi" },
-    { name = "monailabel" },
-    { name = "pydantic" },
-    { name = "pydicom" },
 ]
 model-o = [
     { name = "onnx" },
@@ -3134,10 +3145,6 @@ model-o-support = [
     { name = "onnx" },
     { name = "pydantic" },
     { name = "simpleitk" },
-]
-registry = [
-    { name = "filelock" },
-    { name = "mlflow-skinny" },
 ]
 schemas = [
     { name = "pydantic" },
@@ -3158,17 +3165,12 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", marker = "extra == 'label'", specifier = "==0.142.2" },
-    { name = "filelock", marker = "extra == 'registry'", specifier = ">=4,<5" },
-    { name = "mlflow-skinny", marker = "extra == 'registry'", specifier = ">=3.16,<4" },
-    { name = "monailabel", marker = "extra == 'label'", specifier = "==0.8.5" },
+    { name = "cuda-bindings", marker = "(sys_platform == 'linux' and extra == 'cuda') or (sys_platform == 'win32' and extra == 'cuda')", specifier = ">=13,<14" },
     { name = "numpy", specifier = ">=1.26,<3" },
     { name = "onnx", marker = "extra == 'model-o-support'", specifier = ">=1.23,<2" },
     { name = "onnxruntime", marker = "extra == 'arg'", specifier = "==1.30.0" },
     { name = "onnxruntime", marker = "extra == 'dawn'", specifier = "==1.30.0" },
-    { name = "pydantic", marker = "extra == 'label'", specifier = ">=2.13,<3" },
     { name = "pydantic", marker = "extra == 'schemas'", specifier = ">=2.13,<3" },
-    { name = "pydicom", marker = "extra == 'label'", specifier = ">=2.4,<3" },
     { name = "scikit-image", marker = "extra == 'arg-support'", specifier = ">=0.26,<1" },
     { name = "scipy", specifier = ">=1.13,<2" },
     { name = "simpleitk", marker = "extra == 'arg-support'", specifier = ">=2.5,<3" },
@@ -3178,7 +3180,7 @@ requires-dist = [
     { name = "vessel-inference", extras = ["schemas"], marker = "extra == 'model-o-support'" },
     { name = "vessel-rays", editable = "packages/vessel-rays" },
 ]
-provides-extras = ["dawn", "arg-support", "arg", "model-o-support", "model-o", "registry", "schemas", "label"]
+provides-extras = ["dawn", "arg-support", "arg", "model-o-support", "model-o", "schemas", "cuda"]
 
 [package.metadata.requires-dev]
 native = [

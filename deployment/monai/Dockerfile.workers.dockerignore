@@ -9,6 +9,8 @@
 !deployment/monai/asgi.py
 !deployment/monai/vessel_deployment.py
 !deployment/monai/label_app/**
+!deployment/monai/label_inference/**
+!deployment/monai/model_artifacts/**
 !deployment/monai/monai_service/**
 !packages/
 !packages/vessel-rays/

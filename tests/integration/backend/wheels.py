@@ -31,11 +31,14 @@ if TYPE_CHECKING:
 def check_installed_packages() -> dict[str, str]:
     locations = {}
     for name in (
+        "vessel_rays",
         "dawn_ort",
         "cuda_ort",
         "arg_inference",
         "model_o_inference",
         "monai_service",
+        "label_inference",
+        "model_artifacts",
         "asgi",
         "vessel_deployment",
         "label_app.main",

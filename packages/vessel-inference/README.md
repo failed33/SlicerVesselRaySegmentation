@@ -3,7 +3,7 @@
 `vessel-inference` supplies shared ARG and ModelO inference. The base wheel
 depends only on [`vessel-rays`](../vessel-rays/README.md), NumPy and SciPy and is
 tested on Python 3.12 and 3.14. Optional extras select `arg`, `model-o`, `schemas`,
-`registry`, `label` or `dawn`. Native inference and the MONAI Label environment
+`dawn` or `cuda`. Native inference and the MONAI Label environment
 use Python 3.12 and ONNX Runtime 1.30.0.
 
 ARG uses an exported ONNX graph, `plans.json` and `dataset.json`. It does not
@@ -32,8 +32,8 @@ These library controls do not change the hosted request or deployed model contra
 Numerical modules import independently of native execution and server packages.
 `arg_inference.plans` is standard-library-only; importing ARG no longer imports
 its execution dependencies. ModelO still needs ONNX for graph preparation, so its
-native execution extra retains that dependency. The Label service retains its
-upstream runtime requirements; it is not part of the desktop bundle.
+native execution extra retains that dependency. The MONAI Label integration and
+model registry access belong to the service; neither is part of the desktop bundle.
 
 ## In-memory ModelO inference
 
@@ -105,7 +105,7 @@ reject software and Null adapters.
 
 `model-o-support` contains preparation, graph validation and image IO without
 selecting an execution provider. The service's `model-o-cuda` dependency group
-adds ONNX Runtime GPU 1.30 and NVIDIA CUDA Python. See the
+adds ONNX Runtime GPU 1.30 and the `cuda` extra's NVIDIA CUDA Python. See the
 [service instructions](../../deployment/monai/README.md#cuda-execution) for installation.
 
 CUDA and Dawn use the same Slang sampler, graph preparation, capacity groups,

@@ -121,8 +121,6 @@ def test_model_runtime_has_no_source_checkout_or_serving_dependencies():
             "arg_inference",
             "model_o_inference",
             "cuda_ort",
-            "model_artifacts",
-            "label_inference",
         )
         for path in (_SOURCE / package).rglob("*.py")
         for name in _absolute_imports(path)
