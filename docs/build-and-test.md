@@ -179,9 +179,10 @@ uv run --frozen lint-imports
 The Pyrefly configuration covers the distributions, the Slicer module,
 packaging/publication tools and infrastructure/integration tests. It explicitly
 permits missing host modules supplied by Slicer, SlicerVMTK and Pyodide; real
-application tests still validate those APIs. The service's CUDA groups conflict
-with its CPU ONNX Runtime extras and groups, so they are excluded from this
-environment and selected only with `--package monai-label-service --group ...`.
+application tests still validate those APIs. The root `pyproject.toml` declares
+the service's CUDA groups in conflict with every CPU ONNX Runtime extra and group
+of the service and `vessel-inference`, so they are excluded from this environment
+and selected only with `--package monai-label-service --group ...`.
 No type-error categories are disabled to pass these gates. Import Linter contracts
 in the root `pyproject.toml` layer the distributions (`vessel_rays` below the GPU
 runtimes, below model inference, below the service) and keep the service's
