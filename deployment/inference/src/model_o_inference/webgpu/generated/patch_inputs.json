@@ -575,7 +575,7 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "bf04e1422cc4b1e8a826e5d1940cc0a2534fb68099a806dd345fb382ae59d54f",
+    "source_sha256": "47d3f187458cb6d1d4872d86dcf0095e1427f3484e753162365f5afefc3ba619",
     "wgsl_sha256": "5f1cbfbbe065fb99abac68268e0af2887ee30ef4c90806dde949271f68bdb589"
   }
 }

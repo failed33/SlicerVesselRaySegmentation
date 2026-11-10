@@ -605,8 +605,8 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "bf04e1422cc4b1e8a826e5d1940cc0a2534fb68099a806dd345fb382ae59d54f",
-    "cuda_sha256": "8559e1b46c9d06a1c309d0e012db53295fcbbca503e1d3d52e77130d6c6e17b1",
+    "source_sha256": "47d3f187458cb6d1d4872d86dcf0095e1427f3484e753162365f5afefc3ba619",
+    "cuda_sha256": "6c8baeac0cfcfc71486f247e49c5e7a1004b1d7ad745d35ab250e3e745aece66",
     "dependencies": {
       "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
       "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"
