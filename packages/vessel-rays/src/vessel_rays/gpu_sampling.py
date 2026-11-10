@@ -62,8 +62,9 @@ class GpuRawProfileSampler[Buffer]:
     """Upload one CT to a borrowed GPU device and sample raw profiles with Slang.
 
     Results follow ``CpuRawProfileSampler``: exact voxel indices and valid lengths,
-    float32 trilinear HU. The kernel evaluates positions in int32, so it rejects
-    trajectories outside that range. The caller closes ``device`` after the sampler.
+    float32 trilinear HU. The kernel evaluates positions in int32 and output offsets
+    in uint32, so it rejects trajectories and output sizes outside those ranges.
+    The caller closes ``device`` after the sampler.
     """
 
     def __init__(
@@ -97,6 +98,8 @@ class GpuRawProfileSampler[Buffer]:
             raise RuntimeError("Raw sampler is closed")
         _validate_lattice(lattice, length, self._capacity)
         validate_position_range(lattice[:, :3], lattice[:, 3:], length, np.int32)
+        if self._capacity * length > 2**32:
+            raise OverflowError("GPU output offsets require max_rays * length <= 2**32")
         started = time.perf_counter()
         device, rays = self._device, len(lattice)
         kernel, buffers = self._bind(length, volume)

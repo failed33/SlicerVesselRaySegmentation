@@ -155,3 +155,18 @@ def test_rejects_other_scales_and_int32_trajectory_overflow():
     with pytest.raises(OverflowError, match="int32"):
         sampler.sample(lattice, 2)
     sampler.close()
+
+
+class _CtOnlyDevice(_CudaDevice):
+    def empty(self, shape: tuple[int, ...], dtype: DTypeLike) -> np.ndarray:
+        assert not self.tensors, "Only the CT may be allocated"
+        return super().empty(shape, dtype)
+
+
+def test_rejects_uint32_output_offset_overflow_before_allocating():
+    volume = np.zeros((2, 2, 2), np.float32)
+    sampler = GpuRawProfileSampler(_CtOnlyDevice(), volume, 1 << 20, scale=FIXED_POINT_SCALE)
+    lattice = np.array([[0, 0, 0, 1, 0, 0]], np.int32)
+    with pytest.raises(OverflowError, match=r"max_rays \* length <= 2\*\*32"):
+        sampler.sample(lattice, (1 << 12) + 1)
+    sampler.close()
