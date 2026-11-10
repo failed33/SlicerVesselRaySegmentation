@@ -48,22 +48,6 @@ packages = ["monai_service", "label_app", "label_inference", "model_artifacts"]
 [tool.hatch.build.targets.sdist]
 include = ["/monai_service", "/label_app", "/label_inference", "/model_artifacts", "/asgi.py", "/vessel_deployment.py", "/pyproject.toml", "/README.md", "/LICENSE.txt"]
 
-[tool.uv]
-conflicts = [
-    [{ group = "arg-cuda" }, { extra = "arg" }],
-    [{ group = "arg-cuda" }, { extra = "model-o" }],
-    [{ group = "arg-cuda" }, { group = "arg" }],
-    [{ group = "arg-cuda" }, { group = "arg-webgpu" }],
-    [{ group = "arg-cuda" }, { group = "model-o" }],
-    [{ group = "arg-cuda" }, { group = "dev" }],
-    [{ group = "model-o-cuda" }, { extra = "arg" }],
-    [{ group = "model-o-cuda" }, { extra = "model-o" }],
-    [{ group = "model-o-cuda" }, { group = "arg" }],
-    [{ group = "model-o-cuda" }, { group = "arg-webgpu" }],
-    [{ group = "model-o-cuda" }, { group = "model-o" }],
-    [{ group = "model-o-cuda" }, { group = "dev" }],
-]
-
 # Label needs Torch. Our ONNX inference does not use it; select CPU Torch on
 # Linux and choose the inference backend through a separate dependency group.
 [tool.uv.sources]
