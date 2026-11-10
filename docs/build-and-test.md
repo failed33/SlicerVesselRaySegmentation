@@ -411,7 +411,12 @@ under ignored `build/shader-research/`, including `compiler.json`,
 ### Production shader build and contract
 
 The ModelO ray builder is authored in
-`packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang`. Slang 2026.12 generates the WGSL and reflection resources in
+`packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang`. It
+textually includes the shared Q16 rounding, clamped trilinear sampling and ray
+stepping in `packages/vessel-rays/src/vessel_rays/webgpu/rays.slang`; a Slang
+module `import` cannot reference the including kernel's buffers, and inclusion
+keeps the generated ModelO WGSL byte-identical to the previously inlined source.
+Slang 2026.12 generates the WGSL and reflection resources in
 `webgpu/generated/`. Python does not rewrite shader source at runtime.
 
 Regenerate after editing the shader or the shared constants:

@@ -592,6 +592,8 @@
       "compute",
       "-fp-mode",
       "precise",
+      "-I",
+      "packages/vessel-rays/src/vessel_rays/webgpu",
       "-DPATCH_SIZE=48",
       "-DRAY_LENGTH=120",
       "-DFEATURE_COUNT=2",
@@ -605,8 +607,11 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "47d3f187458cb6d1d4872d86dcf0095e1427f3484e753162365f5afefc3ba619",
-    "cuda_sha256": "601f2c1110b2e423dc4b8673ad92aab80b684eff1b46bf311243c821edc9c586",
+    "source_sha256": "37ce0b142f1d6842d311c5773b4edd9164ac091b790330fea99bf60242f3f76a",
+    "include_sha256": {
+      "rays.slang": "5de95ba8c5dc80fab83a29beba51e80cc677104263e4ab994083dc107c4833aa"
+    },
+    "cuda_sha256": "fcedab387d2a0b11b3a2f097c952e20116f65cf24964c2be05e1e44c6cb925fb",
     "dependencies": {
       "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
       "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"

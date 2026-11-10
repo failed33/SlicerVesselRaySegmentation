@@ -562,6 +562,8 @@
       "compute",
       "-fp-mode",
       "precise",
+      "-I",
+      "packages/vessel-rays/src/vessel_rays/webgpu",
       "-DPATCH_SIZE=48",
       "-DRAY_LENGTH=120",
       "-DFEATURE_COUNT=2",
@@ -575,7 +577,10 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "47d3f187458cb6d1d4872d86dcf0095e1427f3484e753162365f5afefc3ba619",
+    "source_sha256": "37ce0b142f1d6842d311c5773b4edd9164ac091b790330fea99bf60242f3f76a",
+    "include_sha256": {
+      "rays.slang": "5de95ba8c5dc80fab83a29beba51e80cc677104263e4ab994083dc107c4833aa"
+    },
     "wgsl_sha256": "5f1cbfbbe065fb99abac68268e0af2887ee30ef4c90806dde949271f68bdb589"
   }
 }

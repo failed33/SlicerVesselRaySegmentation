@@ -24,50 +24,17 @@ RWStructuredBuffer<float> ray_hu;
 RWStructuredBuffer<float> ct_patch;
 
 static const uint PATCH_VOXELS = PATCH_SIZE * PATCH_SIZE * PATCH_SIZE;
-// FIXME: This reads a bit opaque and the responsibility might be refactored out?
-#if FIXED_POINT_SCALE != 65536
-#error ModelO sampling requires the Q16 lattice.
-#endif
 #if FEATURE_COUNT != 2
 #error ModelO requires normalized HU and position, in that order.
 #endif
+#include "rays.slang"
 
-int3 dimensions() { return int3(config[0].depth, config[0].height, config[0].width); }
 int3 patchCorner() { return int3(config[0].cornerZ, config[0].cornerY, config[0].cornerX); }
-bool inVolume(int3 v) { return all(v >= 0) && all(v < dimensions()); }
 bool inPatch(int3 v) { return all(v >= 0) && all(v < int(PATCH_SIZE)); }
-uint volumeIndex(int3 v) {
-    return uint(v.x) * config[0].height * config[0].width + uint(v.y) * config[0].width + uint(v.z);
-}
 uint patchIndex(int3 v) {
     return uint(v.x) * PATCH_SIZE * PATCH_SIZE + uint(v.y) * PATCH_SIZE + uint(v.z);
 }
-int roundFixed(int value) {
-    // Arithmetic shift is floor; low bits are the nonnegative Q16 fraction.
-    // Avoid signed division/remainder lowering differences on negative borders.
-    int quotient = value >> 16;
-    int remainder = value & 65535;
-    int half = FIXED_POINT_SCALE / 2;
-    if (remainder < half) return quotient;
-    if (remainder > half) return quotient + 1;
-    return ((quotient & 1) == 0) ? quotient : quotient + 1;
-}
-int3 roundVoxel(int3 v) { return int3(roundFixed(v.x), roundFixed(v.y), roundFixed(v.z)); }
 float3 toFloat(int3 v) { return float3(v) / float(FIXED_POINT_SCALE); }
-float loadClamped(int3 v) { return volume_zyx[volumeIndex(clamp(v, 0, dimensions() - 1))]; }
-float sampleHU(int3 posFP) {
-    // Split before conversion: float32 whole coordinates lose low Q16 bits
-    // above voxel 256, changing interpolation even though scatter stays exact.
-    int3 lo = posFP >> 16;
-    float3 fraction = float3(posFP & 65535) / float(FIXED_POINT_SCALE);
-    float c00 = lerp(loadClamped(lo), loadClamped(lo + int3(0, 0, 1)), fraction.z);
-    float c01 = lerp(loadClamped(lo + int3(0, 1, 0)), loadClamped(lo + int3(0, 1, 1)), fraction.z);
-    float c10 = lerp(loadClamped(lo + int3(1, 0, 0)), loadClamped(lo + int3(1, 0, 1)), fraction.z);
-    float c11 = lerp(loadClamped(lo + int3(1, 1, 0)), loadClamped(lo + int3(1, 1, 1)), fraction.z);
-    float c0 = lerp(c00, c01, fraction.y);
-    float c1 = lerp(c10, c11, fraction.y);
-    return lerp(c0, c1, fraction.x);
-}
 void writeMask(uint index, bool valid) {
     uint word = index / 4;
     if (index % 4 == 0) ray_mask[word] = 0;
@@ -91,7 +58,7 @@ void buildRay(uint ray) {
     uint validCount = 0;
     bool stopped = false;
     for (uint k = 0; k < RAY_LENGTH; ++k) {
-        int3 posFP = originFP + stepFP * int(k + 1);
+        int3 posFP = RAY_SAMPLE_FP(originFP, stepFP, k);
         int3 voxel = roundVoxel(posFP);
         int3 local = voxel - corner;
         // Match training: stop at the first volume or patch exit.

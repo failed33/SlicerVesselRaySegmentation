@@ -7,6 +7,7 @@ import hashlib
 import json
 import platform
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -22,6 +23,8 @@ SOURCE = ROOT / "packages/vessel-inference/src"
 # CI runs this tool with a bare interpreter, without the workspace environment.
 SOURCES = (SOURCE, ROOT / "packages/vessel-rays/src")
 SHADERS = SOURCE / "model_o_inference/webgpu"
+# Shared ray sampling sources, textually included by the kernels.
+INCLUDE = ROOT / "packages/vessel-rays/src/vessel_rays/webgpu"
 VERSION = "2026.12"
 ASSETS = {
     ("Darwin", "arm64"): (
@@ -87,20 +90,32 @@ def compile_shaders(compiler: Path, output: Path) -> None:
     for target in ("wgsl", "cuda"):
         code = output / f"{source.stem}.{'cu' if target == 'cuda' else 'wgsl'}"
         reflection = output / f"{source.stem}{'.cuda' if target == 'cuda' else ''}.json"
-        flags = ["-target", target, *FLAGS, *(f"-D{k}={v}" for k, v in values.items())]
-        subprocess.run(
-            [
-                str(compiler),
-                source.relative_to(ROOT).as_posix(),
-                *flags,
-                "-o",
-                str(code),
-                "-reflection-json",
-                str(reflection),
-            ],
-            cwd=ROOT,
-            check=True,
-        )
+        flags = [
+            "-target",
+            target,
+            *FLAGS,
+            "-I",
+            INCLUDE.relative_to(ROOT).as_posix(),
+            *(f"-D{k}={v}" for k, v in values.items()),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            depfile = Path(temporary) / "sources.d"
+            subprocess.run(
+                [
+                    str(compiler),
+                    source.relative_to(ROOT).as_posix(),
+                    *flags,
+                    "-o",
+                    str(code),
+                    "-reflection-json",
+                    str(reflection),
+                    "-depfile",
+                    str(depfile),
+                ],
+                cwd=ROOT,
+                check=True,
+            )
+            includes = included_sources(source, depfile.read_text())
         metadata = json.loads(reflection.read_text())
         dependencies = package_cuda(compiler, code, metadata) if target == "cuda" else {}
         build: dict[str, Any] = {
@@ -108,12 +123,24 @@ def compile_shaders(compiler: Path, output: Path) -> None:
             "flags": flags,
             "constants": values,
             "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+            "include_sha256": {
+                path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in includes
+            },
             f"{target}_sha256": hashlib.sha256(code.read_bytes()).hexdigest(),
         }
         if dependencies:
             build["dependencies"] = dependencies
         metadata["build"] = build
         reflection.write_text(json.dumps(metadata, indent=2) + "\n")
+
+
+def included_sources(source: Path, depfile: str) -> list[Path]:
+    """Return the shared sources a kernel included, from the compiler's Makefile depfile."""
+    _target, _separator, dependencies = depfile.partition(": ")
+    includes = sorted({Path(path) for path in shlex.split(dependencies)} - {source})
+    if any(path.parent != INCLUDE for path in includes):
+        raise ValueError(f"Kernels may include only shared ray sources: {includes}")
+    return includes
 
 
 def package_cuda(compiler: Path, code: Path, metadata: dict[str, Any]) -> dict[str, str]:

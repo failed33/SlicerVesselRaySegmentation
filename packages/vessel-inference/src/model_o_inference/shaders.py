@@ -9,10 +9,13 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
+import vessel_rays
+
 from .constants import SHADER_CONSTANTS
 
 _BUFFER = TypeVar("_BUFFER")
 _ROOT = Path(__file__).with_name("webgpu")
+_INCLUDE = Path(vessel_rays.__file__).with_name("webgpu")
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,9 @@ def load_shader(name: str, target: Literal["wgsl", "cuda"] = "wgsl") -> Shader:
     _verify_dependencies(build)
     if hashlib.sha256((_ROOT / f"{name}.slang").read_bytes()).hexdigest() != build["source_sha256"]:
         raise ValueError(f"Slang source digest mismatch: {name}")
+    for include, digest in build["include_sha256"].items():
+        if hashlib.sha256((_INCLUDE / include).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Slang source digest mismatch: {include}")
     if build["constants"] != SHADER_CONSTANTS or SHADER_CONSTANTS["RAY_LENGTH"] % 4:
         raise ValueError("Generated shader and ModelO geometry disagree")
     if len(metadata["entryPoints"]) != 1 or metadata["entryPoints"][0]["stage"] != "compute":
