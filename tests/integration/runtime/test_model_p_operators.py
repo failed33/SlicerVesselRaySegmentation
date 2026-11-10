@@ -46,11 +46,13 @@ _RTOL, _ATOL = 1e-4, 1e-5
 # with fallback names the nodes. Observed on Metal; the provider registers no kernel
 # for them ("webgpu kernel not found in registries"): GridSample only as 4D before
 # opset 20, ConvTranspose only before opset 22, IsNaN, IsInf and Or not at all.
+# Production ships the Gather trilinear form, the comparison finite guard and the
+# ConvTranspose lowering of graph preparation instead.
 KNOWN_UNSUPPORTED: Mapping[str, Mapping[str, str]] = {
     _WEBGPU: {
         "grid_sample": "[('CPUExecutionProvider', 'GridSample')]",
-        "conv_transpose3d": "[('CPUExecutionProvider', 'ConvTranspose')]",
-        "moe_finite_guard": "[('CPUExecutionProvider', 'IsInf'), "
+        "conv_transpose3d_unprepared": "[('CPUExecutionProvider', 'ConvTranspose')]",
+        "moe_finite_guard_isnan": "[('CPUExecutionProvider', 'IsInf'), "
         "('CPUExecutionProvider', 'IsNaN'), ('CPUExecutionProvider', 'Or')]",
     },
     _CUDA: {},
@@ -78,8 +80,11 @@ class _Graph:
         self.initializers.append(numpy_helper.from_array(np.asarray(value), name))
         return name
 
-    def model(self, *outputs: str) -> bytes:
-        """Infer output types and prepare the graph as production prepares exports."""
+    def model(self, *outputs: str, prepare: bool = True) -> bytes:
+        """Infer output types and prepare the graph as production prepares exports.
+
+        ``prepare=False`` keeps operators that preparation lowers, to record their support.
+        """
         graph = helper.make_graph(
             self.nodes,
             "model_p_pattern",
@@ -95,8 +100,10 @@ class _Graph:
         opsets = [helper.make_opsetid("", OPSET)]
         # The newest IR version of the installed onnx can exceed the pinned runtime's.
         ir_version = helper.find_min_ir_version_for(opsets)
-        model = helper.make_model(graph, opset_imports=opsets, ir_version=ir_version)
-        return prepare_graph(onnx.shape_inference.infer_shapes(model, strict_mode=True), {})
+        model = onnx.shape_inference.infer_shapes(
+            helper.make_model(graph, opset_imports=opsets, ir_version=ir_version), strict_mode=True
+        )
+        return prepare_graph(model, {}) if prepare else model.SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -178,27 +185,43 @@ def channel_layer_norm() -> Pattern:
 
 
 def convolution(
-    op: str, shape: tuple[int, ...], weight_shape: tuple[int, ...], **attributes: Any
+    op: str,
+    shape: tuple[int, ...],
+    weight_shape: tuple[int, ...],
+    prepare: bool = True,
+    **attributes: Any,
 ) -> Pattern:
     rng = np.random.default_rng(3)
     g = _Graph(x=rng.standard_normal(shape, np.float32))
     outputs = weight_shape[1] if op == "ConvTranspose" else weight_shape[0]
     weight = g.constant(rng.standard_normal(weight_shape, np.float32) / 4)
     output = g(op, "x", weight, g.constant(rng.standard_normal(outputs, np.float32)), **attributes)
-    return Pattern(g.model(output), g.inputs)
+    reference = g.model(output, prepare=False) if prepare and op == "ConvTranspose" else None
+    return Pattern(g.model(output, prepare=prepare), g.inputs, reference)
 
 
-def moe_finite_guard() -> Pattern:
-    """Router validity: ``ray_mask & isfinite(hidden).all(dim=1)``, zeroing other samples."""
+def moe_finite_guard(comparison: bool) -> Pattern:
+    """Router validity: ``ray_mask & isfinite(hidden).all(dim=1)``, zeroing other samples.
+
+    Exports emit ``|x| <= float32 max``: NaN fails every comparison and infinities
+    exceed the bound. IsNaN, IsInf and Or are the raw form.
+    """
     rng = np.random.default_rng(4)
     hidden = rng.standard_normal((16, 8, 10), np.float32)
     hidden[0, 1, 2], hidden[3, 0, 5], hidden[7, 4, 9] = np.nan, np.inf, -np.inf
     g = _Graph(hidden=hidden, ray_mask=rng.random((16, 10)) < 0.8)
-    finite = g("Not", g("Or", g("IsNaN", "hidden"), g("IsInf", "hidden")))
+    if comparison:
+        largest = g.constant(np.finfo(np.float32).max)
+        finite = g("LessOrEqual", g("Abs", "hidden"), largest)
+    else:
+        finite = g("Not", g("Or", g("IsNaN", "hidden"), g("IsInf", "hidden")))
     all_finite = g("ReduceMin", g("Cast", finite, to=TensorProto.FLOAT), g.constant([1]))
     mask = g("Unsqueeze", "ray_mask", g.constant([1]))
     valid = g("And", mask, g("Cast", all_finite, to=TensorProto.BOOL))
-    return Pattern(g.model(g("Where", valid, "hidden", g.constant(np.float32(0)))), g.inputs)
+    reference = moe_finite_guard(comparison=False).model if comparison else None
+    return Pattern(
+        g.model(g("Where", valid, "hidden", g.constant(np.float32(0)))), g.inputs, reference
+    )
 
 
 def moe_routing() -> Pattern:
@@ -300,10 +323,20 @@ PATTERNS: Mapping[str, Callable[[], Pattern]] = {
     ),
     "conv3d_pointwise": partial(convolution, "Conv", (1, 16, 4, 5, 6), (8, 16, 1, 1, 1)),
     "conv1d_kernel5": partial(convolution, "Conv", (6, 8, 24), (16, 8, 5), pads=[2, 2]),
+    # Preparation lowers it to a pointwise Conv, Reshape and Transpose.
     "conv_transpose3d": partial(
         convolution, "ConvTranspose", (1, 8, 3, 4, 5), (8, 4, 2, 2, 2), strides=[2] * 3
     ),
-    "moe_finite_guard": moe_finite_guard,
+    "conv_transpose3d_unprepared": partial(
+        convolution,
+        "ConvTranspose",
+        (1, 8, 3, 4, 5),
+        (8, 4, 2, 2, 2),
+        prepare=False,
+        strides=[2] * 3,
+    ),
+    "moe_finite_guard": partial(moe_finite_guard, comparison=True),
+    "moe_finite_guard_isnan": partial(moe_finite_guard, comparison=False),
     "moe_routing": moe_routing,
     "scatter_add": partial(scatter, "add", 0.0),
     "scatter_max": partial(scatter, "max", -np.inf),
@@ -454,13 +487,17 @@ def assert_matches(actual: Arrays, expected: Arrays) -> None:
 
 
 class ModelPOperatorTest(unittest.TestCase):
-    def test_gather_trilinear_equals_grid_sample_on_cpu(self) -> None:
-        fallback = gather_trilinear()
-        assert fallback.reference is not None
-        (actual,), (expected,) = (
-            _cpu(model, fallback.inputs) for model in (fallback.model, fallback.reference)
-        )
-        np.testing.assert_allclose(actual, expected, rtol=_RTOL, atol=_ATOL)
+    def test_replacements_equal_their_reference_on_cpu(self) -> None:
+        # Gather trilinear, the comparison finite guard and the lowered ConvTranspose.
+        for name, build in PATTERNS.items():
+            pattern = build()
+            if pattern.reference is None:
+                continue
+            with self.subTest(pattern=name):
+                actual = _cpu(pattern.model, pattern.inputs)
+                expected = _cpu(pattern.reference, pattern.inputs)
+                for value, reference in zip(actual, expected, strict=True):
+                    np.testing.assert_allclose(value, reference, rtol=_RTOL, atol=_ATOL)
 
     @unittest.skipIf(_ASSETS is None, "Set DAWN_ORT_NATIVE_ASSETS to run Dawn operator acceptance")
     def test_webgpu_provider(self) -> None:

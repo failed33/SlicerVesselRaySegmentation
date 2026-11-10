@@ -5,17 +5,19 @@ Changes are held in memory. The trained artifact is never overwritten.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set
+from math import prod
 from typing import Final
 
+import numpy as np
 import onnx
-from onnx import TensorProto, helper
+from onnx import TensorProto, helper, numpy_helper
 
 OPSET: Final[int] = 24
 
 
 def prepare_graph(model: onnx.ModelProto, dimensions: Mapping[str, int]) -> bytes:
-    """Convert to ``OPSET``, fix named dimensions, infer shapes and lower GroupNorm.
+    """Convert to ``OPSET``, fix named dimensions, infer shapes, lower GroupNorm and ConvTranspose.
 
     Named dimensions absent from ``dimensions`` remain dynamic.
     """
@@ -26,6 +28,7 @@ def prepare_graph(model: onnx.ModelProto, dimensions: Mapping[str, int]) -> byte
                 dim.dim_value = dimensions[dim.dim_param]
     model = onnx.shape_inference.infer_shapes(model, strict_mode=True, data_prop=True)
     _lower_group_norm(model, OPSET)
+    _lower_conv_transpose(model)
     onnx.checker.check_model(model)
     return model.SerializeToString()
 
@@ -97,18 +100,114 @@ def _lower_group_norm(model: onnx.ModelProto, opset: int) -> None:
         value.name: value.type.tensor_type
         for value in [*model.graph.input, *model.graph.value_info]
     }
-    names = {name for node in model.graph.node for name in [*node.input, *node.output]}
-    names.update(value.name for value in [*model.graph.input, *model.graph.initializer])
+    names = _tensor_names(model)
     nodes = []
     for index, node in enumerate(model.graph.node):
         if node.op_type != "GroupNormalization" or node.domain not in ("", "ai.onnx"):
             nodes.append(node)
             continue
-        prefix = f"_model_o_group_norm_{index}/"
-        while any(name.startswith(prefix) for name in names):
-            prefix = "_" + prefix
+        prefix = _unique_prefix(names, f"_model_o_group_norm_{index}/")
         nodes.extend(_group_norm_nodes(node, types[node.input[0]], prefix))
     del model.graph.node[:]
     model.graph.node.extend(nodes)
     # Replaced operator intermediates may have stale inferred dimensions.
     del model.graph.value_info[:]
+
+
+def _tensor_names(model: onnx.ModelProto) -> set[str]:
+    names = {name for node in model.graph.node for name in [*node.input, *node.output]}
+    names.update(value.name for value in [*model.graph.input, *model.graph.initializer])
+    return names
+
+
+def _unique_prefix(names: Set[str], prefix: str) -> str:
+    while any(name.startswith(prefix) for name in names):
+        prefix = "_" + prefix
+    return prefix
+
+
+def _conv_transpose_nodes(
+    node: onnx.NodeProto, initializers: Mapping[str, onnx.TensorProto], prefix: str
+) -> tuple[list[onnx.NodeProto], list[onnx.TensorProto]]:
+    attributes = {value.name: helper.get_attribute_value(value) for value in node.attribute}
+    parameters = [name for name in node.input[1:] if name]
+    if any(name not in initializers for name in parameters):
+        raise ValueError(f"ConvTranspose {node.name!r} requires initializer weights and bias")
+    weight, *bias = (numpy_helper.to_array(initializers[name]) for name in parameters)
+    kernel = list(weight.shape[2:])
+    rank = len(kernel)
+    if (
+        attributes.get("auto_pad", b"NOTSET") != b"NOTSET"
+        or attributes.get("group", 1) != 1
+        or "output_shape" in attributes
+        or list(attributes.get("kernel_shape", kernel)) != kernel
+        or list(attributes.get("strides", [1] * rank)) != kernel
+        or any(attributes.get("pads", [0] * 2 * rank))
+        or any(attributes.get("output_padding", [0] * rank))
+        or list(attributes.get("dilations", [1] * rank)) != [1] * rank
+    ):
+        raise ValueError(
+            f"ConvTranspose {node.name!r} is supported only with kernel equal to stride and "
+            "no padding, output padding, dilation, groups or output shape"
+        )
+    channels = weight.shape[1]
+    # Pointwise output channel (o, k...) holds kernel tap k of output channel o.
+    pointwise = np.moveaxis(weight, 0, -1).reshape(channels * prod(kernel), -1, *[1] * rank)
+    tensors = [numpy_helper.from_array(pointwise, prefix + "weight")]
+    tensors += [numpy_helper.from_array(np.repeat(b, prod(kernel)), prefix + "bias") for b in bias]
+    nodes: list[onnx.NodeProto] = []
+
+    def emit(op: str, *inputs: str, output: str | None = None, **attrs) -> str:
+        output = output or f"{prefix}{len(nodes)}"
+        nodes.append(helper.make_node(op, inputs, [output], name=f"{prefix}{len(nodes)}", **attrs))
+        return output
+
+    def constant(values: list[int]) -> str:
+        return emit(
+            "Constant", value=helper.make_tensor("", TensorProto.INT64, [len(values)], values)
+        )
+
+    taps = emit("Conv", node.input[0], *(t.name for t in tensors), kernel_shape=[1] * rank)
+    batch = emit("Shape", node.input[0], end=1)
+    spatial = emit("Shape", node.input[0], start=2)
+    split = emit(
+        "Reshape", taps, emit("Concat", batch, constant([channels, *kernel]), spatial, axis=0)
+    )
+    # [N, C, k..., d...] -> [N, C, d0, k0, d1, k1, ...]: each tap follows its input voxel.
+    interleaved = [
+        axis for pair in zip(range(2 + rank, 2 + 2 * rank), range(2, 2 + rank)) for axis in pair
+    ]
+    moved = emit("Transpose", split, perm=[0, 1, *interleaved])
+    shape = emit(
+        "Concat", batch, constant([channels]), emit("Mul", spatial, constant(kernel)), axis=0
+    )
+    emit("Reshape", moved, shape, output=node.output[0])
+    return nodes, tensors
+
+
+def _lower_conv_transpose(model: onnx.ModelProto) -> None:
+    """Replace ConvTranspose with kernel equal to stride by a pointwise Conv and depth-to-space.
+
+    Without padding, dilation or groups each output voxel receives exactly one kernel tap,
+    ``y[n, o, s*i + k] = b[o] + sum_c x[n, c, i] * w[c, o, k]``. A 1x1 Conv to
+    ``C_out * prod(stride)`` channels computes these sums; Reshape and Transpose place
+    the taps. ORT's WebGPU provider registers ConvTranspose only before opset 22.
+    """
+    initializers = {tensor.name: tensor for tensor in model.graph.initializer}
+    names = _tensor_names(model)
+    nodes, replaced = [], set()
+    for index, node in enumerate(model.graph.node):
+        if node.op_type != "ConvTranspose" or node.domain not in ("", "ai.onnx"):
+            nodes.append(node)
+            continue
+        prefix = _unique_prefix(names, f"_conv_transpose_{index}/")
+        replacement, tensors = _conv_transpose_nodes(node, initializers, prefix)
+        nodes.extend(replacement)
+        model.graph.initializer.extend(tensors)
+        replaced.update(name for name in node.input[1:] if name)
+    del model.graph.node[:]
+    model.graph.node.extend(nodes)
+    # The rearranged copies replace the original weights unless other nodes share them.
+    used = {name for node in nodes for name in node.input}
+    for name in replaced - used:
+        model.graph.initializer.remove(initializers[name])

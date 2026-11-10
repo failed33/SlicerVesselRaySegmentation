@@ -1,0 +1,115 @@
+"""ConvTranspose lowering equals ONNX Runtime's CPU ConvTranspose bit for bit."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import onnx
+import onnxruntime as ort
+import pytest
+from onnx import helper, numpy_helper
+from ray_patch_inference.graph_preparation import OPSET, prepare_graph
+
+
+def conv_transpose_model(
+    data_shape: tuple[int, ...],
+    weight: np.ndarray,
+    bias: np.ndarray | None,
+    *,
+    weight_input: bool = False,
+    **attributes: Any,
+) -> onnx.ModelProto:
+    tensor = helper.np_dtype_to_tensor_dtype(weight.dtype)
+    initializers = [numpy_helper.from_array(weight, "weight")]
+    inputs = [helper.make_tensor_value_info("x", tensor, ["batch", *data_shape[1:]])]
+    if weight_input:
+        inputs.append(helper.make_tensor_value_info("weight", tensor, weight.shape))
+        initializers.clear()
+    names = ["x", "weight"]
+    if bias is not None:
+        initializers.append(numpy_helper.from_array(bias, "bias"))
+        names.append("bias")
+    graph = helper.make_graph(
+        [helper.make_node("ConvTranspose", names, ["y"], name="up", **attributes)],
+        "conv_transpose",
+        inputs,
+        [helper.make_value_info("y", onnx.TypeProto())],
+        initializers,
+    )
+    opsets = [helper.make_opsetid("", OPSET)]
+    model = helper.make_model(
+        graph, opset_imports=opsets, ir_version=helper.find_min_ir_version_for(opsets)
+    )
+    return onnx.shape_inference.infer_shapes(model, strict_mode=True)
+
+
+def run(model: bytes, data: np.ndarray) -> np.ndarray:
+    session = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
+    (result,) = session.run(None, {"x": data})
+    assert isinstance(result, np.ndarray)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("data_shape", "kernel", "dtype", "with_bias"),
+    [
+        ((1, 8, 3, 4, 5), (2, 2, 2), np.float32, True),
+        ((2, 12, 6, 6, 6), (2, 2, 2), np.float32, True),
+        ((1, 5, 3, 4, 5), (1, 2, 3), np.float32, False),
+        ((1, 6, 3, 4, 5), (2, 2, 2), np.float16, True),
+        ((3, 4, 7), (3,), np.float32, True),
+    ],
+)
+def test_lowered_conv_transpose_equals_cpu_conv_transpose(data_shape, kernel, dtype, with_bias):
+    rng = np.random.default_rng(len(data_shape) * sum(kernel))
+    channels = 4
+    weight = rng.standard_normal((data_shape[1], channels, *kernel)).astype(dtype)
+    bias = rng.standard_normal(channels).astype(dtype) if with_bias else None
+    data = rng.standard_normal(data_shape).astype(dtype)
+    model = conv_transpose_model(data_shape, weight, bias, strides=list(kernel))
+    prepared = prepare_graph(model, {})
+    lowered = onnx.load_from_string(prepared)
+    assert "ConvTranspose" not in {node.op_type for node in lowered.graph.node}
+    # The rearranged copies replace the original weight and bias.
+    assert {tensor.name for tensor in lowered.graph.initializer}.isdisjoint({"weight", "bias"})
+    expected = run(model.SerializeToString(), data)
+    actual = run(prepared, data)
+    assert actual.dtype == expected.dtype and actual.shape == expected.shape
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_shared_weights_remain_for_their_other_users():
+    rng = np.random.default_rng(3)
+    weight = rng.standard_normal((4, 4, 2, 2, 2)).astype(np.float32)
+    model = conv_transpose_model((1, 4, 2, 3, 2), weight, None, strides=[2, 2, 2])
+    model.graph.output.append(helper.make_value_info("weight_copy", onnx.TypeProto()))
+    model.graph.node.append(helper.make_node("Identity", ["weight"], ["weight_copy"]))
+    lowered = onnx.load_from_string(prepare_graph(model, {}))
+    assert "weight" in {tensor.name for tensor in lowered.graph.initializer}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"strides": [1, 1, 1]},
+        {"strides": [2, 2, 2], "pads": [1, 0, 0, 0, 0, 0]},
+        {"strides": [2, 2, 2], "output_padding": [1, 0, 0]},
+        {"strides": [2, 2, 2], "dilations": [2, 1, 1]},
+        {"strides": [2, 2, 2], "group": 2},
+        {"strides": [2, 2, 2], "auto_pad": "SAME_UPPER"},
+        {"strides": [2, 2, 2], "output_shape": [4, 6, 8]},
+    ],
+)
+def test_other_conv_transpose_forms_fail_explicitly(change):
+    weight = np.ones((4, 2, 2, 2, 2), np.float32)
+    model = conv_transpose_model((1, 4, 2, 3, 4), weight, None, **change)
+    with pytest.raises(ValueError, match="kernel equal to stride"):
+        prepare_graph(model, {})
+
+
+def test_conv_transpose_weights_must_be_initializers():
+    weight = np.ones((4, 2, 2, 2, 2), np.float32)
+    model = conv_transpose_model((1, 4, 2, 3, 4), weight, None, weight_input=True, strides=[2] * 3)
+    with pytest.raises(ValueError, match="initializer weights"):
+        prepare_graph(model, {})

@@ -490,8 +490,15 @@ tiny synthetic graph at the shipped opset with the production session policy, CP
 fallback disabled and every node required on the device; the CPU provider supplies
 the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
 lists the observed gaps per provider, so the test fails when support changes in
-either direction. It runs with `DAWN_ORT_NATIVE_ASSETS` in the native CI job and on
-CUDA when a device is present:
+either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+
+and IsNaN/IsInf/Or. ModelP therefore ships the Gather trilinear form and the finite
+guard `|x| <= float32 max`, and `ray_patch_inference.graph_preparation` lowers
+ConvTranspose with kernel equal to stride and no padding, dilation or groups into a
+pointwise Conv followed by Reshape/Transpose depth-to-space; other ConvTranspose forms
+are rejected. On ONNX Runtime's CPU provider the lowering equals ConvTranspose bit
+for bit in FP32 and FP16. The raw operators remain listed as unsupported. The test
+runs with `DAWN_ORT_NATIVE_ASSETS` in the native CI job and on CUDA when a device is
+present:
 
 ```sh
 python -m unittest discover -s tests/integration/runtime -p test_model_p_operators.py -v
