@@ -9,9 +9,9 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import chain, islice
 
 import numpy as np
@@ -21,7 +21,7 @@ from vessel_rays.lattice import FIXED_POINT_SCALE
 
 from .constants import LOGIT_THRESHOLD, PATCH_SIZE, SAMPLE_SPACING_MM, V6_RAY_GEOMETRY
 from .inputs import PackedRayCase, pack_ray_geometry
-from .patch_execution import PatchBackend, PatchPipeline, SupportsClose
+from .patch_execution import PatchBackend, PatchPipeline, RayRequest, SupportsClose
 from .planning import V6_PATCH_SETTINGS, PatchPlan, build_patch_plans
 from .preparation import RayContext, prepare_ray_context, require_polylines_inside
 from .progress import PatchProgress, ProgressObserver
@@ -78,12 +78,22 @@ class _PatchRun:
     def patch_count(self) -> int:
         return sum(len(plans) for plans in self.groups.values())
 
+    @property
+    def patch_rays(self) -> tuple[int, ...]:
+        """Each patch's ray slots after padding, in submission order."""
+        return tuple(
+            _padded(len(plan.ray_indices), capacity)
+            for capacity, plans in self.groups.items()
+            for plan in plans
+        )
+
 
 @dataclass(frozen=True)
 class _Inference:
     mask: NDArray[np.bool_]
     provider: str
     backend: str
+    prepared: Mapping[str, object] = field(default_factory=dict)
 
 
 class _ProgressReporter:
@@ -120,6 +130,8 @@ def predict_image(
     open_backend: BackendOpener,
     queue_depth: int,
     observer: ProgressObserver | None,
+    *,
+    ray_chunk: int | None = None,
 ) -> tuple[sitk.Image, dict[str, object]]:
     """Infer an in-memory CT on the backend that ``open_backend`` opens for its volume.
 
@@ -127,10 +139,13 @@ def predict_image(
     vertices outside it raise ``PolylineOutsideVolume``.
     The returned binary image retains its spacing, origin and direction. Device
     resources are invocation-local and released before returning or raising.
+    Without ``ray_chunk``, patches run in capacity groups of fixed session size;
+    with it, one pipeline runs every patch padded to whole chunks of that size.
     """
     volume = _volume_from_image(image)
     context = _prepare_rays(volume, parameters)
-    groups = _capacity_groups(_plan_patches(context, parameters))
+    plans = _plan_patches(context, parameters)
+    groups = _capacity_groups(plans) if ray_chunk is None else {ray_chunk: plans}
     run = _PatchRun(volume, context, groups, queue_depth)
     inference = _infer(run, open_backend, observer)
     mask = _mask_image(inference.mask, volume.reference)
@@ -184,6 +199,11 @@ def _plan_patches(context: RayContext, parameters: RayPatchParameters) -> list[P
     return plans
 
 
+def _padded(rays: int, capacity: int) -> int:
+    """Round up to whole multiples of the capacity; capacity groups hold at most one."""
+    return -(-rays // capacity) * capacity
+
+
 def _capacity_groups(plans: list[PatchPlan]) -> dict[int, list[PatchPlan]]:
     """Reduce invalid-ray padding with at most three sequential session sizes."""
     maximum = max(len(plan.ray_indices) for plan in plans)
@@ -204,6 +224,9 @@ def _infer(
     depth, height, width = run.volume.array.shape
     merger = MaskMerger((depth, height, width))
     with open_backend(run.volume.array) as backend:
+        prepared: Mapping[str, object] = {}
+        if backend.prepare is not None:
+            prepared = backend.prepare(RayRequest(run.context, run.patch_rays))
         progress = _ProgressReporter(run.patch_count, observer)
         for index, (capacity, plans) in enumerate(run.groups.items(), start=1):
             logger.info(
@@ -214,7 +237,7 @@ def _infer(
                 capacity,
             )
             _infer_group(backend, run, capacity, plans, merger, progress)
-    return _Inference(merger.finalize(), backend.provider, backend.name)
+    return _Inference(merger.finalize(), backend.provider, backend.name, prepared)
 
 
 @timed
@@ -240,12 +263,13 @@ def _infer_group(
 def _ray_case(
     volume: _Volume, context: RayContext, plan: PatchPlan, capacity: int
 ) -> PackedRayCase:
-    """Gather a plan's Q16 rays and pad them to the group capacity."""
+    """Gather a plan's Q16 rays and pad them to whole multiples of the capacity."""
     count = len(plan.ray_indices)
-    lattice = np.zeros((capacity, 6), dtype=np.int32)
+    slots = _padded(count, capacity)
+    lattice = np.zeros((slots, 6), dtype=np.int32)
     lattice[:, :3] = _PADDING_ORIGIN_FP
     lattice[:count] = context.ray_lattice_fp[plan.ray_indices]
-    origin_hu = np.full(capacity, _PADDING_ORIGIN_HU, dtype=np.float32)
+    origin_hu = np.full(slots, _PADDING_ORIGIN_HU, dtype=np.float32)
     origin_hu[:count] = context.ray_origin_hu[plan.ray_indices]
     geometry = pack_ray_geometry(lattice, origin_hu)
     return PackedRayCase(volume.array, volume.spacing, geometry, plan.center_zyx, plan.h0)
@@ -291,7 +315,8 @@ def _metadata(
         "gathered_ray_slots": sum(
             len(plan.ray_indices) for plans in groups.values() for plan in plans
         ),
-        "padded_ray_slots": sum(capacity * len(plans) for capacity, plans in groups.items()),
+        "padded_ray_slots": sum(run.patch_rays),
         "overlap": parameters.overlap,
         "logit_threshold": LOGIT_THRESHOLD,
+        **inference.prepared,
     }

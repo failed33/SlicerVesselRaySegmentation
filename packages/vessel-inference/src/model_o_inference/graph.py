@@ -6,13 +6,11 @@ Changes are held in memory. The trained artifact is never overwritten.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 import onnx
 from onnx import TensorProto
-from ray_patch_inference.constants import FEATURE_CHANNELS, PATCH_SIZE
+from ray_patch_inference.constants import DAWN_PROVIDER_OPTIONS, FEATURE_CHANNELS, PATCH_SIZE
 from ray_patch_inference.graph_preparation import prepare_graph
 from ray_patch_inference.metadata import require_v6_metadata
 from ray_patch_inference.shader_contract import output_specs
@@ -21,15 +19,6 @@ from .constants import OUTPUT_NAME
 
 if TYPE_CHECKING:
     from dawn_ort import DawnHost, GpuSession
-
-DAWN_PROVIDER_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "preferredLayout": "NCHW",
-        "enableInt64": "1",
-        # Ray intermediates exceed the bucket cache's 160 MiB limit.
-        "storageBufferCacheMode": "simple",
-    }
-)
 
 
 def prepare_model_o(path: str, n_rays: int | None) -> bytes:
