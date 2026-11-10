@@ -9,8 +9,6 @@ import numpy as np
 
 from vessel_rays.sampling import sample_origin_hu
 
-from .geometry import OriginSamplingPolicy
-
 _NEAR_ZERO = 1e-12
 
 
@@ -26,14 +24,7 @@ class PolylineSample(TypedDict):
 _DEGENERATE_TANGENT = np.array([1.0, 0.0, 0.0], dtype=np.float64)
 
 
-def _validate_polyline(
-    path_arr: np.ndarray,
-    spacing_mm: float,
-    spacing_arr: np.ndarray,
-    origin_sampling_policy: OriginSamplingPolicy,
-) -> None:
-    if origin_sampling_policy not in {"max_spacing", "legacy_serving"}:
-        raise ValueError("Unsupported origin sampling policy")
+def _validate_polyline(path_arr: np.ndarray, spacing_mm: float, spacing_arr: np.ndarray) -> None:
     if not np.isfinite(spacing_mm) or spacing_mm <= 0:
         raise ValueError("spacing_mm must be finite and positive")
     if spacing_arr.shape != (3,) or not np.all(np.isfinite(spacing_arr) & (spacing_arr > 0)):
@@ -45,19 +36,14 @@ def _validate_polyline(
 
 
 def sample_polyline_geometry(
-    path_arr: np.ndarray,
-    spacing_mm: float,
-    spacing_arr: np.ndarray,
-    origin_sampling_policy: OriginSamplingPolicy,
+    path_arr: np.ndarray, spacing_mm: float, spacing_arr: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Interpolate a nonempty line with explicit physical origin placement.
+    """Place ceil(length/spacing)+1 origins along a nonempty line's physical arclength.
 
-    ``max_spacing`` uses ceil(length/spacing)+1 and tangents on the resampled
-    physical path. Adjacent chord lengths can be shorter at bends. Q16
-    quantization happens later. ``legacy_serving`` retains the historical
-    floor rule and tangents based on the original neighboring vertices.
+    Origins include both endpoints; tangents use the resampled physical path.
+    Adjacent chord lengths can be shorter at bends. Q16 quantization happens later.
     """
-    _validate_polyline(path_arr, spacing_mm, spacing_arr, origin_sampling_policy)
+    _validate_polyline(path_arr, spacing_mm, spacing_arr)
     path_phys = path_arr * spacing_arr
     deltas = np.diff(path_phys, axis=0)
     seg_lengths = np.linalg.norm(deltas, axis=1)
@@ -66,11 +52,7 @@ def sample_polyline_geometry(
     if len(path_arr) == 1 or total_length < _NEAR_ZERO:
         return path_arr[:1].copy(), _DEGENERATE_TANGENT[None, :].copy()
 
-    n_samples = (
-        max(2, int(np.ceil(total_length / spacing_mm)) + 1)
-        if origin_sampling_policy == "max_spacing"
-        else max(1, int(total_length / spacing_mm) + 1)
-    )
+    n_samples = max(2, int(np.ceil(total_length / spacing_mm)) + 1)
     sample_dists = np.linspace(0, total_length, n_samples)
 
     seg_idx = np.searchsorted(cum_length, sample_dists, side="right") - 1
@@ -81,18 +63,7 @@ def sample_polyline_geometry(
     np.divide(sample_dists - seg_start, seg_len, out=t, where=seg_len > _NEAR_ZERO)
     np.clip(t, 0.0, 1.0, out=t)
     positions = path_arr[seg_idx] + t[:, None] * (path_arr[seg_idx + 1] - path_arr[seg_idx])
-
-    if origin_sampling_policy == "max_spacing":
-        return positions, _resampled_tangents(positions * spacing_arr)
-
-    lo = np.maximum(seg_idx - 1, 0)
-    hi = np.minimum(seg_idx + 2, len(path_arr) - 1)
-    tangents = (path_arr[hi] - path_arr[lo]).astype(np.float64) * spacing_arr
-    tangent_norms = np.linalg.norm(tangents, axis=1)
-    valid = tangent_norms > _NEAR_ZERO
-    tangents[valid] /= tangent_norms[valid, None]
-    tangents[~valid] = _DEGENERATE_TANGENT
-    return positions, tangents
+    return positions, _resampled_tangents(positions * spacing_arr)
 
 
 def _resampled_tangents(physical: np.ndarray) -> np.ndarray:
@@ -117,15 +88,12 @@ def sample_polylines(
     volume: np.ndarray,
     spacing_mm: float,
     spacing_zyx: tuple[float, float, float],
-    *,
-    origin_sampling_policy: OriginSamplingPolicy,
 ) -> list[PolylineSample]:
     """Sample ordered ZYX lines and trilinear HU on the supplied CT grid.
 
-    Explicit ``legacy_serving`` retains historical geometry. ``max_spacing``
-    bounds continuous polyline arclength before Q16 and includes endpoints;
-    a degenerate branch produces one origin. Tangents are normalized in
-    physical space. Ownership lookup remains the caller's responsibility.
+    Spacing bounds continuous polyline arclength before Q16 and includes
+    endpoints; a degenerate branch produces one origin. Tangents are normalized
+    in physical space. Ownership lookup remains the caller's responsibility.
     """
     spacing_arr = np.asarray(spacing_zyx, dtype=np.float64)
     samples: list[PolylineSample] = []
@@ -133,7 +101,7 @@ def sample_polylines(
         if len(path) == 0:
             continue
         positions, tangents = sample_polyline_geometry(
-            np.asarray(path, dtype=np.float64), spacing_mm, spacing_arr, origin_sampling_policy
+            np.asarray(path, dtype=np.float64), spacing_mm, spacing_arr
         )
         hu_values = sample_origin_hu(volume, positions)
         samples.extend(

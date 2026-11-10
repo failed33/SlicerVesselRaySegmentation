@@ -36,19 +36,30 @@ def fixed_to_float(values: np.ndarray, scale: int = FIXED_POINT_SCALE) -> np.nda
     return np.asarray(values, dtype=np.float64) / float(scale)
 
 
-def quantize_ray_lattice(
+def ray_lattice(
     origin_zyx: np.ndarray,
-    step_zyx_voxel: np.ndarray,
+    directions_zyx: np.ndarray,
+    step_mm: float,
+    spacing_zyx: np.ndarray,
     scale: int = FIXED_POINT_SCALE,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``(origin_fp, step_fp)`` for one ray in canonical fixed-point form."""
+) -> np.ndarray:
+    """Return one origin's int32 rows ``(oz, oy, ox, sz, sy, sx)``.
+
+    Steps quantize ``direction * step_mm / spacing``, in that operation order,
+    which datasets and serving share bit for bit.
+    """
     origin = np.asarray(origin_zyx, dtype=np.float64)
-    step = np.asarray(step_zyx_voxel, dtype=np.float64)
     if origin.shape != (3,):
         raise ValueError(f"origin_zyx must have shape (3,), got {origin.shape}")
-    if step.shape != (3,):
-        raise ValueError(f"step_zyx_voxel must have shape (3,), got {step.shape}")
-    return quantize_to_fixed(origin, scale), quantize_to_fixed(step, scale)
+    lattice = np.empty((len(directions_zyx), 6), np.int32)
+    lattice[:, :3] = quantize_to_fixed(origin, scale)
+    lattice[:, 3:] = quantize_to_fixed(directions_zyx * step_mm / spacing_zyx, scale)
+    return lattice
+
+
+def inside_volume(voxels: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
+    """Return whether integer ZYX voxels, on the last axis, lie inside ``shape``."""
+    return np.all((voxels >= 0) & (voxels < shape), axis=-1)
 
 
 def round_fixed_to_voxel(values_fp: np.ndarray, scale: int = FIXED_POINT_SCALE) -> np.ndarray:
@@ -120,11 +131,35 @@ def ray_voxels_from_lattice(
     return round_fixed_to_voxel(ray_positions_fixed(origin_fp, step_fp, n_steps), scale)
 
 
+def patch_voxel_indices(
+    origins_fp: np.ndarray,
+    steps_fp: np.ndarray,
+    valid: np.ndarray,
+    corner_zyx: np.ndarray,
+    patch_size: int,
+    scale: int = FIXED_POINT_SCALE,
+) -> np.ndarray:
+    """Return flat patch-local voxels of absolute ray samples, or -1.
+
+    Sample ``k`` of ``valid.shape[1]`` lies ``k + 1`` steps beyond its origin and
+    rounds half to even in the absolute grid. Off-patch and invalid samples use
+    -1; a sample scatters into the patch exactly when its index is nonnegative.
+    """
+    offsets = np.arange(1, valid.shape[1] + 1, dtype=np.int64)[None, :, None]
+    positions = origins_fp.astype(np.int64)[:, None] + offsets * steps_fp.astype(np.int64)[:, None]
+    local = round_fixed_to_voxel(positions, scale) - corner_zyx
+    flat = local[..., 0] * patch_size**2 + local[..., 1] * patch_size + local[..., 2]
+    inside = np.all((local >= 0) & (local < patch_size), axis=-1)
+    return np.where(valid & inside, flat, -1)
+
+
 __all__ = [
     "FIXED_POINT_SCALE",
     "fixed_to_float",
-    "quantize_ray_lattice",
+    "inside_volume",
+    "patch_voxel_indices",
     "quantize_to_fixed",
+    "ray_lattice",
     "ray_positions_fixed",
     "ray_positions_from_lattice",
     "ray_voxels_from_lattice",

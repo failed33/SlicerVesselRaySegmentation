@@ -1,7 +1,8 @@
 """ModelO polyline schema, workflow and GPU worker.
 
-Callers supply ordered polylines in the submitted CT's ZYX voxel grid. Shared
-preparation generates fixed-point rays and selects patches. Dawn and CUDA generate
+Callers supply ordered polylines in the submitted CT's ZYX voxel grid; vertices
+outside it are rejected as invalid parameters. Shared preparation generates
+fixed-point rays and selects patches. Dawn and CUDA generate
 the seven ONNX inputs and consume logits on their shared device queue.
 """
 
@@ -27,6 +28,7 @@ from monai_service.contracts import (
     FileBinding,
     InferenceRequest,
     InferenceResult,
+    InvalidRequest,
     Invocation,
     ModelDescriptor,
     ResolvedArtifact,
@@ -55,6 +57,23 @@ class ModelOSettings(BaseSettings):
         return self
 
 
+def _require_polylines_inside(request: InferenceRequest[ModelOParameters]) -> None:
+    """Reject vertices outside the submitted CT before any worker starts."""
+    import SimpleITK as sitk
+    from model_o_inference.preparation import PolylineOutsideVolume, require_polylines_inside
+
+    reader = sitk.ImageFileReader()
+    reader.SetFileName(str(request.image))
+    reader.ReadImageInformation()
+    if reader.GetDimension() != 3:
+        raise InvalidRequest("ModelO input must be a 3D CT")
+    width, height, depth = reader.GetSize()
+    try:
+        require_polylines_inside(request.parameters.polylines_zyx, (depth, height, width))
+    except PolylineOutsideVolume as error:
+        raise InvalidRequest(str(error)) from error
+
+
 def _report_patch(sink: ProgressSink, progress: PatchProgress) -> None:
     check_cancelled()  # Direct execution stops at patch boundaries.
     sink.publish(progress.completed, progress.total)
@@ -79,6 +98,7 @@ class ModelOWorkflow:
         artifact: ResolvedArtifact,
         workspace: Path,
     ) -> Invocation:
+        _require_polylines_inside(request)
         invocation = prepare_worker_files(request.image, workspace)
         parameters_path = workspace / "parameters.json"
         parameters_path.write_text(request.parameters.model_dump_json())
@@ -118,6 +138,7 @@ class ModelOWorkflow:
     ) -> InferenceResult:
         from model_o_inference.runtime import ModelOExecution, predict_model_o
 
+        _require_polylines_inside(request)
         sink = current_progress.get()
         observer = None if sink is None else partial(_report_patch, sink)
         output = workspace / "mask.nii.gz"

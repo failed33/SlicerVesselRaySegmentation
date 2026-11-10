@@ -5,17 +5,39 @@ Changes are held in memory. The trained artifact is never overwritten.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+import json
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 import onnx
 from onnx import TensorProto, helper
 
-from .constants import FEATURE_CHANNELS, OUTPUT_NAME, PATCH_SIZE
+from .constants import (
+    CONTEXT_MARGIN_VOXELS,
+    FEATURE_CHANNELS,
+    GATHER_MARGIN_VOXELS,
+    OUTPUT_NAME,
+    PATCH_OVERLAP,
+    PATCH_SIZE,
+)
 from .shader_contract import output_specs
 
 if TYPE_CHECKING:
     from dawn_ort import DawnHost, GpuSession
+
+# Sampling and planner contract of v6 training; exports must declare each value.
+MODEL_METADATA: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "ray_context_policy": "full_physical",
+        "origin_sampling_policy": "max_spacing",
+        "origin_hu_policy": "trilinear",
+        "source_grid": "native",
+        "patch_overlap": str(PATCH_OVERLAP),
+        "context_margin_voxels": str(CONTEXT_MARGIN_VOXELS),
+        "gather_margin_voxels": str(GATHER_MARGIN_VOXELS),
+    }
+)
 
 
 def prepare_model_o(path: str, n_rays: int | None) -> bytes:
@@ -68,29 +90,16 @@ def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
         PATCH_SIZE,
     ]:
         raise ValueError("ModelO mask_logits must be float32 [1,1,48,48,48]")
-    import json
-
     metadata = {entry.key: entry.value for entry in model.metadata_props}
     if "feature_channels" not in metadata:
         raise ValueError("ModelO export must declare its ordered feature_channels metadata")
     if json.loads(metadata["feature_channels"]) != list(FEATURE_CHANNELS):
         raise ValueError("ModelO feature channel order does not match normalized HU, position")
-    _validate_sampling_metadata(metadata)
-
-
-def _validate_sampling_metadata(metadata: dict[str, str]) -> None:
-    """Missing policy metadata retains the original shipped sampling contract."""
-    supported = {
-        "ray_context_policy": "patch_truncated",
-        "origin_sampling_policy": "legacy_serving",
-        "origin_hu_policy": "trilinear",
-        "source_grid": "native",
-    }
-    for field, expected in supported.items():
-        actual = metadata.get(field, expected)
-        if actual != expected:
+    for field, expected in MODEL_METADATA.items():
+        if metadata.get(field) != expected:
             raise ValueError(
-                f"ModelO {field}={actual!r} is unsupported; runtime requires {expected!r}"
+                f"ModelO {field}={metadata.get(field)!r} is unsupported; "
+                f"runtime requires {expected!r}"
             )
 
 

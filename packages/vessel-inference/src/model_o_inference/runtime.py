@@ -7,7 +7,7 @@ import logging
 import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, ExitStack, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain, islice
 from pathlib import Path
 from typing import Literal
@@ -20,8 +20,8 @@ from vessel_rays.lattice import FIXED_POINT_SCALE
 from .constants import LOGIT_THRESHOLD, PATCH_SIZE, SAMPLE_SPACING_MM, model_o_geometry
 from .inputs import PackedRayCase, pack_ray_geometry
 from .patch_execution import PatchBackend, PatchPipeline, SupportsClose
-from .planning import PatchPlan, build_patch_plans
-from .preparation import RayContext, prepare_ray_context
+from .planning import V6_PATCH_SETTINGS, PatchPlan, build_patch_plans
+from .preparation import RayContext, prepare_ray_context, require_polylines_inside
 from .preview import PatchProgress, ProgressObserver
 from .schemas import ModelOParameters
 from .stitching import MaskMerger
@@ -30,8 +30,8 @@ logger = logging.getLogger(__name__)
 
 MODEL_FILE = "modelo.onnx"
 _PROGRESS_LOG_INTERVAL_SECONDS = 10.0
-# Padded ray slots reuse the invalid-ray sentinel: an origin two voxels before
-# the grid with unit origin HU.
+# Padded ray slots are stationary rays two voxels before the grid with unit origin
+# HU: never valid, so their samples carry index -1 and zero features.
 _PADDING_ORIGIN_FP = -2 * FIXED_POINT_SCALE
 _PADDING_ORIGIN_HU = 1.0
 
@@ -153,7 +153,8 @@ def predict_model_o_image(
 ) -> tuple[sitk.Image, dict[str, object]]:
     """Infer an in-memory CT without file I/O or input mutation.
 
-    Polylines use continuous ZYX voxel coordinates on the supplied image grid.
+    Polylines use continuous ZYX voxel coordinates on the supplied image grid;
+    vertices outside it raise ``PolylineOutsideVolume``.
     The returned binary image retains its spacing, origin and direction. Device
     resources are invocation-local and released before returning or raising.
     """
@@ -186,6 +187,7 @@ def _mask_image(mask: NDArray[np.bool_], reference: sitk.Image) -> sitk.Image:
 def _prepare_rays(volume: _Volume, parameters: ModelOParameters) -> RayContext:
     geometry = model_o_geometry()
     polylines = parameters.polylines_zyx
+    require_polylines_inside(polylines, volume.array.shape)
     logger.info(
         "ModelO preparing rays for %s polylines at %g mm",
         len(polylines),
@@ -198,9 +200,8 @@ def _prepare_rays(volume: _Volume, parameters: ModelOParameters) -> RayContext:
 
 @_timed
 def _plan_patches(context: RayContext, parameters: ModelOParameters) -> list[PatchPlan]:
-    plans = build_patch_plans(
-        context, overlap=parameters.overlap, polylines_zyx=parameters.polylines_zyx
-    )
+    settings = replace(V6_PATCH_SETTINGS, overlap=parameters.overlap)
+    plans = build_patch_plans(context, settings, polylines_zyx=parameters.polylines_zyx)
     if not plans:
         raise ValueError("ModelO polylines produced no patches")
     logger.info(

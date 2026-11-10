@@ -1,16 +1,8 @@
-"""Constants for the ModelO segmentation producer.
+"""Constants of the ModelO v6 input contract.
 
-All values here are fixed by the trained-model architecture or by the
-training-data generation config. They are deliberately not user-tunable
-for ModelO -- one config drives both training and inference.
-
-Source of truth for the geometry values:
-``artifacts/learnable_affinity/dataset-generation/build_training_dataset.py``
-(``DATASET_VERSION = "5.0.0"``, ``NUM_RAYS = 1024``, ``STEP_MM = 0.25``,
-``MAX_MM = 30.0``, ``SAMPLE_SPACING_MM = 1.0``) plus
-``artifacts/learnable_affinity/dataset-generation/generate_ray_profiles.py``
-(``int(num_rays * 1.5)`` Fibonacci oversample, also documented in
-``dataset-generation/README.md`` v5.0.0 section).
+The architecture fixes the patch size and the seven ONNX inputs. The ray
+geometry equals the v6 training-data generation recipes; dataset generation
+imports these values, so training and serving share one definition.
 """
 
 from __future__ import annotations
@@ -21,11 +13,13 @@ from vessel_rays.geometry import FIXED_POINT_SCALE, MIN_TANGENT_WEIGHT
 
 from .geometry import RayGeometryConfig
 
-# Patch size -- fixed by training architecture
-# (``deepsets_bridge.py:217`` -> ``patch_size: int = 48``).
 PATCH_SIZE: Final[int] = 48
+# v6 training plans patches with these values; serving keeps the margins and
+# offers the overlap as its request default.
+PATCH_OVERLAP: Final[float] = 0.5
+CONTEXT_MARGIN_VOXELS: Final[int] = 12
+GATHER_MARGIN_VOXELS: Final[int] = 1
 
-# Ray-geometry constants, frozen to the v5.0.0 training-data manifest values.
 STEP_SIZE_MM: Final[float] = 0.25
 MAX_TRAVEL_MM: Final[float] = 30.0
 RAY_LENGTH: Final[int] = round(MAX_TRAVEL_MM / STEP_SIZE_MM)  # 120 samples
@@ -44,32 +38,16 @@ SHADER_CONSTANTS: Final[dict[str, int]] = {
 SAMPLE_SPACING_MM: Final[float] = 1.0
 NUM_RAYS: Final[int] = 1024
 
-# Tangent-weighted Fibonacci selection knobs. ``RAYS_OVERSAMPLE_FACTOR``
-# matches the ``int(num_rays * 1.5)`` oversample in
-# ``dataset-generation/generate_ray_profiles.py:603``. The rejection floor is
-# ``vessel_rays.geometry.MIN_TANGENT_WEIGHT``, the production default of
-# ``SegmentationConfig.min_tangent_weight``.
+# Directions are the tangent-weighted top NUM_RAYS of int(NUM_RAYS * 1.5) Fibonacci points.
 RAYS_OVERSAMPLE_FACTOR: Final[float] = 1.5
 
 # Binary output uses the mathematical sigmoid(logit) > 0.5 boundary directly.
 LOGIT_THRESHOLD: Final[float] = 0.0
 
-# ONNX I/O names -- verbatim from
-# ``artifacts/learnable_affinity/experiments/multi_channel_3d_refinement/model_o_interval_inside/export_onnx.py``
-# (lines 299-308 -> ``input_names`` / ``output_names`` of the
-# ``torch.onnx.export`` call). Order matches that ``input_names`` list exactly.
-#
-# Per-tensor shapes (verified against ``_build_dummy_inputs`` in the same
-# export script, lines 247-262, AND against
-# ``deepsets_bridge.DeepSetsBridgeSegModel.forward`` at lines 250-258):
-#
-#   ray_features        (n_rays, L, 2)        float32   normalized HU, position
-#   ray_mask            (n_rays, L)           bool/u32  True/nonzero for non-padding
-#   origin_zyx_norm     (n_rays, 3)           float32   per-ray, batch.py:143
-#   direction_zyx_norm  (n_rays, 3)           float32   per-ray, batch.py:144
-#   voxel_indices       (n_rays, L)           int64/u32 flat into [0, P^3)
-#   ray_hu              (n_rays, L)           float32   absolute HU at samples
-#   ct_patch            (1, P, P, P)          float32   B=1 enforced
+# Seven ONNX inputs, in export order: ray_features (n_rays, L, 2) float32,
+# ray_mask (n_rays, L) bool, origin_zyx_norm and direction_zyx_norm (n_rays, 3)
+# float32, voxel_indices (n_rays, L) int64 with -1 for samples that do not scatter,
+# ray_hu (n_rays, L) float32 and ct_patch (1, P, P, P) float32.
 INPUT_NAMES: Final[tuple[str, ...]] = (
     "ray_features",
     "ray_mask",
@@ -84,12 +62,7 @@ OUTPUT_SHAPE: Final = (1, 1, PATCH_SIZE, PATCH_SIZE, PATCH_SIZE)
 
 
 def model_o_geometry() -> RayGeometryConfig:
-    """Construct the training-locked ray geometry for ModelO inference.
-
-    The values originate in this module (the training-manifest source of
-    truth). Slicer and serving adapters use this same factory; the geometry
-    datatype remains independent of model execution.
-    """
+    """Construct the training-locked ray geometry for ModelO inference."""
     return RayGeometryConfig(
         num_rays=NUM_RAYS,
         rays_oversample_factor=float(RAYS_OVERSAMPLE_FACTOR),

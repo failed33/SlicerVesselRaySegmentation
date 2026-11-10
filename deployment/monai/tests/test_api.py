@@ -1005,6 +1005,47 @@ def test_parameter_parser_domain_errors_are_422_before_inference(
     assert not (tmp_path / "requests").exists()
 
 
+def test_model_o_polylines_outside_the_ct_are_422_before_execution(
+    client: TestClient,
+    volume: tuple[bytes, np.ndarray, sitk.Image],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model_path = tmp_path / "model-version-7"
+    model_path.mkdir()
+    selected = SelectedModel("ModelO", "7", "http://mlflow", "http://mlflow")
+    monkeypatch.setattr(model_adapter, "select_model", lambda _source: selected)
+    monkeypatch.setattr(model_adapter, "download_model", lambda _model, _cache: model_path)
+    create_app(
+        ServiceSettings(
+            tmp_path,
+            {
+                "polyline-model": _deployment(
+                    tmp_path,
+                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+                    ModelOParameters.model_validate,
+                )
+            },
+        )
+    )
+    # The CT has three slices; Z = 3.5 rounds half to even onto the missing slice 4.
+    outside = {"polylines_zyx": [[[0.0, 1.0, 1.0], [3.5, 1.0, 1.0]]]}
+    response = client.post(
+        "/infer/polyline-model",
+        files={"file": ("ct.nii.gz", volume[0])},
+        data={"params": json.dumps(outside)},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == [
+        {
+            "type": "invalid_parameters",
+            "loc": ["body", "params"],
+            "msg": "Polyline 0 has vertices outside the CT voxel grid [3, 4, 5]",
+        }
+    ]
+    assert not any((tmp_path / "requests").glob("*"))
+
+
 @pytest.mark.parametrize("point_count", [2, 60000])
 def test_model_o_prepares_validated_polylines_and_shared_provenance(
     client: TestClient,

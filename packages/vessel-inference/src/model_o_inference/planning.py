@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Final, Protocol
 
 import numpy as np
 
-from .constants import PATCH_SIZE
+from .constants import CONTEXT_MARGIN_VOXELS, GATHER_MARGIN_VOXELS, PATCH_OVERLAP, PATCH_SIZE
 
 
 class PatchSamples(Protocol):
@@ -96,53 +96,66 @@ def _sparse_centers(
     return _complete_coverage(positions, indices, polyline[[0, -1]], core_size)
 
 
-def _planning_sizes(
-    patch_size: int, context_margin_voxels: int, gather_margin_voxels: int
-) -> tuple[int, int]:
-    for name, value in (
-        ("context_margin_voxels", context_margin_voxels),
-        ("gather_margin_voxels", gather_margin_voxels),
-    ):
-        if type(value) is not int or value < 0:
-            raise ValueError(f"{name} must be a finite nonnegative integer")
-    core_size = patch_size - 2 * context_margin_voxels
-    if core_size < 2:
-        raise ValueError("context_margin_voxels must leave a core at least two voxels wide")
-    return core_size, patch_size + 2 * gather_margin_voxels
+@dataclass(frozen=True)
+class PatchSettings:
+    """Patch width, nominal overlap and native-grid context and gather margins.
+
+    Numeric ``overlap`` sets the nominal voxel-arclength stride
+    ``patch_size * (1 - overlap)``; ``None`` selects one patch per origin and
+    ignores the context margin. The context margin selects sparse centers on the
+    inner core ``patch_size - 2*context_margin_voxels``. Every center gathers
+    same-edge origins within the half-open width
+    ``patch_size + 2*gather_margin_voxels``. Neither margin changes the output
+    crop or ray sampling.
+    """
+
+    patch_size: int
+    overlap: float | None
+    context_margin_voxels: int
+    gather_margin_voxels: int
+
+    def __post_init__(self) -> None:
+        for name in ("patch_size", "context_margin_voxels", "gather_margin_voxels"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a finite nonnegative integer")
+        if self.core_size < 2:
+            raise ValueError("context_margin_voxels must leave a core at least two voxels wide")
+        if self.overlap is not None and not 0.0 <= self.overlap < 1.0:
+            raise ValueError("overlap must be finite and in [0, 1), or None")
+
+    @property
+    def core_size(self) -> int:
+        return self.patch_size - 2 * self.context_margin_voxels
+
+    @property
+    def gather_size(self) -> int:
+        return self.patch_size + 2 * self.gather_margin_voxels
+
+
+V6_PATCH_SETTINGS: Final = PatchSettings(
+    PATCH_SIZE, PATCH_OVERLAP, CONTEXT_MARGIN_VOXELS, GATHER_MARGIN_VOXELS
+)
 
 
 def build_patch_plans(
     rays: PatchSamples,
-    patch_size: int = PATCH_SIZE,
+    settings: PatchSettings,
     *,
-    overlap: float | None = None,
     polylines_zyx: Sequence[np.ndarray | Sequence[Sequence[float]]] | None = None,
-    context_margin_voxels: int = 0,
-    gather_margin_voxels: int = 0,
 ) -> list[PatchPlan]:
     """Group rays into patches by same-branch spatial proximity.
 
-    By default, mirror ``build_spatial_index`` with one patch per sample. A
-    numeric overlap selects sparse centers while retaining all sampled rays.
-    Original polylines supply endpoint coverage and the short-branch fit test.
-    Overlap specifies the nominal voxel-arc stride ``patch_size * (1-overlap)``.
-    A context margin selects sparse centers using the inner width
-    ``patch_size - 2*context_margin_voxels``; coverage can add centers beyond the
-    nominal schedule. Dense mode ignores the context margin.
-    Every selected center gathers same-edge origins within the half-open width
-    ``patch_size + 2*gather_margin_voxels``, centered on the continuous origin.
-    The output center still truncates that origin to the integer grid, and the
-    output crop remains ``patch_size``. Neither margin changes ray sampling.
+    Dense settings mirror ``build_spatial_index`` with one patch per sample.
+    Sparse settings select centers among existing origins while retaining all
+    sampled rays; original polylines supply endpoint coverage and the
+    short-branch fit test, and coverage can add centers beyond the nominal
+    schedule. Gathers are centered on the continuous origin, while the output
+    center truncates that origin to the integer grid.
     """
-    core_size, gather_size = _planning_sizes(
-        patch_size, context_margin_voxels, gather_margin_voxels
-    )
     n_samples = len(rays.sample_positions)
     if n_samples == 0:
         return []
-
-    if overlap is not None and not 0.0 <= overlap < 1.0:
-        raise ValueError("overlap must be finite and in [0, 1), or None")
     positions = rays.sample_positions
     edges = rays.sample_edges
 
@@ -152,20 +165,20 @@ def build_patch_plans(
     }
 
     centers = list(range(n_samples))
-    if overlap is not None:
+    if settings.overlap is not None:
+        stride = settings.patch_size * (1.0 - settings.overlap)
         centers = []
         for edge, samples in edge_to_samples.items():
             branch = positions[samples]
             polyline = branch if polylines_zyx is None else np.asarray(polylines_zyx[edge])
-            stride = patch_size * (1.0 - overlap)
-            centers.extend(samples[_sparse_centers(branch, polyline, core_size, stride)])
+            centers.extend(samples[_sparse_centers(branch, polyline, settings.core_size, stride)])
         centers.sort()
 
     plans: list[PatchPlan] = []
     for s in centers:
         center = positions[s]
         same_branch = edge_to_samples[int(edges[s])]
-        in_box = _in_box(positions[same_branch], center, gather_size)
+        in_box = _in_box(positions[same_branch], center, settings.gather_size)
         selected = same_branch[in_box]
 
         gathered = [rays.sample_ray_indices[i] for i in selected]

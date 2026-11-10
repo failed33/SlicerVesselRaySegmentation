@@ -14,7 +14,6 @@ _NUMERICAL_MODULES = (
     "inputs",
     "geometry",
     "constants",
-    "sampling",
     "preparation",
     "planning",
     "stitching",

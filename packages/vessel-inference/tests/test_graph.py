@@ -8,7 +8,12 @@ import onnx
 import onnxruntime as ort
 import pytest
 from model_o_inference.constants import FEATURE_CHANNELS
-from model_o_inference.graph import _lower_group_norm, prepare_model_o, validate_model_o
+from model_o_inference.graph import (
+    MODEL_METADATA,
+    _lower_group_norm,
+    prepare_model_o,
+    validate_model_o,
+)
 from model_o_inference.shader_contract import output_specs
 from onnx import TensorProto, helper, numpy_helper
 
@@ -29,7 +34,9 @@ def model():
         [helper.make_tensor("axes", TensorProto.INT64, [1], [0])],
     )
     result = helper.make_model(graph, ir_version=10, opset_imports=[helper.make_opsetid("", 24)])
-    helper.set_model_props(result, {"feature_channels": json.dumps(list(FEATURE_CHANNELS))})
+    helper.set_model_props(
+        result, {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **MODEL_METADATA}
+    )
     return result
 
 
@@ -41,24 +48,21 @@ def test_selected_contract_prepares_dynamic_rays(tmp_path):
     validate_model_o(prepared, 65)
 
 
-@pytest.mark.parametrize("explicit_policies", [False, True])
-def test_historical_and_explicit_supported_policies_execute_identically(
-    tmp_path, explicit_policies
-):
-    candidate = model()
-    metadata = {entry.key: entry.value for entry in candidate.metadata_props}
-    if explicit_policies:
-        metadata.update(
-            ray_context_policy="patch_truncated",
-            origin_sampling_policy="legacy_serving",
-            origin_hu_policy="trilinear",
-            source_grid="native",
-        )
-    helper.set_model_props(candidate, metadata)
+def test_v6_contract_metadata_survives_preparation_and_executes(tmp_path):
     path = tmp_path / "accepted.onnx"
-    onnx.save(candidate, path)
+    onnx.save(model(), path)
     prepared = onnx.load_model_from_string(prepare_model_o(str(path), 5))
-    assert {entry.key: entry.value for entry in prepared.metadata_props} == metadata
+    metadata = {entry.key: entry.value for entry in prepared.metadata_props}
+    assert metadata == {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **MODEL_METADATA}
+    assert MODEL_METADATA == {
+        "ray_context_policy": "full_physical",
+        "origin_sampling_policy": "max_spacing",
+        "origin_hu_policy": "trilinear",
+        "source_grid": "native",
+        "patch_overlap": "0.5",
+        "context_margin_voxels": "12",
+        "gather_margin_voxels": "1",
+    }
     session = ort.InferenceSession(prepared.SerializeToString(), providers=["CPUExecutionProvider"])
     inputs = {spec.name: np.zeros(spec.shape, dtype=spec.dtype) for spec in output_specs(5)}
     inputs["ct_patch"][:] = np.arange(48**3).reshape(1, 48, 48, 48)
@@ -69,18 +73,30 @@ def test_historical_and_explicit_supported_policies_execute_identically(
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("ray_context_policy", "full_physical"),
-        ("ray_context_policy", "unknown"),
-        ("origin_sampling_policy", "max_spacing"),
-        ("origin_sampling_policy", "unknown"),
+        ("ray_context_policy", "patch_truncated"),
+        ("ray_context_policy", None),
+        ("origin_sampling_policy", "legacy_serving"),
+        ("origin_sampling_policy", None),
         ("origin_hu_policy", "nearest"),
+        ("origin_hu_policy", None),
         ("source_grid", "resampled"),
+        ("source_grid", None),
+        ("patch_overlap", "0.25"),
+        ("patch_overlap", None),
+        ("context_margin_voxels", "0"),
+        ("context_margin_voxels", None),
+        ("gather_margin_voxels", "0"),
+        ("gather_margin_voxels", None),
     ],
 )
-def test_shape_valid_incompatible_sampling_policies_fail_before_preparation(tmp_path, field, value):
+def test_legacy_or_missing_contract_metadata_fails_before_preparation(tmp_path, field, value):
     candidate = model()
     metadata = {entry.key: entry.value for entry in candidate.metadata_props}
-    metadata[field] = value
+    if value is None:
+        del metadata[field]
+    else:
+        metadata[field] = value
+    del candidate.metadata_props[:]
     helper.set_model_props(candidate, metadata)
     path = tmp_path / "unsupported.onnx"
     onnx.save(candidate, path)

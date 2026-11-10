@@ -9,7 +9,7 @@ from typing import Final, Literal, Protocol
 import numpy as np
 from scipy import ndimage
 
-from .lattice import round_fixed_to_voxel, validate_position_range, validate_scale
+from .lattice import inside_volume, round_fixed_to_voxel, validate_position_range, validate_scale
 
 SamplingBackend = Literal["cpu", "cuda", "numba"]
 # Rays per sample call that a sampler allocates for unless told otherwise.
@@ -106,22 +106,40 @@ class CpuRawProfileSampler:
         if self._volume is None:
             raise RuntimeError("Raw sampler is closed")
         _validate_lattice(lattice, length, self._capacity)
-        return _sample_cpu(self._volume, lattice, length, self._scale)
+        return sample_lattice(self._volume, lattice, length, self._scale)
 
     def close(self) -> None:
         self._volume = None
 
 
-def _sample_cpu(
-    volume: np.ndarray, lattice: np.ndarray, length: int, scale: int
-) -> SampledProfiles:
-    started = time.perf_counter()
+def _physical_prefix(
+    lattice: np.ndarray, shape: tuple[int, ...], length: int, scale: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     positions = lattice[:, None, :3].astype(np.int64) + (
         np.arange(1, length + 1, dtype=np.int64)[None, :, None] * lattice[:, None, 3:]
     )
     voxels = round_fixed_to_voxel(positions, scale)
-    inside = np.all((voxels >= 0) & (voxels < volume.shape), axis=-1)
-    valid = np.logical_and.accumulate(inside, axis=1)
+    valid = np.logical_and.accumulate(inside_volume(voxels, shape), axis=1)
+    return positions, voxels, valid
+
+
+def physical_lengths(
+    lattice: np.ndarray, shape: tuple[int, ...], length: int, scale: int
+) -> np.ndarray:
+    """Count each ray's samples, up to ``length``, before its first volume exit."""
+    return _physical_prefix(lattice, shape, length, scale)[2].sum(axis=1)
+
+
+def sample_lattice(
+    volume: np.ndarray, lattice: np.ndarray, length: int, scale: int
+) -> SampledProfiles:
+    """Evaluate the SciPy trilinear reference on trusted lattice rows.
+
+    Unlike ``CpuRawProfileSampler`` this accepts stationary rays, which stay
+    valid for every sample when their origin voxel lies inside the volume.
+    """
+    started = time.perf_counter()
+    positions, voxels, valid = _physical_prefix(lattice, volume.shape, length, scale)
     lengths = valid.sum(axis=1).astype(np.int64)
     indices = np.full(valid.shape, -1, dtype=np.int64)
     indices[valid] = np.ravel_multi_index(tuple(voxels[valid].T), volume.shape)

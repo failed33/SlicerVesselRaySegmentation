@@ -8,6 +8,7 @@ import shutil
 import sys
 from asyncio import CancelledError
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +17,8 @@ import pytest
 import SimpleITK as sitk
 from model_o_inference import runtime
 from model_o_inference.patch_execution import PatchBackend
-from model_o_inference.planning import PatchPlan
+from model_o_inference.planning import V6_PATCH_SETTINGS, PatchPlan
+from model_o_inference.preparation import PolylineOutsideVolume
 from model_o_inference.preview import PatchProgress
 from model_o_inference.runtime import (
     ModelOExecution,
@@ -26,7 +28,12 @@ from model_o_inference.runtime import (
 )
 from pydantic import ValidationError
 
-from monai_service.contracts import ArtifactIdentity, InferenceRequest, ResolvedArtifact
+from monai_service.contracts import (
+    ArtifactIdentity,
+    InferenceRequest,
+    InvalidRequest,
+    ResolvedArtifact,
+)
 from monai_service.models.model_o import (
     TASK,
     ModelOParameters,
@@ -41,9 +48,16 @@ def polyline_data() -> dict[str, object]:
     return {
         "polylines_zyx": [
             [[3.25, 6, 5], [4.25, 6, 5], [5.25, 6.5, 5]],
-            [[7, 8, 9], [6, 8, 9]],
+            [[7, 8, 9], [6.5, 8, 9]],
         ]
     }
+
+
+@pytest.fixture
+def ct_path(tmp_path: Path) -> Path:
+    path = tmp_path / "ct.nrrd"
+    sitk.WriteImage(sitk.Image([12, 12, 12], sitk.sitkFloat32), str(path))
+    return path
 
 
 def _host_double():
@@ -80,7 +94,7 @@ def test_polyline_schema_preserves_order_and_freezes_nested_values(
     restored = ModelOParameters.model_validate_json(parameters.model_dump_json())
     assert restored.polylines_zyx == (
         ((3.25, 6.0, 5.0), (4.25, 6.0, 5.0), (5.25, 6.5, 5.0)),
-        ((7.0, 8.0, 9.0), (6.0, 8.0, 9.0)),
+        ((7.0, 8.0, 9.0), (6.5, 8.0, 9.0)),
     )
     with pytest.raises(ValidationError, match="frozen"):
         parameters.polylines_zyx = ()
@@ -147,11 +161,11 @@ def test_overlap_defaults_to_half_and_patch_size_is_not_a_request_option(polylin
 
 
 def test_workflow_serializes_polylines_for_the_worker(
-    polyline_data: dict[str, object], tmp_path: Path
+    polyline_data: dict[str, object], tmp_path: Path, ct_path: Path
 ) -> None:
     parameters = ModelOParameters.model_validate(polyline_data)
     workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path / "dawn-assets"))
-    input_path = tmp_path / "ct.nrrd"
+    input_path = ct_path
     artifact = ResolvedArtifact(
         ArtifactIdentity("model_o", "7", "models:/model_o/7"), tmp_path / "model"
     )
@@ -167,13 +181,13 @@ def test_workflow_serializes_polylines_for_the_worker(
 
 
 @pytest.mark.parametrize("queue_depth", [1, 2, 4])
-def test_workflow_passes_selected_queue_depth(polyline_data, tmp_path, queue_depth) -> None:
+def test_workflow_passes_selected_queue_depth(
+    polyline_data, tmp_path, ct_path, queue_depth
+) -> None:
     parameters = ModelOParameters.model_validate(polyline_data)
     workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path, queue_depth=queue_depth))
     artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "models:/model_o/7"), tmp_path)
-    invocation = workflow.prepare(
-        InferenceRequest(tmp_path / "ct.nrrd", parameters), artifact, tmp_path
-    )
+    invocation = workflow.prepare(InferenceRequest(ct_path, parameters), artifact, tmp_path)
     depth_index = invocation.arguments.index("--queue-depth")
     assert invocation.arguments[depth_index + 1] == str(queue_depth)
 
@@ -226,9 +240,10 @@ def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
         captured.append(context)
         return context
 
-    def reach_planner(context, *, overlap, polylines_zyx):
+    def reach_planner(context, settings, *, polylines_zyx):
         assert context is captured[0]
-        assert overlap == parameters.overlap
+        assert settings == replace(V6_PATCH_SETTINGS, overlap=parameters.overlap)
+        assert (settings.context_margin_voxels, settings.gather_margin_voxels) == (12, 1)
         assert polylines_zyx == parameters.polylines_zyx
         assert context.n_rays > 0
         assert set(context.sample_edges) == {0, 1}
@@ -278,7 +293,7 @@ def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
     parameters = ModelOParameters.model_validate(polyline_data)
     context = runtime._prepare_rays(volume, parameters)
     sparse = runtime._plan_patches(context, parameters)
-    dense = build_patch_plans(context)
+    dense = build_patch_plans(context, replace(V6_PATCH_SETTINGS, overlap=None))
     capacity = max(len(plan.ray_indices) for plan in dense)
     for plan in sparse:
         reference = next(
@@ -518,11 +533,12 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
     assert metadata["sample_spacing_mm"] == 1.0
     assert metadata["rays"] == metadata["ray_samples"] * 1024
     assert metadata["gathered_ray_slots"] == metadata["rays"]
+    # Four 1 mm origins on the first line and two on the 0.7 mm second line.
     assert metadata["capacity_groups"] == [
         {"capacity": 2048, "patches": 1},
-        {"capacity": 3072, "patches": 1},
+        {"capacity": 4096, "patches": 1},
     ]
-    assert metadata["padded_ray_slots"] == 5120
+    assert metadata["padded_ray_slots"] == 6144
     assert metadata["padded_ray_slots"] < metadata["patches"] * metadata["encoded_rays"]
     assert metadata["queue_depth"] == 1
     assert metadata["backend"] == "Vulkan"
@@ -660,8 +676,9 @@ def test_real_native_model_o_preserves_binary_output_and_physical_geometry(tmp_p
         )
     assert metadata["provider"].lower() == "webgpuexecutionprovider"
     assert metadata["patches"] == 2
-    assert metadata["rays"] == 2048
-    assert metadata["encoded_rays"] == 1024
+    # Each short line keeps both endpoints as origins, with all rays inside the CT.
+    assert metadata["rays"] == 4096
+    assert metadata["encoded_rays"] == 2048
     assert metadata["input_space"] == "input-voxel-zyx"
     assert metadata["input_shape_zyx"] == [64, 64, 64]
     np.testing.assert_allclose(metadata["spacing_zyx"], [0.7, 1.1, 0.9], atol=1e-5, rtol=0)
@@ -719,7 +736,7 @@ def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
 
 
 def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
-    polyline_data, tmp_path, monkeypatch
+    polyline_data, tmp_path, ct_path, monkeypatch
 ):
     native = NativeRequestHarness()
 
@@ -734,7 +751,32 @@ def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
     monkeypatch.setattr(runtime, "predict_model_o", predict)
     workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path))
     artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "fixture:model_o"), tmp_path)
-    request = InferenceRequest(tmp_path / "ct.nrrd", ModelOParameters.model_validate(polyline_data))
+    request = InferenceRequest(ct_path, ModelOParameters.model_validate(polyline_data))
     assert native.run(lambda: workflow.infer(request, artifact, tmp_path)) is None
     assert native.cancelled
     assert native.progress.counts == [(1, 2)]
+
+
+@pytest.mark.parametrize("vertex", [[-0.6, 6, 5], [6, 12, 5], [6, 6, 11.5]])
+def test_workflow_rejects_polylines_outside_the_ct_before_running(
+    polyline_data, tmp_path, ct_path, monkeypatch, vertex
+) -> None:
+    lines = polyline_data["polylines_zyx"]
+    assert isinstance(lines, list)
+    parameters = ModelOParameters.model_validate(
+        {"polylines_zyx": [lines[0], [lines[1][0], vertex]]}
+    )
+    request = InferenceRequest(ct_path, parameters)
+    workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path))
+    artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "fixture:model_o"), tmp_path)
+    monkeypatch.setattr(runtime, "predict_model_o", lambda *_args: pytest.fail("Ran inference"))
+    for stage in (workflow.prepare, workflow.infer):
+        with pytest.raises(InvalidRequest, match="Polyline 1 has vertices outside"):
+            stage(request, artifact, tmp_path)
+    with pytest.raises(PolylineOutsideVolume, match="Polyline 1"):
+        predict_model_o_image(
+            sitk.ReadImage(str(ct_path)),
+            tmp_path / "model",
+            parameters,
+            ModelOExecution(backend="dawn", assets=tmp_path),
+        )
