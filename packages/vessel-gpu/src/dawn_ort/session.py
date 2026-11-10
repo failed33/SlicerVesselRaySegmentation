@@ -61,7 +61,7 @@ class GpuSession:
         )
         # ORT initialization queues initializer uploads and weight prepacking.
         # Finish this phase before exposing the shared device to caller kernels.
-        host.sync()
+        host.synchronize()
         self._binding = None
         self._outputs: Mapping[str, DeviceTensor] = MappingProxyType({})
         self._resources = ExitStack()

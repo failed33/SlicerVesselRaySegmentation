@@ -461,8 +461,8 @@ rejects ray lengths not divisible by four.
 `vessel_rays.shaders` loads and verifies resources; `model_o_inference.shaders`
 supplies ModelO's directory and constants. `shader_contract.py` retains semantic
 ONNX types because reflection cannot infer that uint storage holds bool bytes or
-int64 words. `dawn_inputs.py` binds buffers by reflected resource name and reuses
-the request's CT buffer. Config marshalling supports the explicit contiguous
+int64 words. The `vessel-gpu` hosts bind buffers by reflected resource name;
+`dawn_inputs.py` reuses the request's CT buffer. Config marshalling supports the explicit contiguous
 32-bit scalar record only; it rejects implicit layout changes rather than
 attempting a general-purpose Slang serializer. Native and browser dispatches
 use the reflected workgroup size.

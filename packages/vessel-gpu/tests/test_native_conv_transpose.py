@@ -146,9 +146,9 @@ def test_native_conv_transpose3d_matches_cpu(
     with ExitStack() as resources:
         if device_owner == "host":
             # The shared runtime binds caller-owned buffers on the host queue.
-            input_buffer = host.buffer(int(np.prod(shape)) * np.dtype(dtype).itemsize)
+            input_buffer = host.empty(shape, dtype)
             resources.callback(input_buffer.close)
-            output_buffer = host.buffer(int(np.prod(output_shape)) * np.dtype(dtype).itemsize)
+            output_buffer = host.empty(output_shape, dtype)
             resources.callback(output_buffer.close)
             binding = gpu.io_binding()
             resources.callback(binding.clear_binding_inputs)
@@ -159,7 +159,7 @@ def test_native_conv_transpose3d_matches_cpu(
             inputs = {"x": rng.normal(0, 0.1, shape).astype(dtype)}
             expected = cpu.run(None, inputs)[0]
             if device_owner == "host":
-                host.write(input_buffer, inputs["x"])
+                host.upload(input_buffer, inputs["x"])
                 gpu.run_with_iobinding(binding)
                 actual = host.read(output_buffer, dtype).reshape(output_shape)
             else:

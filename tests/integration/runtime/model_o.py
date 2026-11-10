@@ -231,7 +231,7 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
     geometry = np.fromfile(directory / manifest["geometry"], np.uint32).reshape(-1, 7)
     results = []
     with ExitStack() as resources:
-        ct = host.buffer(int(np.prod(manifest["volume_shape"])) * 4)
+        ct = host.empty(tuple(manifest["volume_shape"]), np.float32)
         resources.callback(ct.close)
         first = manifest["cases"][0]
         volume = np.fromfile(directory / first["volume"], np.float32).reshape(
@@ -254,12 +254,12 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
         session.native_session.disable_fallback()
         totals = {}
         for spec in builder.specs:
-            buffer = host.buffer(4)
+            buffer = host.empty((), np.float32)
             resources.callback(buffer.close)
             totals[spec.name + "_total"] = DeviceTensor(buffer, (), np.float32)
         session.bind(builder.gpu_inputs, outputs=totals)
         for spec in manifest["cases"]:
-            host.write(ct, np.fromfile(directory / spec["volume"], np.float32))
+            host.upload(ct, np.fromfile(directory / spec["volume"], np.float32))
             builder.write_geometry(geometry)
             builder.generate(np.array(spec["center"]), spec["h0"])
             assert addresses == {
@@ -309,13 +309,13 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
         from model_o_inference.stitching import mask_from_logits
 
         values = np.fromfile(directory / "logits.bin", np.float32)
-        logits = host.buffer(values.nbytes)
+        logits = host.empty(values.shape, values.dtype)
         resources.callback(logits.close)
         for nonfinite in (None, np.nan, np.inf, -np.inf, None):
             data = values.copy()
             if nonfinite is not None:
                 data[-1] = nonfinite
-            host.write(logits, data)
+            host.upload(logits, data)
             actual = host.read(logits)
             if nonfinite is None:
                 np.testing.assert_array_equal(
@@ -401,7 +401,7 @@ def run_trained_native(
             volume = np.fromfile(directory / spec["volume"], np.float32).reshape(
                 manifest["volume_shape"]
             )
-            host.write(ct, volume)
+            host.upload(ct, volume)
             case = PackedRayCase(volume, (1, 1, 1), geometry, np.array(spec["center"]), spec["h0"])
             with closing(pipeline.submit(case)) as readback:
                 mask = pipeline.collect(readback)

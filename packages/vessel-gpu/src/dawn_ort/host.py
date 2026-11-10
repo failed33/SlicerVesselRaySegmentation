@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import ctypes as ct
 import sys
+from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import count
+from math import prod
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import DTypeLike
+from vessel_rays.shaders import Shader, ShaderTarget
 
 from ._bindings import load_bindings
 from .platforms import platform_config
@@ -65,12 +69,13 @@ class Buffer:
 class Kernel:
     """Own a compiled pipeline and bind group across repeated dispatches."""
 
-    def __init__(self, host: DawnHost, handles: dict[str, Any]) -> None:
+    def __init__(self, host: DawnHost, shader: Shader, handles: dict[str, Any]) -> None:
         self.host = host
+        self.shader = shader
         self.handles = handles
 
-    def dispatch(self, x: int, y: int = 1, z: int = 1) -> None:
-        """Dispatch workgroup counts; shader geometry belongs to the caller."""
+    def dispatch(self, elements: int) -> None:
+        """Run one invocation per element in the shader's reflected workgroups."""
         if not self.handles:
             raise RuntimeError("Compute kernel has been released")
         w = self.host.w
@@ -78,7 +83,7 @@ class Kernel:
         compute = w.wgpuCommandEncoderBeginComputePass(encoder, None)
         w.wgpuComputePassEncoderSetPipeline(compute, self.handles["ComputePipeline"])
         w.wgpuComputePassEncoderSetBindGroup(compute, 0, self.handles["BindGroup"], 0, None)
-        w.wgpuComputePassEncoderDispatchWorkgroups(compute, x, y, z)
+        w.wgpuComputePassEncoderDispatchWorkgroups(compute, self.shader.workgroups(elements), 1, 1)
         w.wgpuComputePassEncoderEnd(compute)
         w.wgpuComputePassEncoderRelease(compute)
         self.host._submit(encoder)
@@ -91,6 +96,9 @@ class Kernel:
 
 
 class DawnHost:
+    """Own one Dawn device; buffers are caller-owned and padded to 16 bytes for ORT."""
+
+    shader_target: ShaderTarget = "wgsl"
     instance: Any
     adapter: Any
     device: Any
@@ -181,7 +189,11 @@ class DawnHost:
         if self.errors:
             raise RuntimeError("Dawn validation: " + "; ".join(self.errors))
 
-    def buffer(self, size: int, *, staging: bool = False) -> Buffer:
+    def empty(self, shape: tuple[int, ...], dtype: DTypeLike) -> Buffer:
+        """Allocate storage for a contiguous array of this shape and dtype."""
+        return self._buffer(prod(shape) * np.dtype(dtype).itemsize)
+
+    def _buffer(self, size: int, *, staging: bool = False) -> Buffer:
         if type(size) is not int or size < 1:
             raise ValueError("Buffer size must be a positive integer")
         w = self.w
@@ -199,7 +211,8 @@ class DawnHost:
         self.raise_errors()
         return buf
 
-    def write(self, buf: Buffer, values: np.ndarray) -> None:
+    def upload(self, buf: Buffer, values: np.ndarray) -> None:
+        """Queue a copy of values, whose byte size equals the buffer's; values may be reused."""
         data = np.ascontiguousarray(values)
         if data.nbytes != buf.size:
             raise ValueError("Write size must equal the buffer size")
@@ -221,44 +234,38 @@ class DawnHost:
             w.wgpuCommandEncoderRelease(encoder)
         self.raise_errors()
 
-    def compute(self, code: str, buffers: list[Buffer], workgroups: tuple[int, int, int]) -> None:
-        kernel = self.kernel(code, buffers)
-        try:
-            kernel.dispatch(*workgroups)
-        finally:
-            kernel.close()
-
     def _create(self, kind: str, **fields: Any) -> Any:
         descriptor = getattr(self.w, f"WGPU{kind}Descriptor")(**fields)
         return getattr(self.w, f"wgpuDeviceCreate{kind}")(self.device, ct.byref(descriptor))
 
-    def kernel(
-        self, code: str, buffers: list[Buffer] | dict[int, Buffer], *, entry_point: str = "main"
-    ) -> Kernel:
+    def kernel(self, shader: Shader, buffers: Mapping[str, Buffer]) -> Kernel:
+        """Compile WGSL and bind buffers by reflected resource name."""
         w = self.w
+        bindings = shader.bindings(buffers)
         source = w.WGPUShaderSourceWGSL(
-            chain=w.WGPUChainedStruct(sType=w.WGPUSType_ShaderSourceWGSL), code=self._view(code)
+            chain=w.WGPUChainedStruct(sType=w.WGPUSType_ShaderSourceWGSL),
+            code=self._view(shader.code),
         )
-        shader = self._create(
+        module = self._create(
             "ShaderModule", nextInChain=ct.cast(ct.pointer(source), ct.POINTER(w.WGPUChainedStruct))
         )
         pipeline = self._create(
             "ComputePipeline",
-            compute=w.WGPUComputeState(module=shader, entryPoint=self._view(entry_point)),
+            compute=w.WGPUComputeState(module=module, entryPoint=self._view(shader.entry_point)),
         )
         layout = w.wgpuComputePipelineGetBindGroupLayout(pipeline, 0)
-        bindings = dict(enumerate(buffers)) if isinstance(buffers, list) else buffers
         entries = (w.WGPUBindGroupEntry * len(bindings))(
             *(
                 w.WGPUBindGroupEntry(binding=i, buffer=b.handle, size=b.allocated_size)
                 for i, b in bindings.items()
             )
         )
-        group = self._create("BindGroup", layout=layout, entryCount=len(buffers), entries=entries)
+        group = self._create("BindGroup", layout=layout, entryCount=len(bindings), entries=entries)
         kernel = Kernel(
             self,
+            shader,
             {
-                "ShaderModule": shader,
+                "ShaderModule": module,
                 "ComputePipeline": pipeline,
                 "BindGroupLayout": layout,
                 "BindGroup": group,
@@ -279,7 +286,7 @@ class DawnHost:
 
     def stage_readback(self, buf: Buffer) -> Buffer:
         w = self.w
-        staging = self.buffer(buf.size, staging=True)
+        staging = self._buffer(buf.size, staging=True)
         encoder = w.wgpuDeviceCreateCommandEncoder(self.device, None)
         w.wgpuCommandEncoderCopyBufferToBuffer(
             encoder, buf.handle, 0, staging.handle, 0, buf.allocated_size
@@ -287,7 +294,7 @@ class DawnHost:
         self._submit(encoder)
         return staging
 
-    def read_staging(self, staging: Buffer, dtype: Any = np.float32) -> np.ndarray:
+    def read_staging(self, staging: Buffer, dtype: DTypeLike = np.float32) -> np.ndarray:
         self.readback_count += 1
         w = self.w
         self._request(
@@ -307,13 +314,17 @@ class DawnHost:
         self.raise_errors()
         return values
 
-    def read(self, buf: Buffer, dtype: Any = np.float32) -> np.ndarray:
+    def read(self, buf: Buffer, dtype: DTypeLike = np.float32) -> np.ndarray:
+        """Wait for submitted work and return the buffer as a flat array."""
         return self.read_staging(self.stage_readback(buf), dtype)
+
+    def release(self, buf: Buffer) -> None:
+        buf.close()
 
     def _wait_for_completion(self) -> None:
         self._request("QueueWorkDone", self.w.wgpuQueueOnSubmittedWorkDone, self.queue)
 
-    def sync(self) -> None:
+    def synchronize(self) -> None:
         self._wait_for_completion()
         self.raise_errors()
 

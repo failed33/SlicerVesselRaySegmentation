@@ -253,7 +253,7 @@ def test_initialization_completion_precedes_exposing_the_native_session(monkeypa
     events = []
     native = Mock()
     host = Mock(spec=DawnHost)
-    host.sync.side_effect = lambda: events.append("complete")
+    host.synchronize.side_effect = lambda: events.append("complete")
 
     def create(*_args, **_kwargs):
         events.append("initialize")

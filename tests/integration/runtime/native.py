@@ -18,8 +18,10 @@ import numpy as np
 import onnxruntime as ort
 from application import application_summary
 from dawn_ort import DawnHost, DeviceTensor, GpuSession
+from dawn_ort.host import Buffer, Kernel
 from dawn_ort.platforms import platform_config
 from model_o import run_native as run_model_o
+from vessel_rays.shaders import Shader
 
 
 def adapter_info(host: DawnHost, allow_software: bool) -> dict[str, object]:
@@ -43,18 +45,34 @@ def adapter_info(host: DawnHost, allow_software: bool) -> dict[str, object]:
         w.wgpuAdapterInfoFreeMembers(info)
 
 
+def fixture_kernel(host: DawnHost, code: str, entry_point: str, buffers: list[Buffer]) -> Kernel:
+    """Describe a hand-written 64-wide fixture shader as Slang reflection would."""
+    parameters = [
+        {
+            "name": str(index),
+            "binding": {"kind": "descriptorTableSlot", "index": index},
+            "type": {"kind": "resource", "baseShape": "structuredBuffer"},
+        }
+        for index in range(len(buffers))
+    ]
+    entry = {"name": entry_point, "stage": "compute", "threadGroupSize": [64, 1, 1]}
+    metadata = {"entryPoints": [entry], "parameters": parameters}
+    named = {str(index): buffer for index, buffer in enumerate(buffers)}
+    return host.kernel(Shader(entry_point, code, metadata), named)
+
+
 def run_case(host: DawnHost, fixtures: Path, spec: dict[str, Any]) -> dict[str, object]:
     model = (fixtures / spec["model"]).read_bytes()
     assert hashlib.sha256(model).hexdigest() == spec["sha256"], "Model fixture hash changed"
     dtype = np.dtype(spec["dtype"])
     with ExitStack() as resources:
-        x = host.buffer(spec["input_elements"] * dtype.itemsize)
-        y = host.buffer(spec["output_elements"] * dtype.itemsize)
-        audit = host.buffer(spec["output_elements"] * spec["iterations"] * 4)
+        x = host.empty((spec["input_elements"],), dtype)
+        y = host.empty((spec["output_elements"],), dtype)
+        audit = host.empty((spec["output_elements"] * spec["iterations"],), np.float32)
         for buffer in (x, y, audit):
             resources.callback(buffer.close)
-        producer = host.kernel(spec["producer"], [x], entry_point="produce")
-        consumer = host.kernel(spec["consumer"], [y, x, audit], entry_point="consume")
+        producer = fixture_kernel(host, spec["producer"], "produce", [x])
+        consumer = fixture_kernel(host, spec["consumer"], "consume", [y, x, audit])
         resources.callback(producer.close)
         resources.callback(consumer.close)
         options = ort.SessionOptions()
@@ -76,10 +94,10 @@ def run_case(host: DawnHost, fixtures: Path, spec: dict[str, Any]) -> dict[str, 
         # These counters observe DawnHost's Python calls, not ORT/Dawn internals.
         before = (host.wait_count, host.write_bytes, host.readback_count)
         for _ in range(spec["iterations"]):
-            producer.dispatch((spec["input_elements"] + 63) // 64)
+            producer.dispatch(spec["input_elements"])
             outputs = session.submit()
             assert outputs["y"].owner.address == y.address, "ORT replaced the caller-owned output"
-            consumer.dispatch((spec["output_elements"] + 63) // 64)
+            consumer.dispatch(spec["output_elements"])
         assert host.wait_count == before[0], "Intermediate GPU completion wait"
         assert host.write_bytes == before[1], "Shader-owned input was uploaded from the CPU"
         actual = host.read(audit)

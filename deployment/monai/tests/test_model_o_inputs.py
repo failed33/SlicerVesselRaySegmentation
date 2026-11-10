@@ -11,6 +11,7 @@ from dawn_ort.host import Buffer, DawnHost, Kernel
 from model_o_inference import inputs
 from model_o_inference.dawn_inputs import DawnPatchInputs
 from model_o_inference.inputs import PackedRayCase, RayCase, pack_ray_geometry
+from vessel_rays.shaders import Shader
 
 
 class _Kernel:
@@ -18,8 +19,8 @@ class _Kernel:
         self.dispatches: list[int] = []
         self.closed = False
 
-    def dispatch(self, workgroups: int) -> None:
-        self.dispatches.append(workgroups)
+    def dispatch(self, elements: int) -> None:
+        self.dispatches.append(elements)
 
     def close(self) -> None:
         self.closed = True
@@ -35,20 +36,19 @@ class _Host:
         self.kernels: list[_Kernel] = []
         self.fail_kernel = False
 
-    def buffer(self, size: int) -> Buffer:
+    def empty(self, shape: tuple[int, ...], dtype: np.dtype) -> Buffer:
+        size = int(np.prod(shape)) * np.dtype(dtype).itemsize
         buffer = Buffer(cast(DawnHost, self), len(self.allocated) + 1, size, (size + 15) // 16 * 16)
         self.allocated.append(buffer)
         return buffer
 
-    def write(self, buffer: Buffer, values: np.ndarray) -> None:
+    def upload(self, buffer: Buffer, values: np.ndarray) -> None:
         assert buffer.size == values.nbytes
         assert not buffer.closed
         self.writes.append((buffer, np.array(values, copy=True)))
 
-    def kernel(
-        self, _source: str, buffers: dict[int, Buffer], *, entry_point: str = "main"
-    ) -> Kernel:
-        assert entry_point == "main"
+    def kernel(self, shader: Shader, buffers: dict[str, Buffer]) -> Kernel:
+        assert shader.bindings(buffers)
         assert all(not buffer.closed for buffer in buffers.values())
         if self.fail_kernel:
             raise RuntimeError("kernel compilation failed")
@@ -72,8 +72,8 @@ def _case(n_rays: int = 2) -> RayCase:
 def test_capacity_builders_borrow_one_request_ct_upload_and_never_close_it() -> None:
     host = _Host()
     first = _case(2)
-    ct_buffer = host.buffer(first.volume.nbytes)
-    host.write(ct_buffer, first.volume)
+    ct_buffer = host.empty(first.volume.shape, first.volume.dtype)
+    host.upload(ct_buffer, first.volume)
     for case in (first, _case(4)):
         builder = DawnPatchInputs(cast(DawnHost, host), case, ct_buffer=ct_buffer, initialize=False)
         assert builder.storage["volume_zyx"] is ct_buffer
@@ -156,7 +156,7 @@ def test_borrowed_ct_requires_a_live_matching_buffer_before_allocations(failure:
     host = _Host()
     case = _case()
     owner = _Host() if failure == "other_host" else host
-    buffer = owner.buffer(case.volume.nbytes + (4 if failure == "wrong_size" else 0))
+    buffer = owner.empty((case.volume.size + (failure == "wrong_size"),), case.volume.dtype)
     if failure == "closed":
         buffer.close()
     allocated = len(host.allocated)
@@ -171,7 +171,7 @@ def test_borrowed_ct_requires_a_live_matching_buffer_before_allocations(failure:
 def test_failed_builder_closes_owned_buffers_and_preserves_borrowed_ct(borrow_ct: bool) -> None:
     host = _Host()
     case = _case()
-    ct_buffer = host.buffer(case.volume.nbytes) if borrow_ct else None
+    ct_buffer = host.empty(case.volume.shape, case.volume.dtype) if borrow_ct else None
     host.fail_kernel = True
     with pytest.raises(RuntimeError, match="kernel compilation failed"):
         DawnPatchInputs(cast(DawnHost, host), case, ct_buffer=ct_buffer)

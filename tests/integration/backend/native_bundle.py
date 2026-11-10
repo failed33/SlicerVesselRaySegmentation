@@ -50,10 +50,10 @@ def check_provider(assets: Path) -> dict:
             graph, ir_version=10, opset_imports=[onnx.helper.make_opsetid("", 18)]
         )
         values = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
-        buffers = [host.buffer(values.nbytes) for _ in range(2)]
+        buffers = [host.empty(shape, np.float32) for _ in range(2)]
         for buffer in buffers:
             resources.callback(buffer.close)
-        host.write(buffers[0], values)
+        host.upload(buffers[0], values)
         session = GpuSession(host, model.SerializeToString())
         resources.callback(session.close)
         session.bind(

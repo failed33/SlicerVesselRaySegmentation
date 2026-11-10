@@ -216,12 +216,12 @@ def test_failed_queue_completion_preserves_resources_for_retry(setup, validation
     assert setup.events == ["complete", "buffer", "queue", "device", "adapter", "instance"]
 
 
-def test_sync_keeps_reporting_stored_validation_errors(setup):
+def test_synchronize_keeps_reporting_stored_validation_errors(setup):
     host = setup.host
     host.errors.append("invalid bind group")
     for _ in range(2):
         with pytest.raises(RuntimeError, match="Dawn validation: invalid bind group"):
-            host.sync()
+            host.synchronize()
     assert host._request.call_count == 2
     assert host.errors == ["invalid bind group"]
     assert not setup.buffer.closed

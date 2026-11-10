@@ -6,6 +6,14 @@
 `OrtValue`s). The `dawn` extra installs ONNX Runtime 1.30.0; the `cuda` extra
 installs NVIDIA CUDA Python and is paired with `onnxruntime-gpu`.
 
+Both hosts implement the device interface that `vessel_rays.gpu_sampling.GpuDevice`
+declares: `empty`, `upload`, `kernel` (a generated `vessel_rays.shaders.Shader` with
+buffers named as its reflection names them), `read`, `release`, `synchronize` and
+`close`; a kernel dispatches a number of elements in the reflected workgroup size.
+Dawn compiles the generated WGSL. CUDA compiles the generated CUDA and its packaged
+Slang prelude with NVRTC and `--fmad=false`; each kernel loads its own module, so
+its Slang global parameter block binds exactly one buffer set.
+
 ## Build and test
 
 From the repository root:

@@ -32,7 +32,6 @@ class DawnPatchInputs:
         self.host = host
         self.case = case
         self.specs = output_specs(case.n_rays)
-        self.shader = patch_shader()
         if ct_buffer is not None and (
             ct_buffer.host is not host or ct_buffer.closed or ct_buffer.size != case.volume.nbytes
         ):
@@ -40,25 +39,21 @@ class DawnPatchInputs:
                 "Borrowed CT buffer must be live on this host and match the volume size"
             )
         with ExitStack() as resources:
-            config = host.buffer(config_dtype().itemsize)
+            config = host.empty((config_dtype().itemsize,), np.uint8)
             resources.callback(config.close)
             volume = ct_buffer
             if volume is None:
-                volume = host.buffer(case.volume.nbytes)
+                volume = host.empty(case.volume.shape, case.volume.dtype)
                 resources.callback(volume.close)
-                host.write(volume, case.volume)
-            geometry = host.buffer(case.n_rays * 7 * np.dtype(np.uint32).itemsize)
+                host.upload(volume, case.volume)
+            geometry = host.empty((case.n_rays, 7), np.uint32)
             resources.callback(geometry.close)
             self.storage = {"config": config, "volume_zyx": volume, "ray_geometry": geometry}
             for spec in self.specs:
-                buffer = host.buffer(spec.nbytes)
+                buffer = host.empty(spec.shape, spec.dtype)
                 resources.callback(buffer.close)
                 self.storage[spec.name] = buffer
-            self.kernel = host.kernel(
-                self.shader.code,
-                self.shader.bindings(self.storage),
-                entry_point=self.shader.entry_point,
-            )
+            self.kernel = host.kernel(patch_shader(), self.storage)
             resources.callback(self.kernel.close)
             if initialize:
                 self.write_geometry(case.packed_geometry)
@@ -73,7 +68,7 @@ class DawnPatchInputs:
         """Upload an existing packed lattice for this builder's ray capacity."""
         if geometry.dtype != np.uint32 or geometry.shape != (self.case.n_rays, 7):
             raise ValueError("Packed geometry must contain seven uint32 words per ray")
-        self.host.write(self.storage["ray_geometry"], geometry)
+        self.host.upload(self.storage["ray_geometry"], geometry)
 
     def generate(self, center: np.ndarray, h0: float) -> None:
         depth, height, width = self.case.volume.shape
@@ -81,8 +76,8 @@ class DawnPatchInputs:
         record = config_record(
             (depth, height, width), self.case.n_rays, h0, (int(z), int(y), int(x))
         )
-        self.host.write(self.storage["config"], record)
-        self.kernel.dispatch(self.shader.workgroups(self.case.n_rays + PATCH_SIZE**3))
+        self.host.upload(self.storage["config"], record)
+        self.kernel.dispatch(self.case.n_rays + PATCH_SIZE**3)
 
     @property
     def gpu_inputs(self) -> dict[str, DeviceTensor]:

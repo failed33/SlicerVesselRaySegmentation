@@ -32,12 +32,12 @@ class _Host:
         self.fail_read: int | None = None
         self.reads = 0
 
-    def buffer(self, size: int) -> _Buffer:
-        buffer = _Buffer(np.zeros(size // 4, dtype=np.uint32))
+    def empty(self, shape: tuple[int, ...], dtype: np.dtype) -> _Buffer:
+        buffer = _Buffer(np.zeros(shape, dtype=dtype).view(np.uint32).reshape(-1))
         self.buffers.append(buffer)
         return buffer
 
-    def write(self, buffer: _Buffer, values: np.ndarray) -> None:
+    def upload(self, buffer: _Buffer, values: np.ndarray) -> None:
         self.events.append("write")
         buffer.values = values.copy().reshape(-1)
 
@@ -106,7 +106,9 @@ def _patch_dawn_group(monkeypatch, host: _Host, *, nonfinite: float | None = Non
 def _pipeline(monkeypatch, host: _Host, *, nonfinite: float | None = None):
     _patch_dawn_group(monkeypatch, host, nonfinite=nonfinite)
     case = next(_cases(1))[1]
-    return dawn_runtime.DawnPatchInference(host, Path("unused.onnx"), case, host.buffer(4))
+    return dawn_runtime.DawnPatchInference(
+        host, Path("unused.onnx"), case, host.empty((1,), np.float32)
+    )
 
 
 def _case(plan: PatchPlan) -> SimpleNamespace:
@@ -273,7 +275,7 @@ def test_dawn_pipeline_construction_failure_releases_acquired_resources_in_rever
         "create_model_o_session",
         lambda *_args: acquire("session", bind=bind, native_session=native_session),
     )
-    host = SimpleNamespace(buffer=lambda _size: acquire("logits"))
+    host = SimpleNamespace(empty=lambda _shape, _dtype: acquire("logits"))
     case = next(_cases(1))[1]
     message = "did not select" if stage == "provider" else f"{stage} failed"
     with pytest.raises(RuntimeError, match=message):

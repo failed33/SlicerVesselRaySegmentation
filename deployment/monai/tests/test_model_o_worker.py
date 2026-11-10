@@ -49,8 +49,8 @@ def polyline_data() -> dict[str, object]:
 def _host_double():
     return SimpleNamespace(
         backend="Vulkan",
-        buffer=lambda _size: SimpleNamespace(close=lambda: None),
-        write=lambda *_args: None,
+        empty=lambda _shape, _dtype: SimpleNamespace(close=lambda: None),
+        upload=lambda *_args: None,
         close=lambda: None,
     )
 

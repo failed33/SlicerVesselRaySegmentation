@@ -32,7 +32,7 @@ class DawnPatchInference:
     ) -> None:
         self.host = host
         with ExitStack() as resources:
-            self.logits = host.buffer(PATCH_SIZE**3 * np.dtype(np.float32).itemsize)
+            self.logits = host.empty(OUTPUT_SHAPE, np.float32)
             resources.callback(self.logits.close)
             self._inputs = DawnPatchInputs(host, case, ct_buffer=volume, initialize=False)
             resources.callback(self._inputs.close)
@@ -68,8 +68,8 @@ def open_dawn(assets: Path, model_path: Path, volume: np.ndarray) -> Iterator[Pa
         resources.callback(ort.unregister_execution_provider_library, "dawn")
         host = DawnHost(assets / "webgpu.py")
         resources.callback(host.close)
-        ct = host.buffer(volume.nbytes)
+        ct = host.empty(volume.shape, volume.dtype)
         resources.callback(ct.close)
-        host.write(ct, volume)
+        host.upload(ct, volume)
         open_pipeline = partial(DawnPatchInference, host, model_path, volume=ct)
         yield PatchBackend(host.backend, _PROVIDER, open_pipeline)

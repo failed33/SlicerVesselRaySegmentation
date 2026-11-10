@@ -19,7 +19,13 @@ def _absolute_imports(path: Path) -> list[str]:
 
 
 def test_hosts_import_only_standard_library_and_runtime_dependencies():
-    allowed = sys.stdlib_module_names | {"numpy", "onnxruntime", "cuda_ort", "dawn_ort"}
+    allowed = sys.stdlib_module_names | {
+        "numpy",
+        "onnxruntime",
+        "vessel_rays",
+        "cuda_ort",
+        "dawn_ort",
+    }
     violations = [
         (str(path.relative_to(_SOURCE)), name)
         for path in _SOURCE.rglob("*.py")

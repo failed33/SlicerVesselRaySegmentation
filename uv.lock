@@ -3216,6 +3216,7 @@ version = "0.1.0"
 source = { editable = "packages/vessel-gpu" }
 dependencies = [
     { name = "numpy" },
+    { name = "vessel-rays" },
 ]
 
 [package.optional-dependencies]
@@ -3244,6 +3245,7 @@ requires-dist = [
     { name = "cuda-bindings", marker = "(sys_platform == 'linux' and extra == 'cuda') or (sys_platform == 'win32' and extra == 'cuda')", specifier = ">=13,<14" },
     { name = "numpy", specifier = ">=1.26,<3" },
     { name = "onnxruntime", marker = "extra == 'dawn'", specifier = "==1.30.0" },
+    { name = "vessel-rays", editable = "packages/vessel-rays" },
 ]
 provides-extras = ["dawn", "cuda"]
 
