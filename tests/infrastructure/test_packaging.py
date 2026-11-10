@@ -19,11 +19,16 @@ class ScriptedPackageTest(unittest.TestCase):
             declared = {
                 "VesselRaySegmentation.py",
                 "Resources/Icons/VesselRaySegmentation.png",
+                "Resources/UI/VesselRaySegmentation.ui",
+                "SegmentEditorVesselIslandsLib/SegmentEditorEffect.png",
                 "VesselRaySegmentationLib/Resources/requirements.txt",
+                "VesselRaySegmentationLib/Resources/eventsource.js",
+                "VesselRaySegmentationLib/Resources/eventsource.LICENSE",
             }
             declared.update(
                 str(path.relative_to(module_root))
-                for path in (module_root / "VesselRaySegmentationLib").rglob("*.py")
+                for library in ("VesselRaySegmentationLib", "SegmentEditorVesselIslandsLib")
+                for path in (module_root / library).rglob("*.py")
             )
             self.assertEqual(
                 files,
