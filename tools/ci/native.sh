@@ -19,6 +19,11 @@ software_vulkan
 python tools/packaging/bundle_native.py --build build/native --output build/backend/native
 .venv/bin/python tests/integration/backend/native_bundle.py build/backend/native/*.zip --output build/backend/native/report.json
 require_software_adapter build/backend/native/report.json
+# Compare the shared Slang ray kernels with the CPU reference on the software adapter
+export DAWN_ORT_NATIVE_ASSETS="$PWD/build/native/assets"
+.venv/bin/python -m pytest -q packages/vessel-gpu/tests/test_raw_sampling_parity.py
+.venv/bin/python -m unittest discover -s tests/integration/runtime -p test_patch_parity.py -v
+unset DAWN_ORT_NATIVE_ASSETS
 
 
 # Bundle the isolated desktop Python runtime

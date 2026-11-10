@@ -469,6 +469,17 @@ use the reflected workgroup size.
 
 ### Production shader acceptance
 
+Two GPU parity tests run when `DAWN_ORT_NATIVE_ASSETS` names a native asset set;
+the native CI job runs them on Lavapipe. `packages/vessel-gpu/tests/test_raw_sampling_parity.py`
+compares the raw-profile kernel with `CpuRawProfileSampler` on randomized lattices
+with negative coordinates, half-voxel ties, volume exits, zero-length prefixes,
+anisotropic volumes and coordinates above voxel 256: voxel indices and valid lengths
+are exact, and HU stays within eight float32 ulps of the largest volume magnitude,
+the bound of three rounded float32 lerps against SciPy's float64 interpolation. On
+a CUDA device it repeats on `CudaHost`. `tests/integration/runtime/test_patch_parity.py`
+requires ModelO's mask, patch indices and HU on the acceptance fixtures to equal
+the raw kernel truncated at the first patch exit, bit for bit.
+
 `tests/integration/runtime/fixtures.py` generates the existing shared ORT cases
 and `model_o/` fixtures from an independent NumPy sampling oracle.
 The native runner executes the installed Python package. SlicerWeb's Python job
