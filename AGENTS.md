@@ -35,6 +35,7 @@ Put downloads, extracted packages, virtual environments and reports under ignore
 The root `pyproject.toml` is the uv workspace root: a virtual development-tools
 project that owns the single `uv.lock` and the only Ruff and Pyrefly configuration.
 Distributions live in `packages/` and `deployment/monai`. Pyrefly checks types;
-Ruff checks lint and formatting. Both are required by `Python quality` CI.
+Ruff checks lint and formatting; Import Linter checks package boundaries. All are
+required by `Python quality` CI.
 `uv sync` installs only the tools; the workspace environment documented in
 `docs/build-and-test.md` adds every distribution for type checks and tests.

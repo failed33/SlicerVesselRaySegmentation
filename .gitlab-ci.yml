@@ -63,6 +63,7 @@ test:inference:
   script:
     - uv sync --frozen --all-packages --all-extras --group native --group test
     - .venv/bin/pyrefly check
+    - .venv/bin/lint-imports
     - .venv/bin/python -m pytest -q packages/vessel-inference/tests --junitxml=build/inference-tests.xml
   artifacts:
     when: always

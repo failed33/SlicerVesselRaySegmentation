@@ -171,6 +171,7 @@ uv run --frozen ruff check .
 uv run --frozen ruff format --check .
 uv sync --frozen --all-packages --all-extras --group native --group test
 uv run --frozen pyrefly check
+uv run --frozen lint-imports
 .venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-inference/tests
 .venv/bin/python -m pytest -q deployment/monai/tests
 ```
@@ -181,7 +182,11 @@ permits missing host modules supplied by Slicer, SlicerVMTK and Pyodide; real
 application tests still validate those APIs. The service's CUDA groups conflict
 with its CPU ONNX Runtime extras and groups, so they are excluded from this
 environment and selected only with `--package monai-label-service --group ...`.
-No type-error categories are disabled to pass these gates.
+No type-error categories are disabled to pass these gates. Import Linter contracts
+in the root `pyproject.toml` layer the distributions (`vessel_rays` below the GPU
+runtimes, below model inference, below the service) and keep the service's
+adapters, tasks and schemas separated; the AST and subprocess boundary tests
+additionally pin each package's third-party allow-list and lazy imports.
 
 Infrastructure tests:
 

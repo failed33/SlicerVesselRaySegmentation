@@ -36,7 +36,7 @@ jobs:
       - run: uv run --frozen ruff format --check .
 
   pyrefly:
-    name: Pyrefly types
+    name: Pyrefly types and import boundaries
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -49,3 +49,5 @@ jobs:
         run: uv sync --frozen --all-packages --all-extras --group test
       - name: Check types with Pyrefly
         run: uv run --frozen pyrefly check --output-format github
+      - name: Check import boundaries
+        run: uv run --frozen lint-imports
