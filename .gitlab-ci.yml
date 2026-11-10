@@ -42,7 +42,7 @@ workflow:
     - python -m pip install uv==0.12.23
   cache:
     key:
-      files: [deployment/inference/uv.lock, deployment/monai/uv.lock]
+      files: [packages/vessel-inference/uv.lock, deployment/monai/uv.lock]
       prefix: python312-$CI_JOB_NAME-$CI_RUNNER_ID-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
     paths: [.uv-cache/]
 
@@ -62,9 +62,9 @@ test:inference:
     - python -m pip install uv==0.12.23
   script:
     - uv sync --frozen
-    - UV_PROJECT_ENVIRONMENT="$CI_PROJECT_DIR/deployment/inference/.venv-typecheck" uv sync --project deployment/inference --python 3.12 --frozen --all-extras --group native --group test
-    - .venv/bin/pyrefly check --config deployment/inference/pyproject.toml
-    - deployment/inference/.venv-typecheck/bin/python -m pytest -q deployment/inference/tests --junitxml=build/inference-tests.xml
+    - UV_PROJECT_ENVIRONMENT="$CI_PROJECT_DIR/packages/vessel-inference/.venv-typecheck" uv sync --project packages/vessel-inference --python 3.12 --frozen --all-extras --group native --group test
+    - .venv/bin/pyrefly check --config packages/vessel-inference/pyproject.toml
+    - packages/vessel-inference/.venv-typecheck/bin/python -m pytest -q packages/vessel-inference/tests --junitxml=build/inference-tests.xml
   artifacts:
     when: always
     reports:

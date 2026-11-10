@@ -69,7 +69,7 @@ conflicts = [
 # Label needs Torch. Our ONNX inference does not use it; select CPU Torch on
 # Linux and choose the inference backend through a separate dependency group.
 [tool.uv.sources]
-vessel-inference = { path = "../inference", editable = true }
+vessel-inference = { path = "../../packages/vessel-inference", editable = true }
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
@@ -86,7 +86,7 @@ addopts = "--import-mode=importlib"
 [tool.pyrefly]
 python-version = "3.12"
 python-interpreter-path = ".venv-typecheck/bin/python"
-search-path = [".", "../inference/src"]
+search-path = [".", "../../packages/vessel-inference/src"]
 project-includes = ["monai_service/**/*.py", "label_app/**/*.py", "asgi.py", "vessel_deployment.py", "examples/**/*.py"]
 
 [tool.ruff]

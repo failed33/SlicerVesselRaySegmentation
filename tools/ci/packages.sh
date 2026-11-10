@@ -8,7 +8,7 @@ export VRS_TEST_ENDPOINT_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
 uv sync --project deployment/monai --frozen --no-install-project --no-editable --group dev --extra arg --extra model-o --extra kubernetes
 
 # Build wheels from source distributions
-uv build deployment/inference --out-dir build/backend/dist
+uv build packages/vessel-inference --out-dir build/backend/dist
 uv build deployment/monai --out-dir build/backend/dist
 uv pip install --python build/backend/installed/bin/python --no-deps --reinstall build/backend/dist/*.whl
 

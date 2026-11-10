@@ -18,7 +18,7 @@
     - uv cache prune --ci
   cache:
     key:
-      files: [deployment/inference/uv.lock, deployment/monai/uv.lock]
+      files: [packages/vessel-inference/uv.lock, deployment/monai/uv.lock]
       prefix: acceptance-ubuntu2404-amd64-$CI_JOB_NAME_SLUG-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
     paths: [build/cache/uv/]
   rules:
@@ -130,11 +130,11 @@ acceptance:native:
     RUNNER_AFTER_SCRIPT_TIMEOUT: 10m
   cache:
     - key:
-        files: [deployment/inference/uv.lock]
+        files: [packages/vessel-inference/uv.lock]
         prefix: native-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key:
-        files: [deployment/inference/native/pins.cmake]
+        files: [packages/vessel-inference/native/pins.cmake]
         prefix: ccache-native-ubuntu2404-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/ccache/]
       when: always
@@ -159,16 +159,16 @@ acceptance:wasm:
     RUNNER_AFTER_SCRIPT_TIMEOUT: 10m
   cache:
     - key:
-        files: [deployment/inference/uv.lock]
+        files: [packages/vessel-inference/uv.lock]
         prefix: wasm-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key:
-        files: [deployment/inference/native/pins.cmake, deployment/inference/wasm/toolchain.json]
+        files: [packages/vessel-inference/native/pins.cmake, packages/vessel-inference/wasm/toolchain.json]
         prefix: ccache-wasm-ubuntu2404-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/ccache/, build/cache/emscripten/]
       when: always
     - key:
-        files: [deployment/inference/native/pins.cmake]
+        files: [packages/vessel-inference/native/pins.cmake]
         prefix: npm-wasm-node24-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/npm/]
   script:
@@ -209,7 +209,7 @@ acceptance:web:
       artifacts: true
   cache:
     - key:
-        files: [deployment/inference/uv.lock, deployment/monai/uv.lock]
+        files: [packages/vessel-inference/uv.lock, deployment/monai/uv.lock]
         prefix: web-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key: web-npm-node24-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED

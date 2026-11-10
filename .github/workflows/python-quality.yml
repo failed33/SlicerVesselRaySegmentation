@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {scope: inference, project: deployment/inference, group: test, config: deployment/inference/pyproject.toml}
+          - {scope: inference, project: packages/vessel-inference, group: test, config: packages/vessel-inference/pyproject.toml}
           - {scope: monai, project: deployment/monai, group: dev, config: deployment/monai/pyproject.toml}
           - {scope: application, project: deployment/monai, group: dev, config: pyproject.toml}
     steps:

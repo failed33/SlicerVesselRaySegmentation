@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-INFERENCE = ROOT / "deployment/inference"
+INFERENCE = ROOT / "packages/vessel-inference"
 ORT_URL = "https://github.com/microsoft/onnxruntime.git"
 DAWN_URL = "https://github.com/google/dawn.git"
 WASM_NAME = "ort-wasm-simd-threaded.asyncify"

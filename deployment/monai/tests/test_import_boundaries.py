@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
-INFERENCE_SOURCE = PROJECT.parent / "inference/src"
+INFERENCE_SOURCE = PROJECT.parents[1] / "packages/vessel-inference/src"
 
 
 def _check_imports(body: str, blocked: tuple[str, ...], preload: str = "") -> None:

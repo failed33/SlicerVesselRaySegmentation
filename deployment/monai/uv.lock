@@ -1505,9 +1505,9 @@ requires-dist = [
     { name = "torchvision", marker = "sys_platform != 'linux'", specifier = "==0.29.0" },
     { name = "torchvision", marker = "sys_platform == 'linux'", specifier = "==0.29.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "uvicorn", specifier = "==0.54.0" },
-    { name = "vessel-inference", extras = ["arg"], marker = "extra == 'arg'", editable = "../inference" },
-    { name = "vessel-inference", extras = ["model-o"], marker = "extra == 'model-o'", editable = "../inference" },
-    { name = "vessel-inference", extras = ["registry", "label"], editable = "../inference" },
+    { name = "vessel-inference", extras = ["arg"], marker = "extra == 'arg'", editable = "../../packages/vessel-inference" },
+    { name = "vessel-inference", extras = ["model-o"], marker = "extra == 'model-o'", editable = "../../packages/vessel-inference" },
+    { name = "vessel-inference", extras = ["registry", "label"], editable = "../../packages/vessel-inference" },
 ]
 provides-extras = ["arg", "model-o", "kubernetes"]
 
@@ -1516,7 +1516,7 @@ arg = [
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
-    { name = "vessel-inference", extras = ["arg"], editable = "../inference" },
+    { name = "vessel-inference", extras = ["arg"], editable = "../../packages/vessel-inference" },
 ]
 arg-cuda = [
     { name = "jsonlines", specifier = ">=4,<5" },
@@ -1524,14 +1524,14 @@ arg-cuda = [
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = "==1.30.0" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
-    { name = "vessel-inference", extras = ["arg-support"], editable = "../inference" },
+    { name = "vessel-inference", extras = ["arg-support"], editable = "../../packages/vessel-inference" },
 ]
 arg-webgpu = [
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "onnxruntime-ep-webgpu", specifier = "==0.4.0" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
-    { name = "vessel-inference", extras = ["arg"], editable = "../inference" },
+    { name = "vessel-inference", extras = ["arg"], editable = "../../packages/vessel-inference" },
 ]
 dev = [
     { name = "httpx", specifier = ">=0.28.1,<1" },
@@ -1543,14 +1543,14 @@ dev = [
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "ruff", specifier = ">=0.15.6" },
-    { name = "vessel-inference", extras = ["arg"], editable = "../inference" },
-    { name = "vessel-inference", extras = ["model-o"], editable = "../inference" },
+    { name = "vessel-inference", extras = ["arg"], editable = "../../packages/vessel-inference" },
+    { name = "vessel-inference", extras = ["model-o"], editable = "../../packages/vessel-inference" },
 ]
 model-o = [
     { name = "jsonlines", specifier = ">=4,<5" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
-    { name = "vessel-inference", extras = ["model-o"], editable = "../inference" },
+    { name = "vessel-inference", extras = ["model-o"], editable = "../../packages/vessel-inference" },
 ]
 model-o-cuda = [
     { name = "cuda-bindings", specifier = ">=13,<14" },
@@ -1559,8 +1559,8 @@ model-o-cuda = [
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = "==1.30.0" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
-    { name = "vessel-inference", extras = ["arg-support"], editable = "../inference" },
-    { name = "vessel-inference", extras = ["model-o-support"], editable = "../inference" },
+    { name = "vessel-inference", extras = ["arg-support"], editable = "../../packages/vessel-inference" },
+    { name = "vessel-inference", extras = ["model-o-support"], editable = "../../packages/vessel-inference" },
 ]
 worker-common = [
     { name = "jsonlines", specifier = ">=4,<5" },
@@ -2991,7 +2991,7 @@ wheels = [
 [[package]]
 name = "vessel-inference"
 version = "0.1.0"
-source = { editable = "../inference" }
+source = { editable = "../../packages/vessel-inference" }
 
 [package.optional-dependencies]
 arg = [

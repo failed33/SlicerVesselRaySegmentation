@@ -53,7 +53,7 @@ def start_endpoint(
     environment = {
         **os.environ,
         "PYTHONPATH": os.pathsep.join(
-            [str(root / "deployment/monai"), str(root / "deployment/inference/src")]
+            [str(root / "deployment/monai"), str(root / "packages/vessel-inference/src")]
         ),
         "ORT_DISABLE_TELEMETRY": "1",
         "MONAI_LABEL_AUTH_ENABLE": "true",

@@ -29,7 +29,7 @@ python-version = "3.12"
 python-interpreter-path = "deployment/monai/.venv-typecheck/bin/python"
 search-path = [
     "VesselRaySegmentation",
-    "deployment/inference/src",
+    "packages/vessel-inference/src",
     "deployment/monai",
     "tests/integration/runtime",
     "tests/integration/slicer",

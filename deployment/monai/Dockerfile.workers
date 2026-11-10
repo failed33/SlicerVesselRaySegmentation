@@ -3,8 +3,8 @@ ARG ARG_BACKEND=cpu
 FROM python:3.12-slim AS dependencies
 WORKDIR /opt/monai
 RUN pip install --no-cache-dir uv==0.12.23
-COPY deployment/inference/pyproject.toml deployment/inference/README.md deployment/inference/LICENSE.txt /opt/inference/
-COPY deployment/inference/src /opt/inference/src
+COPY packages/vessel-inference/pyproject.toml packages/vessel-inference/README.md packages/vessel-inference/LICENSE.txt /packages/vessel-inference/
+COPY packages/vessel-inference/src /packages/vessel-inference/src
 COPY deployment/monai/pyproject.toml deployment/monai/uv.lock deployment/monai/README.md deployment/monai/LICENSE.txt ./
 ENV UV_LINK_MODE=copy
 
@@ -63,14 +63,14 @@ ENV PATH=/opt/tools/bin:$PATH LD_LIBRARY_PATH=/opt/rocm/lib
 FROM arg-rocm-runtime AS arg_migraphx_plugin
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git ninja-build patchelf pkg-config migraphx-dev=2.14.0.70101-38~24.04 && rm -rf /var/lib/apt/lists/*
 RUN /opt/tools/bin/pip install --no-cache-dir cmake==4.2.3
-COPY deployment/inference/native/migraphx /opt/migraphx-build
+COPY packages/vessel-inference/native/migraphx /opt/migraphx-build
 RUN bash /opt/migraphx-build/build.sh /output/wheels /opt/rocm
 
 FROM arg-rocm-runtime AS arg_migraphx
 WORKDIR /opt/monai
 COPY deployment/monai/pyproject.toml deployment/monai/uv.lock deployment/monai/README.md deployment/monai/LICENSE.txt ./
 ENV UV_LINK_MODE=copy PYTHONPATH=/opt/worker ORT_DISABLE_TELEMETRY=1
-COPY --from=dependencies /opt/inference /opt/inference
+COPY --from=dependencies /packages/vessel-inference /packages/vessel-inference
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --only-group arg --python /usr/bin/python3.12
 COPY --from=arg_migraphx_plugin /output/wheels /tmp/migraphx-wheels
 RUN uv pip install --python /opt/monai/.venv/bin/python --no-deps /tmp/migraphx-wheels/*.whl && rm -rf /tmp/migraphx-wheels

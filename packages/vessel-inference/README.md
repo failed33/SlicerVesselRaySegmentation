@@ -106,8 +106,8 @@ selection remain explicit; missing optional dependencies raise at selection.
 From the repository root, with uv 0.10.7 or newer:
 
 ```sh
-uv build deployment/inference --out-dir build/backend/dist
-uv run --project deployment/inference --frozen --group test pytest deployment/inference/tests
+uv build packages/vessel-inference --out-dir build/backend/dist
+uv run --project packages/vessel-inference --frozen --group test pytest packages/vessel-inference/tests
 ```
 
 The default `uv build` builds the wheel from the source distribution. Package
@@ -120,10 +120,10 @@ The Python wheel contains no native libraries. Build the separate matched asset
 set using CMake 3.28+, Ninja and a C++20 compiler:
 
 ```sh
-uv sync --project deployment/inference --frozen --group native --group test
-cmake -S deployment/inference/native -B build/native -G Ninja \
+uv sync --project packages/vessel-inference --frozen --group native --group test
+cmake -S packages/vessel-inference/native -B build/native -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DPython3_EXECUTABLE="$PWD/deployment/inference/.venv/bin/python" \
+  -DPython3_EXECUTABLE="$PWD/packages/vessel-inference/.venv/bin/python" \
   -DCMAKE_INSTALL_PREFIX="$PWD/build/native/assets"
 cmake --build build/native --parallel 2
 cmake --install build/native
@@ -149,7 +149,7 @@ reject software and Null adapters.
 `model-o-support` contains preparation, graph validation and image IO without
 selecting an execution provider. The service's `model-o-cuda` dependency group
 adds ONNX Runtime GPU 1.30 and NVIDIA CUDA Python. See the
-[service instructions](../monai/README.md#cuda-execution) for installation.
+[service instructions](../../deployment/monai/README.md#cuda-execution) for installation.
 
 CUDA and Dawn use the same Slang sampler, graph preparation, capacity groups,
 patch schedule, strict zero-logit threshold, binary union and preview observer.

@@ -44,10 +44,10 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: build/cache/uv
-          key: acceptance-desktop-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake',
-            'deployment/inference/wasm/toolchain.json') }}-${{ github.sha }}
-          restore-keys: acceptance-desktop-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake',
-            'deployment/inference/wasm/toolchain.json') }}-
+          key: acceptance-desktop-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake',
+            'packages/vessel-inference/wasm/toolchain.json') }}-${{ github.sha }}
+          restore-keys: acceptance-desktop-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake',
+            'packages/vessel-inference/wasm/toolchain.json') }}-
       - name: Install Slicer runtime libraries
         run: |
           sudo apt-get update
@@ -95,9 +95,9 @@ jobs:
           path: |-
             build/cache/uv
             build/cache/npm
-          key: acceptance-slicerweb-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          key: acceptance-slicerweb-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-${{ github.sha }}
-          restore-keys: acceptance-slicerweb-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          restore-keys: acceptance-slicerweb-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-
       - name: Run shared acceptance commands
         run: bash tools/ci/web.sh

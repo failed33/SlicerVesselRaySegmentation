@@ -23,7 +23,7 @@ def run(command: list[str]) -> str:
 
 def bundle(native: Path, wheel: Path, output: Path, uv: str) -> Path:
     native, wheel, output = native.resolve(), wheel.resolve(), output.resolve()
-    source = Path(__file__).resolve().parents[2] / "deployment/inference"
+    source = Path(__file__).resolve().parents[2] / "packages/vessel-inference"
     if run([uv, "--version"]).split()[1] != UV_VERSION:
         raise ValueError(f"Desktop packaging requires uv {UV_VERSION}")
     output.mkdir(parents=True, exist_ok=True)

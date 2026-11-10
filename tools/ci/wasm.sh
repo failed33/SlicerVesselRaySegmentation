@@ -10,5 +10,5 @@ export EM_CACHE="$PWD/build/cache/emscripten"
 python tools/packaging/build_wasm.py --output build/wasm --jobs "$CMAKE_BUILD_PARALLEL_LEVEL"
 
 # Build the shared Python wheel
-uv build deployment/inference --out-dir build/backend/dist
+uv build packages/vessel-inference --out-dir build/backend/dist
 

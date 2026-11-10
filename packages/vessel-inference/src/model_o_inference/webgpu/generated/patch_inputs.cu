@@ -1,7 +1,7 @@
 #include "slang-cuda-prelude.h"
 
 
-#line 3 "deployment/inference/src/model_o_inference/webgpu/patch_inputs.slang"
+#line 3 "packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang"
 struct PatchConfig_0
 {
     uint depth_0;
@@ -275,7 +275,7 @@ __device__ RayGeometry_0 slang_ldg_1(RayGeometry_0 * ptr_1)
 }
 
 
-#line 36 "deployment/inference/src/model_o_inference/webgpu/patch_inputs.slang"
+#line 36 "packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang"
 __device__ int3  patchCorner_0()
 {
 

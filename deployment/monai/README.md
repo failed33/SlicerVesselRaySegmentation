@@ -11,7 +11,7 @@ this repository.
 From the repository root:
 
 ```sh
-uv build deployment/inference --out-dir build/backend/dist
+uv build packages/vessel-inference --out-dir build/backend/dist
 uv build deployment/monai --out-dir build/backend/dist
 uv venv --python 3.12 build/backend/installed
 uv pip install --python build/backend/installed/bin/python \

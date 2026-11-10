@@ -166,12 +166,12 @@ Ruff 0.15.6; it is not an installable extension or runtime dependency.
 uv sync --frozen
 uv run --frozen ruff check .
 uv run --frozen ruff format --check .
-UV_PROJECT_ENVIRONMENT="$PWD/deployment/inference/.venv-typecheck" \
-  uv sync --project deployment/inference --python 3.12 --frozen --all-extras --group test
+UV_PROJECT_ENVIRONMENT="$PWD/packages/vessel-inference/.venv-typecheck" \
+  uv sync --project packages/vessel-inference --python 3.12 --frozen --all-extras --group test
 UV_PROJECT_ENVIRONMENT="$PWD/deployment/monai/.venv-typecheck" \
   uv sync --project deployment/monai --python 3.12 --frozen --all-extras --group dev
 uv run --frozen pyrefly check --config pyproject.toml
-uv run --frozen pyrefly check --config deployment/inference/pyproject.toml
+uv run --frozen pyrefly check --config packages/vessel-inference/pyproject.toml
 uv run --frozen pyrefly check --config deployment/monai/pyproject.toml
 ```
 
@@ -322,7 +322,7 @@ parity, clinical accuracy, the complete workflow or a catalog-ready SDK release.
 Build a desktop package after compiling and bundling native assets:
 
 ```sh
-uv build deployment/inference --out-dir build/backend/dist
+uv build packages/vessel-inference --out-dir build/backend/dist
 python tools/packaging/bundle_desktop.py --native-archive build/backend/native/dawn-ort-linux-x86_64.zip \
   --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
 python tools/packaging/build_scripted.py --slicer-version 5.10 \
@@ -336,7 +336,7 @@ Software-only hosts also need `VRS_RUNTIME_ALLOW_SOFTWARE=1` and
 `ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER=1`. Select the native archive and bundle
 directory for the current platform; use the downloaded Slicer's reported version.
 
-For browser acceptance, build the [WASM component](../deployment/inference/wasm/README.md),
+For browser acceptance, build the [WASM component](../packages/vessel-inference/wasm/README.md),
 then add `--inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl`
 and `--wasm-runtime build/wasm/dist` to the scripted packaging command above.
 After creating the SlicerWeb wheel and building its web app, invoke:
@@ -401,7 +401,7 @@ under ignored `build/shader-research/`, including `compiler.json`,
 ### Production shader build and contract
 
 The ModelO ray builder is authored in
-`deployment/inference/src/model_o_inference/webgpu/patch_inputs.slang`. Slang 2026.12 generates the WGSL and reflection resources in
+`packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang`. Slang 2026.12 generates the WGSL and reflection resources in
 `webgpu/generated/`. Python does not rewrite shader source at runtime.
 
 Regenerate after editing the shader or the shared constants:

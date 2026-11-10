@@ -150,7 +150,7 @@ assert result["inference_runtime"] == "onnxruntime"
     environment = {
         **os.environ,
         "ORT_DISABLE_TELEMETRY": "1",
-        "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "inference" / "src"),
+        "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "packages/vessel-inference/src"),
     }
     subprocess.run(
         [

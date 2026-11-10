@@ -58,7 +58,11 @@ def test_direct_arg_and_portable_cli_use_the_same_predictor(
         **os.environ,
         "ORT_DISABLE_TELEMETRY": "1",
         "PYTHONPATH": os.pathsep.join(
-            [str(project), str(project.parent / "inference/src"), os.environ.get("PYTHONPATH", "")]
+            [
+                str(project),
+                str(project.parents[1] / "packages/vessel-inference/src"),
+                os.environ.get("PYTHONPATH", ""),
+            ]
         ),
     }
     subprocess.run(

@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 # Accept shared numerical code without native or server dependencies
-uv build deployment/inference --out-dir build/shared-python/dist
+uv build packages/vessel-inference --out-dir build/shared-python/dist
 uv venv --python "${PYTHON_VERSION:-python}" build/shared-python/env
 uv pip install --python build/shared-python/env/bin/python \
   'build/shared-python/dist/vessel_inference-0.1.0-py3-none-any.whl[numerical]' \

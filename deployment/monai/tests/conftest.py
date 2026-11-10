@@ -19,7 +19,7 @@ settings.MONAI_LABEL_AUTH_ENABLE = True
 # ORT 1.30 imports otherwise write a telemetry session file into the working directory.
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 PROJECT = Path(__file__).resolve().parents[1]
-WORKER_PATHS = (PROJECT, PROJECT.parent / "inference/src")
+WORKER_PATHS = (PROJECT, PROJECT.parents[1] / "packages/vessel-inference/src")
 
 
 @pytest.fixture

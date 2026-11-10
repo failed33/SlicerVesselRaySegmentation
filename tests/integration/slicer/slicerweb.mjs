@@ -64,7 +64,7 @@ try {
     ], { stdio: "inherit", env: { ...process.env, ORT_DISABLE_TELEMETRY: "1",
       MONAI_LABEL_AUTH_ENABLE: "true", MONAI_LABEL_DATASTORE_AUTO_RELOAD: "false",
       MLFLOW_DISABLE_TELEMETRY: "true",
-      PYTHONPATH: [path.join(root, "deployment/monai"), path.join(root, "deployment/inference/src")].join(path.delimiter),
+      PYTHONPATH: [path.join(root, "deployment/monai"), path.join(root, "packages/vessel-inference/src")].join(path.delimiter),
     } });
     for (let attempt = 0; ; attempt++) {
       if (endpointProcess.exitCode !== null) throw new Error("Workflow endpoint exited");

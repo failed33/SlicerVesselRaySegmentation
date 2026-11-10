@@ -606,7 +606,7 @@
       "WORKGROUP_SIZE": 64
     },
     "source_sha256": "47d3f187458cb6d1d4872d86dcf0095e1427f3484e753162365f5afefc3ba619",
-    "cuda_sha256": "6c8baeac0cfcfc71486f247e49c5e7a1004b1d7ad745d35ab250e3e745aece66",
+    "cuda_sha256": "601f2c1110b2e423dc4b8673ad92aab80b684eff1b46bf311243c821edc9c586",
     "dependencies": {
       "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
       "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"

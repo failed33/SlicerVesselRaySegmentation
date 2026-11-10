@@ -77,10 +77,10 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: build/cache/uv
-          key: acceptance-shared-python-ubuntu2404-${{ matrix.python }}-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake',
-            'deployment/inference/wasm/toolchain.json') }}-${{ github.sha }}
-          restore-keys: acceptance-shared-python-ubuntu2404-${{ matrix.python }}-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake',
-            'deployment/inference/wasm/toolchain.json') }}-
+          key: acceptance-shared-python-ubuntu2404-${{ matrix.python }}-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake',
+            'packages/vessel-inference/wasm/toolchain.json') }}-${{ github.sha }}
+          restore-keys: acceptance-shared-python-ubuntu2404-${{ matrix.python }}-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake',
+            'packages/vessel-inference/wasm/toolchain.json') }}-
       - name: Run shared acceptance commands
         run: bash tools/ci/shared-python.sh
       - name: Prune downloaded wheels before saving cache
@@ -118,9 +118,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: build/cache/uv
-          key: acceptance-packages-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          key: acceptance-packages-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-${{ github.sha }}
-          restore-keys: acceptance-packages-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          restore-keys: acceptance-packages-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-
       - name: Install pinned build tools
         run: python -m pip install uv==0.12.23
@@ -158,16 +158,16 @@ jobs:
           path: |-
             build/cache/uv
             build/cache/ccache
-          key: acceptance-native-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          key: acceptance-native-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-${{ github.sha }}
-          restore-keys: acceptance-native-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          restore-keys: acceptance-native-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-
       - name: Install native build and software Vulkan dependencies
         run: |
           python -m pip install uv==0.12.23
           sudo apt-get update
           sudo apt-get install -y ccache ninja-build libvulkan1 mesa-vulkan-drivers libegl1 libxext6
-          uv sync --project deployment/inference --frozen --group native --group test
+          uv sync --project packages/vessel-inference --frozen --group native --group test
       - name: Run shared acceptance commands
         run: bash tools/ci/native.sh
       - name: Prune downloaded wheels before saving cache
@@ -216,9 +216,9 @@ jobs:
             build/cache/ccache
             build/cache/emscripten
             build/cache/npm
-          key: acceptance-wasm-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          key: acceptance-wasm-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-${{ github.sha }}
-          restore-keys: acceptance-wasm-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          restore-keys: acceptance-wasm-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-
       - name: Install build tools
         run: |
@@ -280,10 +280,10 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: build/cache/uv
-          key: acceptance-desktop-runtime-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake',
-            'deployment/inference/wasm/toolchain.json') }}-${{ github.sha }}
-          restore-keys: acceptance-desktop-runtime-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake',
-            'deployment/inference/wasm/toolchain.json') }}-
+          key: acceptance-desktop-runtime-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake',
+            'packages/vessel-inference/wasm/toolchain.json') }}-${{ github.sha }}
+          restore-keys: acceptance-desktop-runtime-ubuntu2404-${{ matrix.channel }}-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake',
+            'packages/vessel-inference/wasm/toolchain.json') }}-
       - name: Install application and software GPU prerequisites
         run: |
           sudo apt-get update
@@ -336,9 +336,9 @@ jobs:
           path: |-
             build/cache/uv
             build/cache/npm
-          key: acceptance-web-runtime-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          key: acceptance-web-runtime-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-${{ github.sha }}
-          restore-keys: acceptance-web-runtime-ubuntu2404-${{ hashFiles('deployment/inference/uv.lock', 'deployment/monai/uv.lock', 'deployment/inference/native/pins.cmake', 'deployment/inference/wasm/toolchain.json')
+          restore-keys: acceptance-web-runtime-ubuntu2404-${{ hashFiles('packages/vessel-inference/uv.lock', 'deployment/monai/uv.lock', 'packages/vessel-inference/native/pins.cmake', 'packages/vessel-inference/wasm/toolchain.json')
             }}-
       - name: Run shared acceptance commands
         run: bash tools/ci/web.sh runtime

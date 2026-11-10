@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "deployment/inference/src"
+SOURCE = ROOT / "packages/vessel-inference/src"
 SHADERS = SOURCE / "model_o_inference/webgpu"
 VERSION = "2026.12"
 ASSETS = {
