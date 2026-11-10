@@ -51,9 +51,9 @@ def _group_norm_nodes(
     channels = dimensions[1].dim_value if len(dimensions) >= 2 else 0
     groups = int(attributes.get("num_groups", 0))
     if groups <= 0 or channels <= 0 or channels % groups:
-        raise ValueError("ModelO GroupNormalization requires known channels divisible by groups")
+        raise ValueError("GroupNormalization lowering requires known channels divisible by groups")
     if attributes.get("stash_type", TensorProto.FLOAT) != TensorProto.FLOAT:
-        raise ValueError("ModelO GroupNormalization requires FP32 statistics")
+        raise ValueError("GroupNormalization lowering requires FP32 statistics")
     nodes: list[onnx.NodeProto] = []
 
     def emit(op: str, *inputs: str, **attrs) -> str:
@@ -95,7 +95,7 @@ def _lower_group_norm(model: onnx.ModelProto, opset: int) -> None:
     same standard ONNX operations. No training framework is needed at runtime.
     """
     if opset < 21:
-        raise ValueError("ModelO GroupNormalization lowering requires per-channel affine opset 21+")
+        raise ValueError("GroupNormalization lowering requires per-channel affine opset 21+")
     types = {
         value.name: value.type.tensor_type
         for value in [*model.graph.input, *model.graph.value_info]
@@ -106,7 +106,7 @@ def _lower_group_norm(model: onnx.ModelProto, opset: int) -> None:
         if node.op_type != "GroupNormalization" or node.domain not in ("", "ai.onnx"):
             nodes.append(node)
             continue
-        prefix = _unique_prefix(names, f"_model_o_group_norm_{index}/")
+        prefix = _unique_prefix(names, f"_group_norm_{index}/")
         nodes.extend(_group_norm_nodes(node, types[node.input[0]], prefix))
     del model.graph.node[:]
     model.graph.node.extend(nodes)

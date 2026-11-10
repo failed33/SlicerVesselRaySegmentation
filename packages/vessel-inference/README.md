@@ -60,12 +60,12 @@ origin and direction. GPU resources are scoped to the call.
 
 ```python
 from model_o_inference.runtime import ModelOExecution, predict_model_o_image
-from ray_patch_inference.schemas import ModelOParameters
+from ray_patch_inference.schemas import RayPatchParameters
 
 mask, metadata = predict_model_o_image(
     image,
     model_directory,
-    ModelOParameters(polylines_zyx=polylines),
+    RayPatchParameters(polylines_zyx=polylines),
     ModelOExecution(backend="cuda"),
 )
 ```

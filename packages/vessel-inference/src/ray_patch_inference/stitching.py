@@ -10,9 +10,9 @@ from .constants import LOGIT_THRESHOLD, PATCH_SIZE
 def mask_from_logits(logits: np.ndarray) -> np.ndarray:
     """Reject invalid predictions before applying the strict zero boundary."""
     if logits.dtype != np.float32:
-        raise TypeError("ModelO logits must be float32")
+        raise TypeError("Ray-patch logits must be float32")
     if not np.isfinite(logits).all():
-        raise RuntimeError("ModelO emitted non-finite logits")
+        raise RuntimeError("Ray-patch model emitted non-finite logits")
     return logits > LOGIT_THRESHOLD
 
 

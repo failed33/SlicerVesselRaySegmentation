@@ -6,14 +6,14 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat
 
 from .constants import PATCH_OVERLAP
 
-__all__ = ["ModelOParameters"]
+__all__ = ["RayPatchParameters"]
 
 FiniteNumber = Annotated[StrictFloat, Field(allow_inf_nan=False)]
 PositionZYX = tuple[FiniteNumber, FiniteNumber, FiniteNumber]
 PolylineZYX = Annotated[tuple[PositionZYX, ...], Field(min_length=2)]
 
 
-class ModelOParameters(BaseModel):
+class RayPatchParameters(BaseModel):
     """Ordered lines of finite ZYX voxel positions in the submitted CT grid.
 
     Attributes

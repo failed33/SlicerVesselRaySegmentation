@@ -620,7 +620,7 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "207155df5337a6483d52d81e09cb4dcd8a86ee8942233c8b0aabc40f144e9f1c",
+    "source_sha256": "1bdef5ab2707b1b00241a355516ab140d31e90d92ce057e185bb5fe4c59d7e6d",
     "include_sha256": {
       "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
     },

@@ -25,7 +25,7 @@ from .patch_execution import PatchBackend, PatchPipeline, SupportsClose
 from .planning import V6_PATCH_SETTINGS, PatchPlan, build_patch_plans
 from .preparation import RayContext, prepare_ray_context, require_polylines_inside
 from .progress import PatchProgress, ProgressObserver
-from .schemas import ModelOParameters
+from .schemas import RayPatchParameters
 from .stitching import MaskMerger
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ def timed[**P, R](function: Callable[P, R]) -> Callable[P, R]:
             return function(*args, **kwargs)
         finally:
             elapsed = time.perf_counter() - started
-            logger.debug("ModelO %s took %.3f s", function.__qualname__, elapsed)
+            logger.debug("%s took %.3f s", function.__qualname__, elapsed)
 
     return wrapper
 
@@ -104,7 +104,7 @@ class _ProgressReporter:
             self._observer(progress)
         if self._should_log(elapsed):
             logger.info(
-                "ModelO patches %s/%s completed in %.2f s", self._completed, self._total, elapsed
+                "Ray patches %s/%s completed in %.2f s", self._completed, self._total, elapsed
             )
             self._last_log = elapsed
 
@@ -116,7 +116,7 @@ class _ProgressReporter:
 
 def predict_image(
     image: sitk.Image,
-    parameters: ModelOParameters,
+    parameters: RayPatchParameters,
     open_backend: BackendOpener,
     queue_depth: int,
     observer: ProgressObserver | None,
@@ -139,10 +139,10 @@ def predict_image(
 
 def _volume_from_image(image: sitk.Image) -> _Volume:
     if image.GetDimension() != 3 or image.GetNumberOfComponentsPerPixel() != 1:
-        raise ValueError("ModelO input must be a scalar 3D CT")
+        raise ValueError("Ray-patch input must be a scalar 3D CT")
     array = sitk.GetArrayFromImage(sitk.Cast(image, sitk.sitkFloat32))
     if not np.isfinite(array).all():
-        raise ValueError("ModelO input contains non-finite intensities")
+        raise ValueError("Ray-patch input contains non-finite intensities")
     x, y, z = image.GetSpacing()
     return _Volume(image, array, (float(z), float(y), float(x)))
 
@@ -154,12 +154,12 @@ def _mask_image(mask: NDArray[np.bool_], reference: sitk.Image) -> sitk.Image:
 
 
 @timed
-def _prepare_rays(volume: _Volume, parameters: ModelOParameters) -> RayContext:
+def _prepare_rays(volume: _Volume, parameters: RayPatchParameters) -> RayContext:
     geometry = V6_RAY_GEOMETRY
     polylines = parameters.polylines_zyx
     require_polylines_inside(polylines, volume.array.shape)
     logger.info(
-        "ModelO preparing rays for %s polylines at %g mm",
+        "Ray-patch inference preparing rays for %s polylines at %g mm",
         len(polylines),
         geometry.sample_spacing_mm,
     )
@@ -169,13 +169,13 @@ def _prepare_rays(volume: _Volume, parameters: ModelOParameters) -> RayContext:
 
 
 @timed
-def _plan_patches(context: RayContext, parameters: ModelOParameters) -> list[PatchPlan]:
+def _plan_patches(context: RayContext, parameters: RayPatchParameters) -> list[PatchPlan]:
     settings = replace(V6_PATCH_SETTINGS, overlap=parameters.overlap)
     plans = build_patch_plans(context, settings, polylines_zyx=parameters.polylines_zyx)
     if not plans:
-        raise ValueError("ModelO polylines produced no patches")
+        raise ValueError("Ray-patch polylines produced no patches")
     logger.info(
-        "ModelO prepared %s origins (%s rays); planned %s patches, overlap=%s",
+        "Ray-patch inference prepared %s origins (%s rays); planned %s patches, overlap=%s",
         len(context.sample_positions),
         context.n_rays,
         len(plans),
@@ -207,7 +207,7 @@ def _infer(
         progress = _ProgressReporter(run.patch_count, observer)
         for index, (capacity, plans) in enumerate(run.groups.items(), start=1):
             logger.info(
-                "ModelO GPU group %s/%s: %s patches, %s-ray capacity",
+                "Ray-patch GPU group %s/%s: %s patches, %s-ray capacity",
                 index,
                 len(run.groups),
                 len(plans),
@@ -269,7 +269,7 @@ def _predict_windows[Case, Pending: SupportsClose](
 
 
 def _metadata(
-    run: _PatchRun, parameters: ModelOParameters, inference: _Inference
+    run: _PatchRun, parameters: RayPatchParameters, inference: _Inference
 ) -> dict[str, object]:
     groups = run.groups
     return {

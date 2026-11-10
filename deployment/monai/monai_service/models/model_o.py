@@ -21,7 +21,7 @@ from label_inference.control import ProgressSink, check_cancelled, current_progr
 from pydantic import BeforeValidator, TypeAdapter, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from ray_patch_inference.progress import PatchProgress, ProgressObserver
-from ray_patch_inference.schemas import ModelOParameters
+from ray_patch_inference.schemas import RayPatchParameters
 
 from monai_service.contracts import (
     FileArgument,
@@ -57,7 +57,7 @@ class ModelOSettings(BaseSettings):
         return self
 
 
-def _require_polylines_inside(request: InferenceRequest[ModelOParameters]) -> None:
+def _require_polylines_inside(request: InferenceRequest[RayPatchParameters]) -> None:
     """Reject vertices outside the submitted CT before any worker starts."""
     import SimpleITK as sitk
     from ray_patch_inference.preparation import PolylineOutsideVolume, require_polylines_inside
@@ -94,7 +94,7 @@ class ModelOWorkflow:
 
     def prepare(
         self,
-        request: InferenceRequest[ModelOParameters],
+        request: InferenceRequest[RayPatchParameters],
         artifact: ResolvedArtifact,
         workspace: Path,
     ) -> Invocation:
@@ -125,14 +125,14 @@ class ModelOWorkflow:
         )
 
     def read_result(
-        self, request: InferenceRequest[ModelOParameters], workspace: Path
+        self, request: InferenceRequest[RayPatchParameters], workspace: Path
     ) -> InferenceResult:
         result = read_worker_result(workspace)
         return InferenceResult(result.path, {**result.metadata, "test_only": False})
 
     def infer(
         self,
-        request: InferenceRequest[ModelOParameters],
+        request: InferenceRequest[RayPatchParameters],
         artifact: ResolvedArtifact,
         workspace: Path,
     ) -> InferenceResult:
@@ -165,7 +165,7 @@ TASK = TaskDefinition(
     identifier="model_o",
     key="MODEL_O",
     workflow_factory=build_workflow,
-    parse_parameters=ModelOParameters.model_validate,
+    parse_parameters=RayPatchParameters.model_validate,
 )
 
 
@@ -184,7 +184,7 @@ def main() -> None:
     parser.add_argument("--queue-depth", type=int, choices=(1, 2, 4), default=1)
     parser.add_argument("--progress", action="store_true")
     arguments = parser.parse_args()
-    parameters = ModelOParameters.model_validate_json(arguments.parameters.read_bytes())
+    parameters = RayPatchParameters.model_validate_json(arguments.parameters.read_bytes())
     from model_o_inference.runtime import ModelOExecution, predict_model_o
 
     observer: ProgressObserver | None = None

@@ -24,6 +24,7 @@ from ray_patch_inference.patch_execution import PatchBackend
 from ray_patch_inference.planning import V6_PATCH_SETTINGS, PatchPlan
 from ray_patch_inference.preparation import PolylineOutsideVolume
 from ray_patch_inference.progress import PatchProgress
+from ray_patch_inference.schemas import RayPatchParameters
 
 from monai_service.contracts import (
     ArtifactIdentity,
@@ -33,7 +34,6 @@ from monai_service.contracts import (
 )
 from monai_service.models.model_o import (
     TASK,
-    ModelOParameters,
     ModelOSettings,
     ModelOWorkflow,
 )
@@ -87,7 +87,7 @@ def test_polyline_schema_preserves_order_and_freezes_nested_values(
     polyline_data: dict[str, object],
 ) -> None:
     parameters = TASK.parse_parameters(polyline_data)
-    restored = ModelOParameters.model_validate_json(parameters.model_dump_json())
+    restored = RayPatchParameters.model_validate_json(parameters.model_dump_json())
     assert restored.polylines_zyx == (
         ((3.25, 6.0, 5.0), (4.25, 6.0, 5.0), (5.25, 6.5, 5.0)),
         ((7.0, 8.0, 9.0), (6.5, 8.0, 9.0)),
@@ -101,7 +101,7 @@ def test_polyline_schema_preserves_order_and_freezes_nested_values(
 @pytest.mark.parametrize("polylines", [[], [[]], [[[1, 2, 3]]]])
 def test_polyline_contract_requires_a_line_with_at_least_two_points(polylines: object) -> None:
     with pytest.raises(ValidationError):
-        ModelOParameters(polylines_zyx=polylines)
+        RayPatchParameters(polylines_zyx=polylines)
 
 
 @pytest.mark.parametrize(
@@ -119,11 +119,11 @@ def test_polyline_contract_requires_a_line_with_at_least_two_points(polylines: o
 )
 def test_polyline_coordinates_are_finite_numbers_in_three_dimensions(coordinate: object) -> None:
     with pytest.raises(ValidationError):
-        ModelOParameters(polylines_zyx=[[coordinate, [4, 6, 5]]])
+        RayPatchParameters(polylines_zyx=[[coordinate, [4, 6, 5]]])
 
 
 def test_repeated_polyline_points_keep_the_sampler_contract() -> None:
-    parameters = ModelOParameters(polylines_zyx=[[[3, 6, 5], [3, 6, 5]]])
+    parameters = RayPatchParameters(polylines_zyx=[[[3, 6, 5], [3, 6, 5]]])
     assert parameters.polylines_zyx == (((3.0, 6.0, 5.0), (3.0, 6.0, 5.0)),)
 
 
@@ -132,34 +132,34 @@ def test_request_rejects_retired_tree_and_internal_ray_metadata(
     polyline_data: dict[str, object], extra: str
 ) -> None:
     with pytest.raises(ValidationError) as failure:
-        ModelOParameters.model_validate({**polyline_data, extra: []})
+        RayPatchParameters.model_validate({**polyline_data, extra: []})
     assert any(error["type"] == "extra_forbidden" for error in failure.value.errors())
-    assert set(ModelOParameters.model_json_schema()["properties"]) == {"polylines_zyx", "overlap"}
+    assert set(RayPatchParameters.model_json_schema()["properties"]) == {"polylines_zyx", "overlap"}
 
 
 @pytest.mark.parametrize("overlap", [None, 0.0, 0.25, 0.5, 0.99])
 def test_overlap_preserves_requested_sparse_or_dense_policy(polyline_data, overlap) -> None:
-    parameters = ModelOParameters.model_validate({**polyline_data, "overlap": overlap})
+    parameters = RayPatchParameters.model_validate({**polyline_data, "overlap": overlap})
     assert parameters.overlap == overlap
-    assert ModelOParameters.model_validate_json(parameters.model_dump_json()).overlap == overlap
+    assert RayPatchParameters.model_validate_json(parameters.model_dump_json()).overlap == overlap
 
 
 @pytest.mark.parametrize("overlap", [-0.1, 1.0, True, "0.5", float("nan"), float("inf")])
 def test_overlap_rejects_invalid_ranges_and_types(polyline_data, overlap) -> None:
     with pytest.raises(ValidationError):
-        ModelOParameters.model_validate({**polyline_data, "overlap": overlap})
+        RayPatchParameters.model_validate({**polyline_data, "overlap": overlap})
 
 
 def test_overlap_defaults_to_half_and_patch_size_is_not_a_request_option(polyline_data) -> None:
-    assert ModelOParameters.model_validate(polyline_data).overlap == 0.5
+    assert RayPatchParameters.model_validate(polyline_data).overlap == 0.5
     with pytest.raises(ValidationError, match="patch_size"):
-        ModelOParameters.model_validate({**polyline_data, "patch_size": 64})
+        RayPatchParameters.model_validate({**polyline_data, "patch_size": 64})
 
 
 def test_workflow_serializes_polylines_for_the_worker(
     polyline_data: dict[str, object], tmp_path: Path, ct_path: Path
 ) -> None:
-    parameters = ModelOParameters.model_validate(polyline_data)
+    parameters = RayPatchParameters.model_validate(polyline_data)
     workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path / "dawn-assets"))
     input_path = ct_path
     artifact = ResolvedArtifact(
@@ -180,7 +180,7 @@ def test_workflow_serializes_polylines_for_the_worker(
 def test_workflow_passes_selected_queue_depth(
     polyline_data, tmp_path, ct_path, queue_depth
 ) -> None:
-    parameters = ModelOParameters.model_validate(polyline_data)
+    parameters = RayPatchParameters.model_validate(polyline_data)
     workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path, queue_depth=queue_depth))
     artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "models:/model_o/7"), tmp_path)
     invocation = workflow.prepare(InferenceRequest(ct_path, parameters), artifact, tmp_path)
@@ -219,7 +219,7 @@ def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
     image.SetSpacing((0.8, 1.1, 1.4))
     input_path, output_path = tmp_path / "ct.nrrd", tmp_path / "mask.nrrd"
     sitk.WriteImage(image, str(input_path))
-    parameters = ModelOParameters.model_validate({**polyline_data, "overlap": overlap})
+    parameters = RayPatchParameters.model_validate({**polyline_data, "overlap": overlap})
     prepare = preparation.prepare_ray_context
     captured = []
 
@@ -273,7 +273,7 @@ def test_worker_rejects_non_scalar_or_nonfinite_ct(kind: str, tmp_path: Path) ->
         predict_model_o_image(
             image,
             tmp_path / "model",
-            ModelOParameters(polylines_zyx=[[[0, 0, 0], [1, 1, 1]]]),
+            RayPatchParameters(polylines_zyx=[[[0, 0, 0], [1, 1, 1]]]),
             ModelOExecution(backend="dawn", assets=tmp_path),
         )
 
@@ -286,7 +286,7 @@ def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
     image = sitk.GetImageFromArray(np.full((12,) * 3, 250, dtype=np.float32))
     image.SetSpacing((0.8, 1.1, 1.4))
     volume = _volume_from_image(image)
-    parameters = ModelOParameters.model_validate(polyline_data)
+    parameters = RayPatchParameters.model_validate(polyline_data)
     context = driver._prepare_rays(volume, parameters)
     sparse = driver._plan_patches(context, parameters)
     dense = build_patch_plans(context, replace(V6_PATCH_SETTINGS, overlap=None))
@@ -323,7 +323,7 @@ def test_gpu_patch_progress_logs_first_periodic_and_last_completion(monkeypatch,
     assert inference.mask.shape == (12,) * 3
     assert inference.provider == "WebGpuExecutionProvider"
     assert inference.backend == "Vulkan"
-    messages = [record.message for record in caplog.records if "ModelO patches" in record.message]
+    messages = [record.message for record in caplog.records if "Ray patches" in record.message]
     assert [message.split()[2] for message in messages] == ["1/4", "3/4", "4/4"]
 
 
@@ -439,7 +439,7 @@ def test_grouped_inference_opens_one_group_at_a_time_and_preserves_max_union(
     assert [plan_indices[id(plan)] for plan in predicted] == [0, 2, 5, 3, 4, 1]
     assert closed == [16384, 32768, 56320] and not active
     assert inference.provider == "WebGpuExecutionProvider"
-    assert any("ModelO patches 6/6" in record.message for record in caplog.records)
+    assert any("Ray patches 6/6" in record.message for record in caplog.records)
 
 
 def test_grouped_inference_releases_current_group_when_prediction_fails(monkeypatch) -> None:
@@ -510,7 +510,7 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
         input_path,
         tmp_path / "model",
         tmp_path / "baseline.nrrd",
-        ModelOParameters.model_validate(polyline_data),
+        RayPatchParameters.model_validate(polyline_data),
         ModelOExecution(backend="dawn", assets=tmp_path / "assets"),
     )
     progress_updates = []
@@ -519,7 +519,7 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
         input_path,
         tmp_path / "model",
         output_path,
-        ModelOParameters.model_validate(polyline_data),
+        RayPatchParameters.model_validate(polyline_data),
         ModelOExecution(backend="dawn", assets=tmp_path / "assets", observer=observer),
     )
     assert metadata == baseline
@@ -540,7 +540,7 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
     assert metadata["backend"] == "Vulkan"
     assert metadata["provider"] == "WebGpuExecutionProvider"
     assert not any(key.startswith("timings") for key in metadata)
-    assert any("ModelO predict_model_o took" in record.message for record in caplog.records)
+    assert any("predict_model_o took" in record.message for record in caplog.records)
     mask = sitk.ReadImage(str(output_path))
     assert mask.GetSize() == image.GetSize()
     assert mask.GetSpacing() == image.GetSpacing()
@@ -587,7 +587,7 @@ def test_image_inference_preserves_input_and_grid_without_file_io(
     mask, metadata = predict_model_o_image(
         image,
         tmp_path / "model",
-        ModelOParameters.model_validate(polyline_data),
+        RayPatchParameters.model_validate(polyline_data),
         ModelOExecution(backend=backend, assets=tmp_path, queue_depth=2),
     )
     np.testing.assert_array_equal(sitk.GetArrayFromImage(mask), expected)
@@ -610,7 +610,7 @@ def test_empty_patch_plan_fails_before_opening_a_device(polyline_data, monkeypat
         predict_model_o_image(
             sitk.GetImageFromArray(np.zeros((12,) * 3, dtype=np.float32)),
             Path("unused"),
-            ModelOParameters.model_validate(polyline_data),
+            RayPatchParameters.model_validate(polyline_data),
             ModelOExecution(backend="dawn", assets=Path("unused")),
         )
 
@@ -652,7 +652,7 @@ def test_real_native_model_o_preserves_binary_output_and_physical_geometry(tmp_p
     image.SetDirection((np.cos(angle), -np.sin(angle), 0, np.sin(angle), np.cos(angle), 0, 0, 0, 1))
     input_path, output_path = tmp_path / "ct.nrrd", tmp_path / "mask.nii.gz"
     sitk.WriteImage(image, str(input_path))
-    parameters = ModelOParameters(
+    parameters = RayPatchParameters(
         polylines_zyx=[
             [[32, 32, 30], [32, 32, 30.2]],
             [[32, 32, 36], [32, 32, 36.2]],
@@ -747,7 +747,7 @@ def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
     monkeypatch.setattr(runtime, "predict_model_o", predict)
     workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path))
     artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "fixture:model_o"), tmp_path)
-    request = InferenceRequest(ct_path, ModelOParameters.model_validate(polyline_data))
+    request = InferenceRequest(ct_path, RayPatchParameters.model_validate(polyline_data))
     assert native.run(lambda: workflow.infer(request, artifact, tmp_path)) is None
     assert native.cancelled
     assert native.progress.counts == [(1, 2)]
@@ -759,7 +759,7 @@ def test_workflow_rejects_polylines_outside_the_ct_before_running(
 ) -> None:
     lines = polyline_data["polylines_zyx"]
     assert isinstance(lines, list)
-    parameters = ModelOParameters.model_validate(
+    parameters = RayPatchParameters.model_validate(
         {"polylines_zyx": [lines[0], [lines[1][0], vertex]]}
     )
     request = InferenceRequest(ct_path, parameters)

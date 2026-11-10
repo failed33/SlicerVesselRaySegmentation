@@ -16,7 +16,7 @@ from ray_patch_inference.driver import predict_image, timed
 from ray_patch_inference.inputs import PackedRayCase
 from ray_patch_inference.patch_execution import PatchBackend
 from ray_patch_inference.progress import ProgressObserver
-from ray_patch_inference.schemas import ModelOParameters
+from ray_patch_inference.schemas import RayPatchParameters
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ def predict_model_o(
     input_path: Path,
     model_directory: Path,
     output_path: Path,
-    parameters: ModelOParameters,
+    parameters: RayPatchParameters,
     execution: ModelOExecution,
 ) -> dict[str, object]:
     """Read a CT, run image inference and write its mask on the original grid."""
@@ -62,7 +62,7 @@ def predict_model_o(
 def predict_model_o_image(
     image: sitk.Image,
     model_directory: Path,
-    parameters: ModelOParameters,
+    parameters: RayPatchParameters,
     execution: ModelOExecution,
 ) -> tuple[sitk.Image, dict[str, object]]:
     """Infer an in-memory CT without file I/O or input mutation.

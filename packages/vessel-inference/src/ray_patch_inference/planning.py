@@ -70,7 +70,7 @@ def _complete_coverage(
         if not _covered(endpoint[None], centers, patch_size)[0]:
             candidates = np.flatnonzero(_in_box(endpoint, positions.astype(np.int64), patch_size))
             if not len(candidates):
-                raise ValueError("ModelO endpoint cannot be covered by a sampled-origin patch")
+                raise ValueError("Polyline endpoint cannot be covered by a sampled-origin patch")
             indices.append(int(candidates[0]))
     return sorted(set(indices))
 

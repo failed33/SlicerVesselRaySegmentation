@@ -24,6 +24,7 @@ from monailabel.config import settings
 from monailabel.endpoints.user.auth import User, get_current_user
 from monailabel.interfaces.utils.app import app_instance, clear_cache
 from pydantic import ValidationError
+from ray_patch_inference.schemas import RayPatchParameters
 from requests_toolbelt.multipart.decoder import MultipartDecoder
 
 from monai_service.adapters import mlflow as model_adapter
@@ -46,11 +47,7 @@ from monai_service.contracts import (
     Parameters,
 )
 from monai_service.models.arg import ArgWorkflow
-from monai_service.models.model_o import (
-    ModelOParameters,
-    ModelOSettings,
-    ModelOWorkflow,
-)
+from monai_service.models.model_o import ModelOSettings, ModelOWorkflow
 from monai_service.schemas.base import NoParameters
 from tests.fixtures import create_test_app
 
@@ -759,7 +756,7 @@ def test_registration_descriptors_are_advertised(client: TestClient, tmp_path: P
                 "arbitrary-polyline-id": _deployment(
                     tmp_path,
                     ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-                    ModelOParameters.model_validate,
+                    RayPatchParameters.model_validate,
                 ),
             },
         )
@@ -1023,7 +1020,7 @@ def test_model_o_polylines_outside_the_ct_are_422_before_execution(
                 "polyline-model": _deployment(
                     tmp_path,
                     ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-                    ModelOParameters.model_validate,
+                    RayPatchParameters.model_validate,
                 )
             },
         )
@@ -1092,7 +1089,7 @@ def test_model_o_prepares_validated_polylines_and_shared_provenance(
                 "polyline-model": _deployment(
                     tmp_path,
                     ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-                    ModelOParameters.model_validate,
+                    RayPatchParameters.model_validate,
                     Executor(),
                 )
             },
@@ -1237,7 +1234,7 @@ def test_model_o_invalid_options_are_422_before_artifact_resolution(
                 "polyline-model": _deployment(
                     tmp_path,
                     ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-                    ModelOParameters.model_validate,
+                    RayPatchParameters.model_validate,
                 )
             },
         )

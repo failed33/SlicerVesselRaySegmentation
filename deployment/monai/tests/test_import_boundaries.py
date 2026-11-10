@@ -51,11 +51,11 @@ def test_request_schema_and_file_helpers_load_without_compute_libraries() -> Non
         """
 from label_inference.files import ResultFileError, retain_result
 from label_inference.requests import request_parameters
-from ray_patch_inference.schemas import ModelOParameters
+from ray_patch_inference.schemas import RayPatchParameters
 
 request = {'model': 'model_o', 'image': '/ct.nrrd',
            'polylines_zyx': [[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]]}
-parameters = ModelOParameters.model_validate(request_parameters(request))
+parameters = RayPatchParameters.model_validate(request_parameters(request))
 assert parameters.polylines_zyx[0][1] == (4.0, 5.0, 6.0)
 assert callable(retain_result)
 assert issubclass(ResultFileError, RuntimeError)

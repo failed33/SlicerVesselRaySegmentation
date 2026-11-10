@@ -21,6 +21,7 @@ import pytest
 import SimpleITK as sitk
 from label_inference.control import current_progress
 from pydantic import ValidationError
+from ray_patch_inference.schemas import RayPatchParameters
 
 from monai_service import application
 from monai_service.adapters import execution
@@ -38,7 +39,7 @@ from monai_service.contracts import (
     ResolvedArtifact,
 )
 from monai_service.models.arg import ArgPolicy, ArgWorkflow
-from monai_service.models.model_o import ModelOParameters, ModelOSettings, ModelOWorkflow
+from monai_service.models.model_o import ModelOSettings, ModelOWorkflow
 from monai_service.schemas.base import NoParameters
 from monai_service.schemas.execution import ContainerConfig, DeviceMapping, ProcessConfig
 from monai_service.worker_io import prepare_worker_files, read_worker_result
@@ -92,8 +93,10 @@ def _smoke_service(tmp_path: Path, executor=None) -> InferenceService:
     return InferenceService(smoke_deployment(executor), tmp_path / "requests")
 
 
-def _model_o_parameters() -> ModelOParameters:
-    return ModelOParameters.model_validate({"polylines_zyx": [[[1.25, 1.0, 1.0], [2.0, 1.0, 1.0]]]})
+def _model_o_parameters() -> RayPatchParameters:
+    return RayPatchParameters.model_validate(
+        {"polylines_zyx": [[[1.25, 1.0, 1.0], [2.0, 1.0, 1.0]]]}
+    )
 
 
 def test_output_survives_request_cleanup(input_path: Path, tmp_path: Path) -> None:
@@ -444,7 +447,7 @@ def test_model_o_stages_polylines_and_executor_supplies_runtime_environment(
             ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
             FixedArtifactSource(artifact),
             executor,
-            ModelOParameters.model_validate,
+            RayPatchParameters.model_validate,
         ),
         tmp_path / "requests",
     )
@@ -523,7 +526,7 @@ def test_model_o_invalid_polylines_rejected_before_artifact_resolution(
     deployment = replace(
         smoke_deployment(),
         workflow=ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-        parse_parameters=ModelOParameters.model_validate,
+        parse_parameters=RayPatchParameters.model_validate,
     )
     monkeypatch.setattr(
         type(deployment.artifacts), "resolve", lambda _: pytest.fail("Resolved artifact")
@@ -536,7 +539,7 @@ def test_model_o_invalid_polylines_rejected_before_artifact_resolution(
     assert not service.work_dir.exists()
 
 
-@pytest.mark.parametrize("schema", [NoParameters, ModelOParameters])
+@pytest.mark.parametrize("schema", [NoParameters, RayPatchParameters])
 @pytest.mark.parametrize(
     "key",
     [
@@ -552,7 +555,9 @@ def test_model_o_invalid_polylines_rejected_before_artifact_resolution(
     ],
 )
 def test_client_cannot_select_model_or_runtime_policy(schema, key: str) -> None:
-    parameters = _model_o_parameters().model_dump(mode="json") if schema is ModelOParameters else {}
+    parameters = (
+        _model_o_parameters().model_dump(mode="json") if schema is RayPatchParameters else {}
+    )
     with pytest.raises(ValidationError) as failure:
         schema.model_validate({**parameters, key: "caller-selected"})
     assert any(

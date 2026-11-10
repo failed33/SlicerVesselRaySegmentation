@@ -28,7 +28,7 @@ RWStructuredBuffer<float> ct_patch;
 
 static const uint PATCH_VOXELS = PATCH_SIZE * PATCH_SIZE * PATCH_SIZE;
 #if FEATURE_COUNT != 2
-#error ModelO requires normalized HU and position, in that order.
+#error Ray-patch inputs require normalized HU and position, in that order.
 #endif
 #include "rays.slang"
 

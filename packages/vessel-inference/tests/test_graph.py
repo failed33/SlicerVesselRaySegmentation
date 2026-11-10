@@ -232,7 +232,7 @@ def test_preparation_is_idempotent_and_keeps_dynamic_ray_inputs(tmp_path):
         [
             helper.make_tensor("scale", TensorProto.FLOAT, [1], [1.25]),
             helper.make_tensor("bias", TensorProto.FLOAT, [1], [-0.5]),
-            helper.make_tensor("_model_o_group_norm_1/0", TensorProto.FLOAT, [1], [10]),
+            helper.make_tensor("_group_norm_1/0", TensorProto.FLOAT, [1], [10]),
         ]
     )
     path = tmp_path / "dynamic.onnx"

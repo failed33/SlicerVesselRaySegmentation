@@ -132,7 +132,7 @@ def create_application(
     from fastapi.middleware.cors import CORSMiddleware
     from monailabel.config import settings
     from pydantic import AnyHttpUrl
-    from ray_patch_inference.schemas import ModelOParameters
+    from ray_patch_inference.schemas import RayPatchParameters
     from tests.fixtures import FixedArtifactSource, SmokeWorkflow
 
     from monai_service.adapters.execution import LocalProcessExecutor
@@ -233,7 +233,7 @@ def create_application(
                     SyntheticWorkflow("polylines"),
                     artifact,
                     executor,
-                    ModelOParameters.model_validate,
+                    RayPatchParameters.model_validate,
                 ),
             },
         )
