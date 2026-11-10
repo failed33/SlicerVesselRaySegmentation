@@ -38,11 +38,8 @@ def test_automatic_centerlines() -> dict:
     import numpy as np
     from VesselRaySegmentationLib import VesselRaySegmentationLogic
     from VesselRaySegmentationLib.centerlines import collect_polylines
-    from VesselRaySegmentationLib.monai.contracts import (
-        ConnectionSettings,
-        InferenceRequest,
-        InferenceResult,
-    )
+    from VesselRaySegmentationLib.monai.contracts import ConnectionSettings
+    from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult
     from VesselRaySegmentationLib.scene import capture_volume
 
     if slicer.app.moduleManager().module("ExtractCenterline") is None:

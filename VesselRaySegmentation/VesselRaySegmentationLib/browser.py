@@ -13,9 +13,7 @@ from urllib.parse import quote
 
 from .monai.contracts import (
     ConnectionSettings,
-    InferenceRequest,
     InferenceResponse,
-    InferenceResult,
     ModelDescriptor,
     MonaiClientError,
     SessionInput,
@@ -24,7 +22,7 @@ from .monai.contracts import (
     decode_result,
     decode_session,
 )
-from .monai.images import VolumeSnapshot, read_result
+from .monai.images import InferenceRequest, InferenceResult, VolumeSnapshot, read_result
 from .monai.progress import (
     InferenceCancelled,
     InferenceControl,

@@ -1,14 +1,16 @@
-"""Captured physical grids and Slicer native image-file serialization."""
+"""Captured CT snapshots, their inference requests and results, and image files."""
 
 from __future__ import annotations
 
+import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
-from .contracts import InferenceRequest, InferenceResponse, InferenceResult, MonaiClientError
+from .contracts import ConnectionSettings, InferenceResponse, MonaiClientError
 
 GEOMETRY_ATOL = 1e-6
 ORIGIN_ATOL = 1e-4  # NIfTI stores its physical origin as float32.
@@ -153,6 +155,52 @@ class VolumeSnapshot:
         return mask, returned
 
 
+_PROVENANCE_FIELDS = (
+    "model",
+    "model_name",
+    "model_version",
+    "model_artifact",
+    "runtime",
+    "runtime_reference",
+    "test_only",
+)
+
+
+@dataclass(frozen=True)
+class InferenceRequest:
+    snapshot: VolumeSnapshot
+    connection: ConnectionSettings
+    model: str
+    parameters: dict[str, Any]
+    input_profile: str
+    output_name: str = "Segmentation"
+
+
+@dataclass(frozen=True)
+class InferenceResult:
+    mask: np.ndarray = field(repr=False)
+    request: InferenceRequest
+    metadata: dict[str, Any]
+
+    def provenance(self) -> str:
+        """Serialize submitted identity and allowed model metadata without credentials."""
+        snapshot = self.request.snapshot
+        values = {
+            "task": self.request.model,
+            "source_volume_id": snapshot.source_id,
+            "source_volume_name": snapshot.source_name,
+            "submitted_ijk_to_ras": snapshot.geometry.ijk_to_ras().tolist(),
+            "submitted_shape_zyx": snapshot.geometry.shape_zyx,
+            "server": {
+                key: self.metadata[key] for key in _PROVENANCE_FIELDS if key in self.metadata
+            },
+        }
+        token = self.request.connection.bearer_token
+        if token:
+            values = _redact_strings(values, token)
+        return json.dumps(values, allow_nan=False)
+
+
 def read_result(
     request: InferenceRequest, response: InferenceResponse, directory: Path
 ) -> InferenceResult:
@@ -163,3 +211,13 @@ def read_result(
     output_path.write_bytes(response.image)
     mask = request.snapshot.read_mask(output_path)
     return InferenceResult(mask, request, response.metadata)
+
+
+def _redact_strings(value: Any, token: str) -> Any:
+    if isinstance(value, str):
+        return value.replace(token, "[redacted]")
+    if isinstance(value, dict):
+        return {key: _redact_strings(item, token) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_strings(item, token) for item in value]
+    return value

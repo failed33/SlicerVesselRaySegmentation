@@ -6,8 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .client import MonaiClient
-from .contracts import InferenceRequest, InferenceResult, MonaiClientError
-from .images import read_result
+from .contracts import MonaiClientError
+from .images import InferenceRequest, InferenceResult, read_result
 from .progress import (
     InferenceControl,
     ReportProgress,

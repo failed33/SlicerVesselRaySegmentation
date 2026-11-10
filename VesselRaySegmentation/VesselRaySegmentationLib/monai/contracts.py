@@ -8,13 +8,8 @@ from dataclasses import dataclass, field
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urlsplit
-
-import numpy as np
-
-if TYPE_CHECKING:
-    from .images import VolumeSnapshot
 
 
 class MonaiClientError(RuntimeError):
@@ -113,52 +108,6 @@ class Upload:
         return json.dumps(self.parameters, allow_nan=False)
 
 
-_PROVENANCE_FIELDS = (
-    "model",
-    "model_name",
-    "model_version",
-    "model_artifact",
-    "runtime",
-    "runtime_reference",
-    "test_only",
-)
-
-
-@dataclass(frozen=True)
-class InferenceRequest:
-    snapshot: VolumeSnapshot
-    connection: ConnectionSettings
-    model: str
-    parameters: dict[str, Any]
-    input_profile: str
-    output_name: str = "Segmentation"
-
-
-@dataclass(frozen=True)
-class InferenceResult:
-    mask: np.ndarray = field(repr=False)
-    request: InferenceRequest
-    metadata: dict[str, Any]
-
-    def provenance(self) -> str:
-        """Serialize submitted identity and allowed model metadata without credentials."""
-        snapshot = self.request.snapshot
-        values = {
-            "task": self.request.model,
-            "source_volume_id": snapshot.source_id,
-            "source_volume_name": snapshot.source_name,
-            "submitted_ijk_to_ras": snapshot.geometry.ijk_to_ras().tolist(),
-            "submitted_shape_zyx": snapshot.geometry.shape_zyx,
-            "server": {
-                key: self.metadata[key] for key in _PROVENANCE_FIELDS if key in self.metadata
-            },
-        }
-        token = self.request.connection.bearer_token
-        if token:
-            values = _redact_strings(values, token)
-        return json.dumps(values, allow_nan=False)
-
-
 def decode_result(content_type: str, body: bytes) -> InferenceResponse:
     """Decode the ordinary, non-streaming native Label response using MIME."""
     message = BytesParser(policy=policy.default).parsebytes(
@@ -203,13 +152,3 @@ def decode_session(body: bytes) -> str:
     if not isinstance(session_id, str) or not session_id:
         raise MonaiClientError("The server returned invalid session information.")
     return session_id
-
-
-def _redact_strings(value: Any, token: str) -> Any:
-    if isinstance(value, str):
-        return value.replace(token, "[redacted]")
-    if isinstance(value, dict):
-        return {key: _redact_strings(item, token) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_redact_strings(item, token) for item in value]
-    return value

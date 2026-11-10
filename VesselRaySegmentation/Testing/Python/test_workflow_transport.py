@@ -16,7 +16,7 @@ import httpx
 import numpy as np
 import pytest
 from VesselRaySegmentationLib.monai import client, contracts, submission
-from VesselRaySegmentationLib.monai.images import VolumeSnapshot
+from VesselRaySegmentationLib.monai.images import InferenceRequest, VolumeSnapshot
 from VesselRaySegmentationLib.monai.progress import (
     InferenceCancelled,
     InferenceControl,
@@ -298,7 +298,7 @@ def test_unadvertised_model_fails_before_upload(label_server):
     snapshot = VolumeSnapshot.capture(
         np.zeros((3, 4, 5), dtype=np.float32), np.eye(4), ("id", "CT")
     )
-    request = contracts.InferenceRequest(
+    request = InferenceRequest(
         snapshot, contracts.ConnectionSettings(label_server.endpoint), "model_o", {}, "polylines"
     )
     with pytest.raises(contracts.MonaiClientError, match="input requirements changed"):
@@ -311,7 +311,7 @@ def test_changed_input_profile_is_rejected_before_upload(label_server):
     snapshot = VolumeSnapshot.capture(
         np.zeros((3, 4, 5), dtype=np.float32), np.eye(4), ("id", "CT")
     )
-    request = contracts.InferenceRequest(
+    request = InferenceRequest(
         snapshot, contracts.ConnectionSettings(label_server.endpoint), "selected", {}, "image"
     )
     with pytest.raises(contracts.MonaiClientError, match="input requirements changed"):
@@ -627,7 +627,7 @@ def test_canonical_session_arg_and_model_o_use_uploaded_ct_and_edited_polylines(
 def test_canonical_model_profile_guard_precedes_upload(canonical_endpoint):
     endpoint = canonical_endpoint
     snapshot = VolumeSnapshot.capture(np.ones((3, 4, 5), np.float32), np.eye(4), ("id", "CT"))
-    request = contracts.InferenceRequest(
+    request = InferenceRequest(
         snapshot,
         contracts.ConnectionSettings(endpoint.endpoint, 10, endpoint.token),
         "model-o-fixture",
@@ -721,9 +721,7 @@ def test_browser_disposal_during_discovery_or_upload_prevents_inference(stage):
         owner._ensure_session = ensure
         operation = asyncio.create_task(
             owner.infer(
-                contracts.InferenceRequest(
-                    snapshot, owner.client.connection, "selected", {}, "image"
-                )
+                InferenceRequest(snapshot, owner.client.connection, "selected", {}, "image")
             )
         )
         await started.wait()
@@ -918,7 +916,7 @@ def test_inference_reuses_and_closes_http_client(label_server, tmp_path, monkeyp
     label_server.body = multipart(path.read_bytes())
     connection = contracts.ConnectionSettings(label_server.endpoint, 2)
     owner = VolumeSession(connection, snapshot)
-    request = contracts.InferenceRequest(snapshot, connection, "smoke-test", {}, "image")
+    request = InferenceRequest(snapshot, connection, "smoke-test", {}, "image")
     clients = []
     original_client, original_send = httpx.Client, httpx.Client.send
 

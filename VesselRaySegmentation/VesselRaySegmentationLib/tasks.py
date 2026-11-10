@@ -11,13 +11,8 @@ from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
 
 from .monai.client import MonaiClient
-from .monai.contracts import (
-    ConnectionSettings,
-    InferenceRequest,
-    InferenceResult,
-    ModelDescriptor,
-    MonaiClientError,
-)
+from .monai.contracts import ConnectionSettings, ModelDescriptor, MonaiClientError
+from .monai.images import InferenceRequest, InferenceResult
 from .monai.progress import (
     InferenceControl,
     ReportProgress,

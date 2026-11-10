@@ -8,11 +8,10 @@ import pytest
 from VesselRaySegmentationLib.monai import sessions
 from VesselRaySegmentationLib.monai.contracts import (
     ConnectionSettings,
-    InferenceRequest,
     ModelDescriptor,
     MonaiClientError,
 )
-from VesselRaySegmentationLib.monai.images import VolumeSnapshot
+from VesselRaySegmentationLib.monai.images import InferenceRequest, VolumeSnapshot
 from VesselRaySegmentationLib.monai.progress import InferenceCancelled, ignore_progress
 
 

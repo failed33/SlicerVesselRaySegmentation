@@ -13,13 +13,8 @@ from slicer.ScriptedLoadableModule import (
 )
 from slicer.util import VTKObservationMixin
 from VesselRaySegmentationLib import VesselRaySegmentationLogic
-from VesselRaySegmentationLib.monai.contracts import (
-    ConnectionSettings,
-    InferenceRequest,
-    InferenceResult,
-    ModelDescriptor,
-)
-from VesselRaySegmentationLib.monai.images import VolumeSnapshot
+from VesselRaySegmentationLib.monai.contracts import ConnectionSettings, ModelDescriptor
+from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
 from VesselRaySegmentationLib.widgets import WorkflowPanel
 
 

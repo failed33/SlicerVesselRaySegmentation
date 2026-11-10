@@ -8,12 +8,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from VesselRaySegmentationLib import tasks
-from VesselRaySegmentationLib.monai.contracts import (
-    ConnectionSettings,
-    InferenceRequest,
-    MonaiClientError,
-)
-from VesselRaySegmentationLib.monai.images import VolumeSnapshot
+from VesselRaySegmentationLib.monai.contracts import ConnectionSettings, MonaiClientError
+from VesselRaySegmentationLib.monai.images import InferenceRequest, VolumeSnapshot
 from VesselRaySegmentationLib.monai.progress import (
     InferenceCancelled,
     RequestPhase,
