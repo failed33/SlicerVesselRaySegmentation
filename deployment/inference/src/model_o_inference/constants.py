@@ -80,7 +80,8 @@ INPUT_NAMES: Final[tuple[str, ...]] = (
     "ray_hu",
     "ct_patch",
 )
-OUTPUT_NAME: Final[str] = "mask_logits"  # (1, 1, P, P, P) float32
+OUTPUT_NAME: Final[str] = "mask_logits"  # float32
+OUTPUT_SHAPE: Final = (1, 1, PATCH_SIZE, PATCH_SIZE, PATCH_SIZE)
 
 
 def model_o_geometry() -> RayGeometryConfig:
@@ -91,7 +92,7 @@ def model_o_geometry() -> RayGeometryConfig:
     datatype remains independent of model execution.
     """
     return RayGeometryConfig(
-        num_rays=int(NUM_RAYS),
+        num_rays=NUM_RAYS,
         rays_oversample_factor=float(RAYS_OVERSAMPLE_FACTOR),
         min_tangent_weight=float(MIN_TANGENT_WEIGHT),
         sample_spacing_mm=float(SAMPLE_SPACING_MM),

@@ -17,7 +17,7 @@ def mask_from_logits(logits: np.ndarray) -> np.ndarray:
 
 
 def _patch_bounds(
-    center_zyx: tuple[int, int, int],
+    center_zyx: np.ndarray | tuple[int, int, int],
     patch_size: int,
     volume_shape: tuple[int, int, int],
 ) -> tuple[tuple[slice, slice, slice], tuple[slice, slice, slice]] | None:
@@ -61,7 +61,9 @@ class MaskMerger:
         self._patch_size = patch_size
         self._mask = np.zeros(volume_shape, dtype=bool)
 
-    def aggregate(self, patch_mask: np.ndarray, center_zyx: tuple[int, int, int]) -> None:
+    def aggregate(
+        self, patch_mask: np.ndarray, center_zyx: np.ndarray | tuple[int, int, int]
+    ) -> None:
         if patch_mask.dtype != np.dtype(bool):
             raise TypeError("Patch masks must be boolean")
         if patch_mask.shape != (self._patch_size,) * 3:
@@ -72,5 +74,5 @@ class MaskMerger:
             self._mask[destination] |= patch_mask[source]
 
     def finalize(self) -> np.ndarray:
-        """Copy the cumulative mask for final output or a requested preview."""
-        return self._mask.copy()
+        """Return the cumulative mask."""
+        return self._mask

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
@@ -65,8 +65,7 @@ def run(directory: Path) -> dict:
                 errors[output["name"]] = float(
                     np.abs(actual.astype(np.float64) - expected.astype(np.float64)).max()
                 )
-            with ExitStack() as pending_resources:
-                pending = pipeline.submit(case, pending_resources)
+            with closing(pipeline.submit(case)) as pending:
                 mask = pipeline.collect(pending)
                 logits = pending.logits.numpy().reshape(-1)
             reference = np.fromfile(directory / spec["model_logits"], np.float32)

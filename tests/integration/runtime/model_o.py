@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -385,25 +385,17 @@ def attach_model(directory: Path, path: Path) -> None:
 def run_trained_native(
     host: Any, directory: Path, manifest: dict[str, Any], ct: Any
 ) -> dict[str, Any]:
+    from model_o_inference.dawn_runtime import DawnPatchInference
     from model_o_inference.inputs import PackedRayCase
-    from model_o_inference.runtime import _dawn_pipeline
 
     model_path = directory / manifest["model"]["file"]
     assert hashlib.sha256(model_path.read_bytes()).hexdigest() == manifest["model"]["sha256"]
     geometry = np.fromfile(directory / manifest["geometry"], np.uint32).reshape(-1, 7)
     cases = []
-    with ExitStack() as resources:
-        first = manifest["cases"][0]
-        volume = np.fromfile(directory / first["volume"], np.float32).reshape(
-            manifest["volume_shape"]
-        )
-        pipeline = _dawn_pipeline(
-            resources,
-            host,
-            model_path,
-            PackedRayCase(volume, (1, 1, 1), geometry, np.array(first["center"]), first["h0"]),
-            ct,
-        )
+    first = manifest["cases"][0]
+    volume = np.fromfile(directory / first["volume"], np.float32).reshape(manifest["volume_shape"])
+    first_case = PackedRayCase(volume, (1, 1, 1), geometry, np.array(first["center"]), first["h0"])
+    with closing(DawnPatchInference(host, model_path, first_case, ct)) as pipeline:
         pipeline.session.native_session.disable_fallback()
         for spec in manifest["cases"]:
             volume = np.fromfile(directory / spec["volume"], np.float32).reshape(
@@ -411,8 +403,8 @@ def run_trained_native(
             )
             host.write(ct, volume)
             case = PackedRayCase(volume, (1, 1, 1), geometry, np.array(spec["center"]), spec["h0"])
-            with ExitStack() as pending:
-                mask = pipeline.collect(pipeline.submit(case, pending))
+            with closing(pipeline.submit(case)) as readback:
+                mask = pipeline.collect(readback)
             expected = np.fromfile(directory / spec["model_logits"], np.float32)
             actual = host.read(pipeline.logits)
             np.testing.assert_allclose(

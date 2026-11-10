@@ -31,8 +31,6 @@ def test_binary_union_matches_maximum_logits_with_overlap_and_uncovered_voxels()
     actual = merger.finalize()
     np.testing.assert_array_equal(actual, reference > 0)
     assert actual.dtype == bool and actual.nbytes == 5**3
-    actual[:] = True
-    assert not merger.finalize().all(), "A preview must not mutate the accumulator"
 
 
 def test_clipped_corner_outside_patch_and_background_votes():

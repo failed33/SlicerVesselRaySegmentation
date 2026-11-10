@@ -5,12 +5,19 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
+from asyncio import CancelledError
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import SimpleITK as sitk
+from model_o_inference import runtime
+from model_o_inference.patch_execution import PatchBackend
+from model_o_inference.planning import PatchPlan
+from model_o_inference.preview import PatchProgress
 from model_o_inference.runtime import (
     ModelOExecution,
     _volume_from_image,
@@ -26,6 +33,7 @@ from monai_service.models.model_o import (
     ModelOSettings,
     ModelOWorkflow,
 )
+from tests.fixtures import NativeRequestHarness
 
 
 @pytest.fixture
@@ -47,12 +55,22 @@ def _host_double():
     )
 
 
-def _pipeline_double(predict):
+def _pipeline_double(predict, close=lambda: None):
     return SimpleNamespace(
-        submit=lambda case, _resources: predict(case),
-        collect=lambda mask: mask,
-        native_session=SimpleNamespace(get_providers=lambda: ["WebGpuExecutionProvider"]),
+        submit=lambda case: SimpleNamespace(mask=predict(case), close=lambda: None),
+        collect=lambda pending: pending.mask,
+        close=close,
     )
+
+
+def _infer_patches(monkeypatch, open_pipeline, plans, volume, *, context=None, **execution):
+    """Run the shared group loop on a fake backend with every capacity group."""
+    backend = PatchBackend("Vulkan", "WebGpuExecutionProvider", open_pipeline)
+    monkeypatch.setattr(runtime, "_open_backend", lambda *_args: nullcontext(backend))
+    execution = ModelOExecution(backend="dawn", assets=Path("unused"), **execution)
+    groups = runtime._capacity_groups(plans)
+    run = runtime._PatchRun(volume, context, groups, execution.queue_depth)
+    return runtime._infer(run, execution, Path("unused.onnx"))
 
 
 def test_polyline_schema_preserves_order_and_freezes_nested_values(
@@ -183,7 +201,7 @@ def test_workflow_rejects_unsupported_queue_depth_environment(monkeypatch, queue
 def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
     polyline_data: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overlap
 ) -> None:
-    from model_o_inference import planning, preparation
+    from model_o_inference import preparation
     from model_o_inference.constants import model_o_geometry
 
     voxels = np.arange(12**3, dtype=np.float32).reshape((12,) * 3)
@@ -216,15 +234,15 @@ def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
         assert set(context.sample_edges) == {0, 1}
         raise PlanningReached
 
-    monkeypatch.setattr(preparation, "prepare_ray_context", record_preparation)
-    monkeypatch.setattr(planning, "build_patch_plans", reach_planner)
+    monkeypatch.setattr(runtime, "prepare_ray_context", record_preparation)
+    monkeypatch.setattr(runtime, "build_patch_plans", reach_planner)
     with pytest.raises(PlanningReached):
         predict_model_o(
             input_path,
             tmp_path / "model",
             output_path,
             parameters,
-            ModelOExecution(assets=tmp_path / "assets"),
+            ModelOExecution(backend="dawn", assets=tmp_path / "assets"),
         )
     assert len(captured) == 1
     assert not output_path.exists()
@@ -245,7 +263,7 @@ def test_worker_rejects_non_scalar_or_nonfinite_ct(kind: str, tmp_path: Path) ->
             image,
             tmp_path / "model",
             ModelOParameters(polylines_zyx=[[[0, 0, 0], [1, 1, 1]]]),
-            ModelOExecution(),
+            ModelOExecution(backend="dawn", assets=tmp_path),
         )
 
 
@@ -253,14 +271,13 @@ def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
     polyline_data: dict[str, object],
 ) -> None:
     from model_o_inference.planning import build_patch_plans
-    from model_o_inference.runtime import _prepare_patches, _ray_case
 
     image = sitk.GetImageFromArray(np.full((12,) * 3, 250, dtype=np.float32))
     image.SetSpacing((0.8, 1.1, 1.4))
     volume = _volume_from_image(image)
-    context, sparse, _timings = _prepare_patches(
-        volume, ModelOParameters.model_validate(polyline_data)
-    )
+    parameters = ModelOParameters.model_validate(polyline_data)
+    context = runtime._prepare_rays(volume, parameters)
+    sparse = runtime._plan_patches(context, parameters)
     dense = build_patch_plans(context)
     capacity = max(len(plan.ray_indices) for plan in dense)
     for plan in sparse:
@@ -271,33 +288,30 @@ def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
             and np.array_equal(candidate.ray_indices, plan.ray_indices)
             and candidate.h0 == plan.h0
         )
-        actual = _ray_case(volume, context, plan, capacity)
-        expected = _ray_case(volume, context, reference, capacity)
+        actual = runtime._ray_case(volume, context, plan, capacity)
+        expected = runtime._ray_case(volume, context, reference, capacity)
         for field in ("packed_geometry", "center"):
             np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
         assert actual.h0 == expected.h0
 
 
 def test_gpu_patch_progress_logs_first_periodic_and_last_completion(monkeypatch, caplog) -> None:
-    from model_o_inference import runtime
-    from model_o_inference.planning import PatchPlan
-
     plans = [PatchPlan(np.array([6, 6, 6]), np.array([index]), 250.0) for index in range(4)]
-    pipeline = _pipeline_double(lambda _case: np.zeros((48,) * 3, dtype=bool))
-    monkeypatch.setattr(runtime, "_dawn_pipeline", lambda *_args: pipeline)
-    monkeypatch.setattr(runtime, "_ray_case", lambda _image, _context, plan, _capacity: plan)
     clock = [0.0]
-    pipeline.collect = lambda mask: (clock.__setitem__(0, clock[0] + 5), mask)[1]
+
+    def predict(_case):
+        clock[0] += 5
+        return np.zeros((48,) * 3, dtype=bool)
+
+    monkeypatch.setattr(runtime, "_ray_case", lambda _image, _context, plan, _capacity: plan)
     monkeypatch.setattr(runtime.time, "perf_counter", lambda: clock[0])
     caplog.set_level("INFO", logger=runtime.__name__)
     volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32))
 
-    mask, capacity, provider, _timings = runtime._infer_dawn_patches(
-        _host_double(), None, plans, runtime._PatchExecution(volume, Path("unused.onnx"))
-    )
-    assert mask.shape == (12,) * 3
-    assert capacity == 1
-    assert provider == "WebGpuExecutionProvider"
+    inference = _infer_patches(monkeypatch, lambda _case: _pipeline_double(predict), plans, volume)
+    assert inference.mask.shape == (12,) * 3
+    assert inference.provider == "WebGpuExecutionProvider"
+    assert inference.backend == "Vulkan"
     messages = [record.message for record in caplog.records if "ModelO patches" in record.message]
     assert [message.split()[2] for message in messages] == ["1/4", "3/4", "4/4"]
 
@@ -313,11 +327,8 @@ def test_gpu_patch_progress_logs_first_periodic_and_last_completion(monkeypatch,
     ],
 )
 def test_capacity_groups_bound_session_count_and_cap_at_actual_maximum(counts, expected) -> None:
-    from model_o_inference.planning import PatchPlan
-    from model_o_inference.runtime import _capacity_groups
-
     plans = [PatchPlan(np.array([32, 32, 32]), np.arange(count), 250.0) for count in counts]
-    groups = _capacity_groups(plans)
+    groups = runtime._capacity_groups(plans)
     assert {capacity: len(group) for capacity, group in groups.items()} == expected
     assert list(groups) == sorted(expected)
     assert max(groups) == max(counts)
@@ -329,8 +340,6 @@ def test_capacity_groups_bound_session_count_and_cap_at_actual_maximum(counts, e
 
 
 def test_smaller_capacity_keeps_real_ray_geometry_and_invalid_padding() -> None:
-    from model_o_inference.planning import PatchPlan
-    from model_o_inference.runtime import _ray_case
     from vessel_rays.lattice import FIXED_POINT_SCALE
 
     context = SimpleNamespace(
@@ -339,7 +348,7 @@ def test_smaller_capacity_keeps_real_ray_geometry_and_invalid_padding() -> None:
     )
     volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32), spacing=(1.4, 1.1, 0.8))
     plan = PatchPlan(np.array([6, 6, 6]), np.array([1, 0]), 250.0)
-    small, large = (_ray_case(volume, context, plan, capacity) for capacity in (4, 8))
+    small, large = (runtime._ray_case(volume, context, plan, capacity) for capacity in (4, 8))
     np.testing.assert_array_equal(small.packed_geometry, large.packed_geometry[:4])
     lattice = small.packed_geometry[:, 1:].view(np.int32)
     np.testing.assert_array_equal(lattice[:2], context.ray_lattice_fp[[1, 0]])
@@ -351,13 +360,11 @@ def test_smaller_capacity_keeps_real_ray_geometry_and_invalid_padding() -> None:
     np.testing.assert_array_equal(small.center, large.center)
 
 
-@pytest.mark.parametrize("preview_stride", [None, 0, 1, 2])
+@pytest.mark.parametrize("observed", [False, True])
 @pytest.mark.parametrize("queue_depth", [1, 2, 4])
-def test_grouped_inference_reuses_host_closes_groups_and_preserves_max_union(
-    monkeypatch, caplog, preview_stride, queue_depth
+def test_grouped_inference_opens_one_group_at_a_time_and_preserves_max_union(
+    monkeypatch, caplog, observed, queue_depth
 ) -> None:
-    from model_o_inference import runtime
-    from model_o_inference.planning import PatchPlan
     from model_o_inference.stitching import MaskMerger
 
     counts = [1024, 56320, 8192, 32768, 17408, 3072]
@@ -365,33 +372,22 @@ def test_grouped_inference_reuses_host_closes_groups_and_preserves_max_union(
         PatchPlan(np.array([32, 20 + index * 2, 32]), np.arange(count), (index + 1) / 10)
         for index, count in enumerate(counts)
     ]
-    host, context = _host_double(), object()
+    context = object()
     reference = sitk.GetImageFromArray(np.zeros((64,) * 3, dtype=np.float32))
     reference.SetSpacing((0.8, 1.1, 1.4))
     reference.SetOrigin((123.5, -80.25, 9.75))
     reference.SetDirection((0, -1, 0, 1, 0, 0, 0, 0, 1))
     volume = SimpleNamespace(array=sitk.GetArrayFromImage(reference), reference=reference)
     active, closed, predicted = [], [], []
-    progress_updates, previews, finalized = [], [], []
-    original_finalize = MaskMerger.finalize
-
-    def finalize(merger):
-        finalized.append(True)
-        return original_finalize(merger)
-
-    def on_progress(progress, snapshot):
-        progress_updates.append(progress)
-        if preview_stride and progress.completed % preview_stride == 0:
-            previews.append(snapshot())
-
-    observer = None if preview_stride is None else SimpleNamespace(on_progress=on_progress)
+    progress_updates = []
+    observer = progress_updates.append if observed else None
 
     def ray_case(image, ray_context, plan, capacity):
         assert image is volume and ray_context is context
         return plan, capacity
 
-    def pipeline(resources, group_host, _model, first_case, _ct_buffer):
-        assert group_host is host and not active
+    def open_pipeline(first_case):
+        assert not active
         capacity = first_case[1]
         active.append(capacity)
 
@@ -406,122 +402,85 @@ def test_grouped_inference_reuses_host_closes_groups_and_preserves_max_union(
             predicted.append(plan)
             return np.full((48,) * 3, plan.h0 > 0.5, dtype=bool)
 
-        resources.callback(close)
-        return _pipeline_double(predict)
+        return _pipeline_double(predict, close)
 
     monkeypatch.setattr(runtime, "_ray_case", ray_case)
-    monkeypatch.setattr(runtime, "_dawn_pipeline", pipeline)
-    monkeypatch.setattr(MaskMerger, "finalize", finalize)
     caplog.set_level("INFO", logger=runtime.__name__)
-    mask, capacity, provider, timings = runtime._infer_dawn_patches(
-        host,
-        context,
+    inference = _infer_patches(
+        monkeypatch,
+        open_pipeline,
         plans,
-        runtime._PatchExecution(volume, Path("unused.onnx"), observer),
+        volume,
+        context=context,
         queue_depth=queue_depth,
+        observer=observer,
     )
-    assert all(value >= 0 for value in timings.values())
-    # Only requested previews and the final result copy the accumulated volume.
-    assert len(finalized) == len(previews) + 1
-    assert len(previews) == (len(plans) // preview_stride if preview_stride else 0)
-    if observer is not None:
+    if observed:
         assert [progress.completed for progress in progress_updates] == list(range(1, 7))
         assert all(progress.total == 6 for progress in progress_updates)
         elapsed = [progress.elapsed_seconds for progress in progress_updates]
         assert elapsed == sorted(elapsed) and elapsed[0] >= 0
-    for preview in previews:
-        assert preview.GetPixelID() == sitk.sitkUInt8
-        for getter in ("GetSize", "GetSpacing", "GetDirection", "GetOrigin"):
-            assert getattr(preview, getter)() == getattr(reference, getter)()
-    arrays = [sitk.GetArrayFromImage(preview) for preview in previews]
-    assert all(np.all(previous <= current) for previous, current in zip(arrays, arrays[1:]))
-    if arrays:
-        np.testing.assert_array_equal(arrays[-1], mask.astype(np.uint8))
-        # Editing a returned image cannot change the worker's aggregation buffer.
-        previews[-1][32, 32, 32] = 0
-        assert mask[32, 32, 32]
     expected = MaskMerger(volume.array.shape)
     for plan in plans:
         expected.aggregate(np.full((48,) * 3, plan.h0 > 0.5, dtype=bool), tuple(plan.center_zyx))
-    np.testing.assert_array_equal(mask, expected.finalize())
+    np.testing.assert_array_equal(inference.mask, expected.finalize())
     plan_indices = {id(plan): index for index, plan in enumerate(plans)}
     assert [plan_indices[id(plan)] for plan in predicted] == [0, 2, 5, 3, 4, 1]
     assert closed == [16384, 32768, 56320] and not active
-    assert capacity == 56320 and provider == "WebGpuExecutionProvider"
+    assert inference.provider == "WebGpuExecutionProvider"
     assert any("ModelO patches 6/6" in record.message for record in caplog.records)
 
 
 def test_grouped_inference_releases_current_group_when_prediction_fails(monkeypatch) -> None:
-    from model_o_inference import runtime
-    from model_o_inference.planning import PatchPlan
-
     plans = [PatchPlan(np.array([6, 6, 6]), np.arange(count), 250.0) for count in (1024, 4096)]
     closed = []
 
-    def pipeline(resources, _host, _model, _case, _ct_buffer):
-        resources.callback(lambda: closed.append(True))
+    def predict(_case):
+        raise RuntimeError("prediction failed")
 
-        def predict(_case):
-            raise RuntimeError("prediction failed")
+    def open_pipeline(_case):
+        return _pipeline_double(predict, lambda: closed.append(True))
 
-        return _pipeline_double(predict)
-
-    monkeypatch.setattr(runtime, "_dawn_pipeline", pipeline)
     monkeypatch.setattr(runtime, "_ray_case", lambda *_args: None)
+    volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32))
     with pytest.raises(RuntimeError, match="prediction failed"):
-        runtime._infer_dawn_patches(
-            _host_double(),
-            None,
-            plans,
-            runtime._PatchExecution(
-                SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32)),
-                Path("unused.onnx"),
-            ),
-        )
+        _infer_patches(monkeypatch, open_pipeline, plans, volume)
     assert closed == [True]
 
 
 @pytest.mark.parametrize("queue_depth", [1, 2, 4])
-def test_preview_observer_failure_stops_patches_and_releases_gpu_group(
-    monkeypatch, queue_depth
+@pytest.mark.parametrize("error", [RuntimeError, CancelledError])
+def test_progress_observer_failure_stops_patches_and_releases_gpu_group(
+    monkeypatch, queue_depth, error
 ) -> None:
-    from model_o_inference import runtime
-    from model_o_inference.planning import PatchPlan
-
     plans = [PatchPlan(np.array([6, 6, 6]), np.array([index]), 250.0) for index in range(3)]
     predicted, closed = [], []
 
-    def on_progress(_progress, _snapshot):
-        raise RuntimeError("preview failed")
+    def on_progress(_progress):
+        raise error("progress failed")
 
-    def pipeline(resources, *_args):
-        resources.callback(lambda: closed.append(True))
+    def predict(case):
+        predicted.append(case)
+        return np.ones((48,) * 3, dtype=bool)
 
-        def predict(case):
-            predicted.append(case)
-            return np.ones((48,) * 3, dtype=bool)
+    def open_pipeline(_case):
+        return _pipeline_double(predict, lambda: closed.append(True))
 
-        return _pipeline_double(predict)
-
-    monkeypatch.setattr(runtime, "_dawn_pipeline", pipeline)
     monkeypatch.setattr(runtime, "_ray_case", lambda _image, _context, plan, _capacity: plan)
-    execution = runtime._PatchExecution(
-        SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32)),
-        Path("unused.onnx"),
-        SimpleNamespace(on_progress=on_progress),
-    )
-    with pytest.raises(RuntimeError, match="preview failed"):
-        runtime._infer_dawn_patches(_host_double(), None, plans, execution, queue_depth=queue_depth)
+    volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32))
+    with pytest.raises(error, match="progress failed"):
+        _infer_patches(
+            monkeypatch, open_pipeline, plans, volume, queue_depth=queue_depth, observer=on_progress
+        )
     assert len(predicted) == min(queue_depth, len(plans))
     assert closed == [True]
 
 
-def test_runtime_reports_sparse_planning_counts_timings_and_output_grid(
-    polyline_data: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_runtime_reports_sparse_planning_counts_and_output_grid(
+    polyline_data: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:
-    import dawn_ort
     import onnxruntime as ort
-    from model_o_inference import runtime
+    from model_o_inference import dawn_runtime
 
     image = sitk.GetImageFromArray(np.full((12,) * 3, 250, dtype=np.float32))
     image.SetSpacing((0.8, 1.1, 1.4))
@@ -529,33 +488,30 @@ def test_runtime_reports_sparse_planning_counts_timings_and_output_grid(
     sitk.WriteImage(image, str(input_path))
     monkeypatch.setattr(ort, "register_execution_provider_library", lambda *_args: None)
     monkeypatch.setattr(ort, "unregister_execution_provider_library", lambda *_args: None)
-    monkeypatch.setattr(dawn_ort, "DawnHost", lambda _path: _host_double())
+    monkeypatch.setattr(dawn_runtime, "DawnHost", lambda _path: _host_double())
 
-    def pipeline(_resources, _host, _model, _case, _ct_buffer):
+    def pipeline(_host, _model, _case, *, volume):
         return _pipeline_double(lambda _case: np.ones((48,) * 3, dtype=bool))
 
-    monkeypatch.setattr(runtime, "_dawn_pipeline", pipeline)
+    monkeypatch.setattr(dawn_runtime, "DawnPatchInference", pipeline)
+    caplog.set_level("DEBUG", logger=runtime.__name__)
     baseline = predict_model_o(
         input_path,
         tmp_path / "model",
         tmp_path / "baseline.nrrd",
         ModelOParameters.model_validate(polyline_data),
-        ModelOExecution(assets=tmp_path / "assets"),
+        ModelOExecution(backend="dawn", assets=tmp_path / "assets"),
     )
-    previews = []
-    observer = SimpleNamespace(
-        on_progress=lambda _progress, snapshot: previews.append(snapshot()),
-    )
+    progress_updates = []
+    observer = progress_updates.append
     metadata = predict_model_o(
         input_path,
         tmp_path / "model",
         output_path,
         ModelOParameters.model_validate(polyline_data),
-        ModelOExecution(assets=tmp_path / "assets", observer=observer),
+        ModelOExecution(backend="dawn", assets=tmp_path / "assets", observer=observer),
     )
-    assert {key: value for key, value in metadata.items() if key != "timings_seconds"} == {
-        key: value for key, value in baseline.items() if key != "timings_seconds"
-    }
+    assert metadata == baseline
     assert metadata["patches"] == 2
     assert metadata["patch_size"] == 48
     assert metadata["overlap"] == 0.5
@@ -568,21 +524,11 @@ def test_runtime_reports_sparse_planning_counts_timings_and_output_grid(
     ]
     assert metadata["padded_ray_slots"] == 5120
     assert metadata["padded_ray_slots"] < metadata["patches"] * metadata["encoded_rays"]
-    assert set(metadata["timings_seconds"]) == {
-        "ct_read",
-        "ray_preparation",
-        "patch_planning",
-        "inference",
-        "total",
-        "ct_upload",
-        "group_setup",
-        "patch_submission",
-        "patch_collection",
-        "patch_merge",
-    }
     assert metadata["queue_depth"] == 1
-    assert metadata["timings_kind"] == "wall_clock"
-    assert all(value >= 0 for value in metadata["timings_seconds"].values())
+    assert metadata["backend"] == "Vulkan"
+    assert metadata["provider"] == "WebGpuExecutionProvider"
+    assert not any(key.startswith("timings") for key in metadata)
+    assert any("ModelO predict_model_o took" in record.message for record in caplog.records)
     mask = sitk.ReadImage(str(output_path))
     assert mask.GetSize() == image.GetSize()
     assert mask.GetSpacing() == image.GetSpacing()
@@ -591,45 +537,46 @@ def test_runtime_reports_sparse_planning_counts_timings_and_output_grid(
         sitk.GetArrayFromImage(mask),
         sitk.GetArrayFromImage(sitk.ReadImage(str(tmp_path / "baseline.nrrd"))),
     )
-    assert len(previews) == 2
-    np.testing.assert_array_equal(
-        sitk.GetArrayFromImage(previews[-1]), sitk.GetArrayFromImage(mask)
-    )
+    assert [(value.completed, value.total) for value in progress_updates] == [(1, 2), (2, 2)]
 
 
 @pytest.mark.parametrize("backend", ["dawn", "cuda"])
 def test_image_inference_preserves_input_and_grid_without_file_io(
     polyline_data, tmp_path, monkeypatch, backend
 ) -> None:
-    from model_o_inference import runtime
-
     voxels = np.arange(12**3, dtype=np.int16).reshape((12,) * 3)
     image = sitk.GetImageFromArray(voxels)
     image.SetSpacing((0.8, 1.1, 1.4))
     image.SetOrigin((20, -30, 40))
     image.SetDirection((0, -1, 0, 1, 0, 0, 0, 0, 1))
     expected = voxels % 2 == 0
+    # Each 48-voxel patch covers the whole 12-voxel CT; crops must merge back in place.
+    padded = np.pad(expected, 48)
 
-    def run(context, plans, request, *_args, queue_depth):
-        np.testing.assert_array_equal(request.image.array, voxels)
-        assert request.image.array.dtype == np.float32
-        assert request.image.spacing == (1.4, 1.1, 0.8)
-        assert request.model_path == tmp_path / "model" / "modelo.onnx"
-        assert context.n_rays > 0 and queue_depth == 2
-        capacity = max(runtime._capacity_groups(plans))
-        return expected.copy(), capacity, "test-provider", backend, {"ct_upload": 0.0}
+    def predict(case):
+        assert case.spacing == (1.4, 1.1, 0.8)
+        corner = case.center + 48 - 24
+        return padded[tuple(slice(start, start + 48) for start in corner)]
+
+    @contextmanager
+    def open_backend(*args):
+        *_assets, model_path, volume = args
+        np.testing.assert_array_equal(volume, voxels)
+        assert volume.dtype == np.float32
+        assert model_path == tmp_path / "model" / runtime.MODEL_FILE
+        yield PatchBackend(backend, f"{backend} provider", lambda _case: _pipeline_double(predict))
 
     def unexpected_io(*_args, **_kwargs):
         raise AssertionError("Image inference must not read or write files")
 
-    monkeypatch.setattr(runtime, f"_run_{backend}", run)
+    monkeypatch.setattr(f"model_o_inference.{backend}_runtime.open_{backend}", open_backend)
     monkeypatch.setattr(sitk, "ReadImage", unexpected_io)
     monkeypatch.setattr(sitk, "WriteImage", unexpected_io)
     mask, metadata = predict_model_o_image(
         image,
         tmp_path / "model",
         ModelOParameters.model_validate(polyline_data),
-        ModelOExecution(backend=backend, queue_depth=2),
+        ModelOExecution(backend=backend, assets=tmp_path, queue_depth=2),
     )
     np.testing.assert_array_equal(sitk.GetArrayFromImage(mask), expected)
     np.testing.assert_array_equal(sitk.GetArrayFromImage(image), voxels)
@@ -637,8 +584,36 @@ def test_image_inference_preserves_input_and_grid_without_file_io(
     assert mask.GetPixelID() == sitk.sitkUInt8
     for getter in ("GetSize", "GetSpacing", "GetOrigin", "GetDirection"):
         assert getattr(mask, getter)() == getattr(image, getter)()
-    assert metadata["backend"] == backend and metadata["queue_depth"] == 2
-    assert "ct_read" not in metadata["timings_seconds"]
+    assert metadata["backend"] == backend and metadata["provider"] == f"{backend} provider"
+    assert metadata["queue_depth"] == 2
+
+
+def test_empty_patch_plan_fails_before_opening_a_device(polyline_data, monkeypatch) -> None:
+    def unexpected_backend(*_args):
+        raise AssertionError("No device may open without patches")
+
+    monkeypatch.setattr(runtime, "build_patch_plans", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(runtime, "_open_backend", unexpected_backend)
+    with pytest.raises(ValueError, match="no patches"):
+        predict_model_o_image(
+            sitk.GetImageFromArray(np.zeros((12,) * 3, dtype=np.float32)),
+            Path("unused"),
+            ModelOParameters.model_validate(polyline_data),
+            ModelOExecution(backend="dawn", assets=Path("unused")),
+        )
+
+
+@pytest.mark.parametrize(
+    ("execution", "message"),
+    [
+        ({"backend": "dawn"}, "requires native assets"),
+        ({"backend": "rocm"}, "Unknown ModelO backend"),
+        ({"backend": "cuda", "queue_depth": 3}, "queue depth"),
+    ],
+)
+def test_execution_rejects_invalid_policy_before_inference(execution, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        ModelOExecution(**execution)
 
 
 @pytest.mark.skipif(
@@ -673,7 +648,7 @@ def test_real_native_model_o_preserves_binary_output_and_physical_geometry(tmp_p
     )
 
     metadata = predict_model_o(
-        input_path, model, output_path, parameters, ModelOExecution(assets=assets)
+        input_path, model, output_path, parameters, ModelOExecution(backend="dawn", assets=assets)
     )
     mask = sitk.ReadImage(str(output_path))
     assert mask.GetSize() == image.GetSize()
@@ -690,3 +665,76 @@ def test_real_native_model_o_preserves_binary_output_and_physical_geometry(tmp_p
     assert metadata["input_space"] == "input-voxel-zyx"
     assert metadata["input_shape_zyx"] == [64, 64, 64]
     np.testing.assert_allclose(metadata["spacing_zyx"], [0.7, 1.1, 0.9], atol=1e-5, rtol=0)
+
+
+@pytest.mark.parametrize("progress_enabled", [False, True])
+def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
+    progress_enabled, polyline_data, tmp_path, monkeypatch, capsys
+):
+    from monai_service.models import model_o
+
+    parameters = tmp_path / "parameters.json"
+    parameters.write_text(json.dumps(polyline_data))
+    metadata_path = tmp_path / "metadata.json"
+    metadata = {"worker": "model_o", "patches": 2}
+
+    def predict(_image, _model, output, _parameters, execution):
+        output.write_bytes(b"mask")
+        if execution.observer is not None:
+            execution.observer(PatchProgress(1, 2, 0.25))
+            execution.observer(PatchProgress(2, 2, 0.5))
+        return metadata
+
+    monkeypatch.setattr(runtime, "predict_model_o", predict)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "model_o",
+            "--input",
+            str(tmp_path / "ct.nrrd"),
+            "--model",
+            str(tmp_path),
+            "--assets",
+            str(tmp_path),
+            "--parameters",
+            str(parameters),
+            "--output",
+            str(tmp_path / "mask.nrrd"),
+            "--metadata",
+            str(metadata_path),
+            *(("--progress",) if progress_enabled else ()),
+        ],
+    )
+    model_o.main()
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert json.loads(metadata_path.read_text()) == metadata
+    if progress_enabled:
+        assert records == [
+            {"completed": 1, "total": 2, "elapsed_seconds": 0.25},
+            {"completed": 2, "total": 2, "elapsed_seconds": 0.5},
+        ]
+    else:
+        assert records == [metadata]
+
+
+def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
+    polyline_data, tmp_path, monkeypatch
+):
+    native = NativeRequestHarness()
+
+    def predict(_image, _model, _output, _parameters, execution):
+        assert execution.observer is not None
+        execution.observer(PatchProgress(1, 2))
+        assert native.progress.counts == [(1, 2)]
+        native.cancel()
+        execution.observer(PatchProgress(2, 2))
+        pytest.fail("Continued after cancellation")
+
+    monkeypatch.setattr(runtime, "predict_model_o", predict)
+    workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path))
+    artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "fixture:model_o"), tmp_path)
+    request = InferenceRequest(tmp_path / "ct.nrrd", ModelOParameters.model_validate(polyline_data))
+    assert native.run(lambda: workflow.infer(request, artifact, tmp_path)) is None
+    assert native.cancelled
+    assert native.progress.counts == [(1, 2)]

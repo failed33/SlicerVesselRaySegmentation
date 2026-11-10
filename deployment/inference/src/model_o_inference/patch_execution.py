@@ -3,26 +3,37 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import ExitStack
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
-
-from .inputs import PackedRayCase
 
 if TYPE_CHECKING:
     import numpy as np
-    import onnxruntime as ort
     from numpy.typing import NDArray
 
-
-class PatchPipeline[Pending](Protocol):
-    """Define one owned patch inference pipeline and its bounded execution interface."""
-
-    @property
-    def native_session(self) -> ort.InferenceSession: ...
-
-    def submit(self, case: PackedRayCase, resources: ExitStack) -> Pending: ...
-
-    def collect(self, readback: Pending) -> NDArray[np.bool_]: ...
+    from .inputs import PackedRayCase
 
 
-type PatchFactory = Callable[[ExitStack, PackedRayCase], PatchPipeline[Any]]
+class SupportsClose(Protocol):
+    def close(self) -> None: ...
+
+
+class PatchPipeline[Pending: SupportsClose](Protocol):
+    """One capacity group's owned session; each submission is closed by the caller."""
+
+    def submit(self, case: PackedRayCase) -> Pending: ...
+
+    def collect(self, pending: Pending) -> NDArray[np.bool_]: ...
+
+    def close(self) -> None: ...
+
+
+type PatchFactory = Callable[[PackedRayCase], PatchPipeline[Any]]
+
+
+@dataclass(frozen=True)
+class PatchBackend:
+    """An opened device and its ORT provider, holding the request CT for every group pipeline."""
+
+    name: str
+    provider: str
+    open_pipeline: PatchFactory
