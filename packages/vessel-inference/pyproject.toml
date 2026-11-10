@@ -35,7 +35,7 @@ packages = [
 include = ["/src", "/README.md", "/LICENSE.txt", "/pyproject.toml"]
 
 [dependency-groups]
-test = ["onnxruntime==1.30.0", "onnx>=1.23,<2", "pytest>=8"]
+test = ["vessel-inference[schemas]", "onnxruntime==1.30.0", "onnx>=1.23,<2", "pytest>=8"]
 
 [tool.uv.sources]
 vessel-rays = { workspace = true }
