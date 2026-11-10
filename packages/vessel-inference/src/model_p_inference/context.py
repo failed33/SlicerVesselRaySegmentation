@@ -71,7 +71,9 @@ def context_bounds(
 
 
 def crop_context(
-    volume_zyx: np.ndarray, lower_zyx: Sequence[int] | np.ndarray, shape_zyx: Sequence[int]
+    volume_zyx: np.ndarray,
+    lower_zyx: Sequence[int] | np.ndarray,
+    shape_zyx: Sequence[int] | np.ndarray,
 ) -> np.ndarray:
     """Return float32 HU / 1000 of a source box, repeating edge voxels beyond the CT."""
     indices = [
