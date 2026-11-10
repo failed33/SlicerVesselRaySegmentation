@@ -38,8 +38,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Install pinned uv
-        run: python -m pip install uv==0.12.23
+      - name: Install pinned tools
+        uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
+        with:
+          version: 2026.11.4
+          install_args: uv cmake
       - name: Restore dependency and compiler caches
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
@@ -84,11 +87,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      - name: Install pinned tools
+        uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
         with:
-          node-version: '22'
-      - name: Install pinned uv
-        run: python -m pip install uv==0.12.23
+          version: 2026.11.4
+          install_args: uv cmake node
       - name: Restore dependency and compiler caches
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:

@@ -10,17 +10,18 @@
     npm_config_cache: $CI_PROJECT_DIR/build/cache/npm
     CCACHE_DIR: $CI_PROJECT_DIR/build/cache/ccache
     CCACHE_MAXSIZE: 2G
+    MISE_TOOLS: uv cmake ninja
   before_script:
     - bash tools/ci/bootstrap.sh "$ACCEPTANCE_ENV"
-    - export PATH="/opt/ci-tools/bin:$PATH"
+    - !reference [.mise, before_script]
   after_script:
-    - export PATH="/opt/ci-tools/bin:$PATH"
-    - uv cache prune --ci
+    - mise exec -- uv cache prune --ci
   cache:
-    key:
-      files: [uv.lock]
-      prefix: acceptance-ubuntu2404-amd64-$CI_JOB_NAME_SLUG-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
-    paths: [build/cache/uv/]
+    - key:
+        files: [uv.lock]
+        prefix: acceptance-ubuntu2404-amd64-$CI_JOB_NAME_SLUG-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
+      paths: [build/cache/uv/]
+    - !reference [.mise, cache]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
@@ -36,6 +37,8 @@
         - tests/**/*
         - pyproject.toml
         - uv.lock
+        - mise.toml
+        - mise.lock
         - slicerweb-extension.json
 
 .acceptance-build:
@@ -54,11 +57,8 @@ acceptance:shaders:
   timeout: 20 minutes
   variables:
     ACCEPTANCE_ENV: shaders
-  cache:
-    key:
-      files: [tools/packaging/compile_shaders.py]
-      prefix: slang-linux-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
-    paths: [build/slang/]
+    MISE_TOOLS: uv github:shader-slang/slang
+  cache: !reference [.mise, cache]
   script:
     - python tools/packaging/compile_shaders.py --check
 
@@ -126,6 +126,7 @@ acceptance:native:
   extends: .acceptance-build
   variables:
     ACCEPTANCE_ENV: native
+    MISE_TOOLS: uv cmake ninja ccache
     CMAKE_BUILD_PARALLEL_LEVEL: "3"
     RUNNER_SCRIPT_TIMEOUT: 100m
     RUNNER_AFTER_SCRIPT_TIMEOUT: 10m
@@ -139,12 +140,13 @@ acceptance:native:
         prefix: ccache-native-ubuntu2404-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/ccache/]
       when: always
+    - !reference [.mise, cache]
   script:
     - ccache --zero-stats
     - bash tools/ci/native.sh
   after_script:
     - !reference [.acceptance, after_script]
-    - ccache --show-stats
+    - mise exec -- ccache --show-stats
   artifacts:
     expire_in: 1 day
     paths: [build/desktop-runtime.tar.gz, build/backend/dist/*.whl, build/backend/native/]
@@ -155,6 +157,7 @@ acceptance:wasm:
   extends: .acceptance-build
   variables:
     ACCEPTANCE_ENV: wasm
+    MISE_TOOLS: uv cmake ninja ccache node
     CMAKE_BUILD_PARALLEL_LEVEL: "3"
     RUNNER_SCRIPT_TIMEOUT: 100m
     RUNNER_AFTER_SCRIPT_TIMEOUT: 10m
@@ -172,12 +175,13 @@ acceptance:wasm:
         files: [packages/vessel-gpu/native/pins.cmake]
         prefix: npm-wasm-node24-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/npm/]
+    - !reference [.mise, cache]
   script:
     - ccache --zero-stats
     - bash tools/ci/wasm.sh
   after_script:
     - !reference [.acceptance, after_script]
-    - ccache --show-stats
+    - mise exec -- ccache --show-stats
   artifacts:
     expire_in: 1 day
     paths: [build/wasm/dist/, build/backend/dist/*.whl]
@@ -205,6 +209,7 @@ acceptance:web:
   timeout: 30 minutes
   variables:
     ACCEPTANCE_ENV: web
+    MISE_TOOLS: uv cmake ninja node
   needs:
     - job: acceptance:wasm
       artifacts: true
@@ -215,6 +220,7 @@ acceptance:web:
       paths: [build/cache/uv/]
     - key: web-npm-node24-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/npm/]
+    - !reference [.mise, cache]
   script:
     - bash tools/ci/web.sh runtime
   artifacts:
