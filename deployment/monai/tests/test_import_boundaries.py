@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
-INFERENCE_SOURCE = PROJECT.parents[1] / "packages/vessel-inference/src"
 
 
 def _check_imports(body: str, blocked: tuple[str, ...], preload: str = "") -> None:
@@ -38,7 +37,6 @@ sys.meta_path.insert(0, BlockComputeImports())
             "ORT_DISABLE_TELEMETRY": "1",
             "MLFLOW_DISABLE_TELEMETRY": "true",
             "MLFLOW_DISABLE_AGENT_HINT": "1",
-            "PYTHONPATH": os.pathsep.join([str(PROJECT), str(INFERENCE_SOURCE)]),
         },
         capture_output=True,
         text=True,

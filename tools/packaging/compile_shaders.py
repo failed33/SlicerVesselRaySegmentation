@@ -19,6 +19,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "packages/vessel-inference/src"
+# CI runs this tool with a bare interpreter, without the workspace environment.
+SOURCES = (SOURCE, ROOT / "packages/vessel-rays/src")
 SHADERS = SOURCE / "model_o_inference/webgpu"
 VERSION = "2026.12"
 ASSETS = {
@@ -65,7 +67,7 @@ def download_compiler(cache: Path) -> Path:
 
 
 def constants() -> dict[str, int]:
-    sys.path.insert(0, str(SOURCE))
+    sys.path[:0] = map(str, SOURCES)
     from model_o_inference.constants import SHADER_CONSTANTS
 
     if SHADER_CONSTANTS["RAY_LENGTH"] % 4:

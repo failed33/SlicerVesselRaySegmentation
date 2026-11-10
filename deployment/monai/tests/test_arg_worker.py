@@ -147,11 +147,7 @@ model = Path(sys.argv[2])
 result = predict_file(Path(sys.argv[1]), Path(sys.argv[3]), model / "model.onnx", load_plan(model / "plans.json"), device="cpu")
 assert result["inference_runtime"] == "onnxruntime"
 """
-    environment = {
-        **os.environ,
-        "ORT_DISABLE_TELEMETRY": "1",
-        "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "packages/vessel-inference/src"),
-    }
+    environment = {**os.environ, "ORT_DISABLE_TELEMETRY": "1"}
     subprocess.run(
         [
             sys.executable,

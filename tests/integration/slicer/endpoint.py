@@ -52,9 +52,8 @@ def start_endpoint(
     ready.unlink(missing_ok=True)
     environment = {
         **os.environ,
-        "PYTHONPATH": os.pathsep.join(
-            [str(root / "deployment/monai"), str(root / "packages/vessel-inference/src")]
-        ),
+        # The service's tests package supplies the synthetic workflows; it is not installed.
+        "PYTHONPATH": str(root / "deployment/monai"),
         "ORT_DISABLE_TELEMETRY": "1",
         "MONAI_LABEL_AUTH_ENABLE": "true",
         "MONAI_LABEL_DATASTORE_AUTO_RELOAD": "false",

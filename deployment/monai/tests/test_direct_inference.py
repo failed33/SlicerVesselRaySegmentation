@@ -53,18 +53,7 @@ def test_direct_arg_and_portable_cli_use_the_same_predictor(
     assert list(service.work_dir.iterdir()) == [result.path]
 
     cli_output, cli_metadata = tmp_path / "cli-mask.nii.gz", tmp_path / "cli-metadata.json"
-    project = Path(__file__).resolve().parents[1]
-    environment = {
-        **os.environ,
-        "ORT_DISABLE_TELEMETRY": "1",
-        "PYTHONPATH": os.pathsep.join(
-            [
-                str(project),
-                str(project.parents[1] / "packages/vessel-inference/src"),
-                os.environ.get("PYTHONPATH", ""),
-            ]
-        ),
-    }
+    environment = {**os.environ, "ORT_DISABLE_TELEMETRY": "1"}
     subprocess.run(
         [
             sys.executable,
