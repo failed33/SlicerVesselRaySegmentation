@@ -181,6 +181,7 @@ def test_invalid_enable_flag_is_rejected_before_workflow_factory(value, tmp_path
         "monai_service.registry",
         "monai_service.models.arg",
         "monai_service.models.model_o",
+        "monai_service.models.model_p",
         "vessel_deployment",
     ],
 )

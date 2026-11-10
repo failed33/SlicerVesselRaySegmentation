@@ -306,7 +306,11 @@ forbidden_modules = [
 id = "task-independence"
 name = "Model tasks do not depend on each other"
 type = "independence"
-modules = ["monai_service.models.arg", "monai_service.models.model_o"]
+modules = [
+    "monai_service.models.arg",
+    "monai_service.models.model_o",
+    "monai_service.models.model_p",
+]
 
 [[tool.importlinter.contracts]]
 id = "worker-io"

@@ -1,7 +1,7 @@
 # MONAI Label service
 
-This service exposes ARG and ModelO through native MONAI Label discovery and
-inference routes. Both tasks use `vessel-inference`. Direct execution is the
+This service exposes ARG, ModelO and ModelP through native MONAI Label discovery
+and inference routes. All tasks use `vessel-inference`. Direct execution is the
 default; optional process, Docker and Kubernetes executors call the same workers.
 Training, model publication and private deployment configuration remain outside
 this repository.
@@ -41,6 +41,17 @@ and session directory. Configure authentication and TLS for external hosting.
 ModelO defaults to Dawn and needs the `model-o` extra and the separately built
 matched native bundle. `MONAI_SERVICE_MODEL_O_ASSETS` points to its extracted
 location. Model weights are supplied separately.
+
+ModelP is a separate, opt-in `polylines` task (`MONAI_SERVICE_ENABLE_MODEL_P`)
+with the same request schema and the same environment as ModelO: the `model-o`
+extra or the `model-o`/`model-o-cuda` groups. Its settings are
+`MONAI_SERVICE_MODEL_P_BACKEND` (`dawn` or `cuda`), `MONAI_SERVICE_MODEL_P_ASSETS`
+for Dawn and `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH`. Its model artifact is a bundle
+directory holding `manifest.json`, `context.onnx`, `rays.onnx` and `decoder.onnx`;
+the worker validates it before opening a device. Process workers run
+`python -m monai_service.models.model_p`. ModelO and ModelP share their polyline
+check, worker invocation and progress records in `monai_service.models.ray_patch`.
+There is no ModelP container target yet.
 
 ## CUDA execution
 
@@ -87,6 +98,7 @@ Serve downloaded MLflow artifacts without registry access on the server:
 ```sh
 export MONAI_SERVICE_ARG_MODEL_DIR=/absolute/models/arg-onnx/1
 export MONAI_SERVICE_MODEL_O_MODEL_DIR=/absolute/models/model-o/1
+export MONAI_SERVICE_MODEL_P_MODEL_DIR=/absolute/models/model-p-onnx/1
 ```
 
 Use `<registered-model-name>/<MLflow-version>` directories containing the ordinary
@@ -104,7 +116,7 @@ Label's native response and background-task cleanup. Request workspaces use
 [MONAIAuto3DSeg's remote server](https://github.com/lassoan/SlicerMONAIAuto3DSeg/blob/main/MONAIAuto3DSeg/MONAIAuto3DSegServer/main.py)
 uses the same response-owned cleanup pattern.
 
-ModelO publishes completed and total patch counts through a task-scoped SSE
+ModelO and ModelP publish completed and total patch counts through a task-scoped SSE
 subscription. Clients connect `GET /infer/requests/{request_id}/events` and pass
 the same UUID in `X-Inference-Request-ID` on the native POST. Explicit cancellation
 uses `DELETE /infer/requests/{request_id}`, which requests cancellation and returns
@@ -113,7 +125,7 @@ once execution and request cleanup have stopped, or the cleanup error. These
 routes use native Label authentication and isolate requests by owner.
 
 Model discovery advertises `progress` and `cancellable` capabilities. Direct and
-process/container ModelO execution support counts; Kubernetes execution supports
+process/container ModelO and ModelP execution support counts; Kubernetes execution supports
 cancellation through its existing Job lifecycle. Models without counts retain
 request activity feedback. Scene closure discards the result locally. A lost
 native response leaves the outcome unknown.
@@ -124,7 +136,7 @@ to that same process; the supplied launcher runs one API process. See the
 
 Errors use FastAPI's `{"detail": ...}` body, which MONAI Label clients read.
 Validation failures are 422 with a list of `{type, loc, msg}` entries, such as
-`loc: ["body", "params", "polylines_zyx"]`. ModelO polylines with a vertex outside
+`loc: ["body", "params", "polylines_zyx"]`. Polylines with a vertex outside
 the submitted CT are 422 `invalid_parameters` before any worker starts. Other
 statuses carry a message:
 
