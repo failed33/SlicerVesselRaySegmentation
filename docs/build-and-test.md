@@ -482,6 +482,20 @@ physical prefix, and its patch indices to equal the raw voxel indices mapped int
 the patch with -1 off the patch or beyond the prefix, bit for bit. Capacity padding
 rays stay all-invalid with index -1.
 
+ModelP adds two kernels in `model_p_inference/webgpu/` and chunked ray input. The
+patch kernel's `rayStart` lets one geometry upload serve every ray chunk: output row
+`i` holds geometry row `rayStart + i`, and dispatching only the chunk's rays leaves
+`ct_patch` untouched. `context_crop.slang` crops the resident CT into `ct_context`
+with edge replication and HU / 1000 and writes the patch-frame context origin;
+`model_p_inference.context.crop_context` is its specification.
+`merge_partials.slang` assigns a patch's first chunk of deposits and then adds sums
+and counts and keeps maxima, as `model_p_inference.accumulation.merge_partials`
+specifies, without atomics. Both stride over their elements so a dispatch stays
+within 65535 workgroups. `tests/integration/runtime/test_model_p_kernels.py` compares
+all three with their NumPy specifications on Dawn and CUDA, also with a
+two-workgroup budget: the context is exact on CUDA and within three ulp on WGSL,
+whose float32 division may be off by 2.5 ulp; merges, indices and masks are exact.
+
 `tests/integration/runtime/test_model_p_operators.py` states the operator patterns
 ModelP's graphs need: 5D GridSample and its Gather-based trilinear form, channel
 LayerNormalization, 3D/1D Conv, ConvTranspose, the MoE finite guard and routing,

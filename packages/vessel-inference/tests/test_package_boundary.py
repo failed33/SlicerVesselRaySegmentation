@@ -21,7 +21,7 @@ _NUMERICAL_MODULES = (
     "shaders",
 )
 # Training workers import these without native or serving dependencies.
-_MODEL_P_NUMERICAL = ("context",)
+_MODEL_P_NUMERICAL = ("context", "accumulation", "constants", "kernels", "shaders")
 
 
 def _absolute_imports(path: Path) -> list[str]:
@@ -65,9 +65,11 @@ import model_o_inference.constants
 from ray_patch_inference.constants import V6_RAY_GEOMETRY
 from ray_patch_inference.geometry import RayGeometryConfig
 from ray_patch_inference.shaders import patch_shader
+from model_p_inference.shaders import context_shader, merge_shader
 from vessel_rays.shaders import raw_profile_shader
 assert V6_RAY_GEOMETRY.num_rays > 0
 assert patch_shader().code and raw_profile_shader("wgsl").code
+assert context_shader().code and merge_shader().code
 assert not {'numpy', 'scipy', 'onnxruntime', 'SimpleITK', 'pydantic', 'mlflow', 'torch'} & sys.modules.keys()
 """,
             *_SOURCE_PATHS,

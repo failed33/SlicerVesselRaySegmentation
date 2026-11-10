@@ -16,9 +16,19 @@ def test_packed_records_and_final_onnx_tensor_types():
         assert len(fields) == words
         assert [f["binding"]["offset"] for f in fields] == list(range(0, words * 4, 4))
         assert all(f["binding"]["size"] == 4 and f["type"]["kind"] == "scalar" for f in fields)
-    record = config_record((11, 12, 13), 65, 123.5, (-24, 7, -9))
-    assert record.nbytes == 32
-    assert [record[name][0] for name in record.dtype.names] == [11, 12, 13, 65, -24, 7, -9, 123.5]
+    record = config_record((11, 12, 13), 65, 123.5, (-24, 7, -9), ray_start=4096)
+    assert record.nbytes == 36
+    assert [record[name][0] for name in record.dtype.names] == [
+        11,
+        12,
+        13,
+        65,
+        -24,
+        7,
+        -9,
+        123.5,
+        4096,
+    ]
     specs = output_specs(65)
     assert tuple(s.name for s in specs) == INPUT_NAMES
     assert specs[0].shape == (65, 120, 2)

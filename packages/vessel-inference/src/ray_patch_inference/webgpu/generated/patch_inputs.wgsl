@@ -8,6 +8,7 @@ struct PatchConfig_std430_0
     @align(4) cornerY_0 : i32,
     @align(4) cornerX_0 : i32,
     @align(4) h0_0 : f32,
+    @align(4) rayStart_0 : u32,
 };
 
 @binding(0) @group(0) var<storage, read> config_0 : array<PatchConfig_std430_0>;
@@ -191,7 +192,7 @@ fn writeMask_0( index_0 : u32,  valid_0 : bool)
 fn buildRay_0( ray_1 : u32)
 {
     var hu_0 : f32;
-    var geometry_0 : RayGeometry_std430_0 = ray_geometry_0[ray_1];
+    var geometry_0 : RayGeometry_std430_0 = ray_geometry_0[config_0[i32(0)].rayStart_0 + ray_1];
     var originFP_1 : vec3<i32> = vec3<i32>(geometry_0.originZ_0, geometry_0.originY_0, geometry_0.originX_0);
     var stepFP_1 : vec3<i32> = vec3<i32>(geometry_0.stepZ_0, geometry_0.stepY_0, geometry_0.stepX_0);
     var _S11 : f32 = max(abs(geometry_0.originHU_0), 1.0f);

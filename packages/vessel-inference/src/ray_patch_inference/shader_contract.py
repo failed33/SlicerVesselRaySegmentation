@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import cache
 
 import numpy as np
+from vessel_rays.shaders import Shader
 
 from .constants import FEATURE_COUNT, PATCH_SIZE, RAY_LENGTH
 from .shaders import patch_shader
@@ -24,8 +25,12 @@ class OutputSpec:
 
 @cache
 def config_dtype() -> np.dtype:
-    """Support the scalar config ABI, rejecting implicit padding/layout changes."""
-    parameter = next(p for p in patch_shader().metadata["parameters"] if p["name"] == "config")
+    return scalar_config_dtype(patch_shader())
+
+
+def scalar_config_dtype(shader: Shader) -> np.dtype:
+    """Support a kernel's scalar config ABI, rejecting implicit padding/layout changes."""
+    parameter = next(p for p in shader.metadata["parameters"] if p["name"] == "config")
     fields = parameter["type"]["resultType"]["fields"]
     scalar_types = {"uint32": np.uint32, "int32": np.int32, "float32": np.float32}
     for index, field in enumerate(fields):
@@ -45,24 +50,39 @@ def config_dtype() -> np.dtype:
     )
 
 
-def config_record(
-    volume_shape: tuple[int, int, int],
-    n_rays: int,
-    patch_h0: float,
-    patch_corner_zyx: tuple[int, int, int],
-) -> np.ndarray:
-    values: dict[str, int | float] = dict(
-        zip(("depth", "height", "width"), volume_shape, strict=True)
-    )
-    values.update(dict(zip(("cornerZ", "cornerY", "cornerX"), patch_corner_zyx, strict=True)))
-    values.update(rayCount=n_rays, h0=patch_h0)
-    dtype = config_dtype()
+def scalar_config(dtype: np.dtype, **values: int | float) -> np.ndarray:
+    """Return one config record, requiring exactly the reflected fields."""
     if set(values) != set(dtype.names or ()):
         raise ValueError("Shader config fields do not match the application contract")
     result = np.zeros(1, dtype=dtype)
     for name, value in values.items():
         result[name] = value
     return result
+
+
+def config_record(
+    volume_shape: tuple[int, int, int],
+    n_rays: int,
+    patch_h0: float,
+    patch_corner_zyx: tuple[int, int, int],
+    *,
+    ray_start: int,
+) -> np.ndarray:
+    """Build ``n_rays`` output rows from geometry rows ``ray_start`` onwards."""
+    depth, height, width = volume_shape
+    z, y, x = patch_corner_zyx
+    return scalar_config(
+        config_dtype(),
+        depth=depth,
+        height=height,
+        width=width,
+        rayCount=n_rays,
+        cornerZ=z,
+        cornerY=y,
+        cornerX=x,
+        h0=patch_h0,
+        rayStart=ray_start,
+    )
 
 
 def output_specs(n_rays: int) -> tuple[OutputSpec, ...]:

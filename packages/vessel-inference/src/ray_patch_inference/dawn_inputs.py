@@ -74,7 +74,7 @@ class DawnPatchInputs:
         depth, height, width = self.case.volume.shape
         z, y, x = center - PATCH_SIZE // 2
         record = config_record(
-            (depth, height, width), self.case.n_rays, h0, (int(z), int(y), int(x))
+            (depth, height, width), self.case.n_rays, h0, (int(z), int(y), int(x)), ray_start=0
         )
         self.host.upload(self.storage["config"], record)
         self.kernel.dispatch(self.case.n_rays + PATCH_SIZE**3)

@@ -114,7 +114,9 @@ def write_case(
     data.tofile(output / f"{name}-volume.bin")
     depth, height, width = data.shape
     z, y, x = center - PATCH_SIZE // 2
-    config = config_record((depth, height, width), len(geometry), h0, (int(z), int(y), int(x)))
+    config = config_record(
+        (depth, height, width), len(geometry), h0, (int(z), int(y), int(x)), ray_start=0
+    )
     config.tofile(output / f"{name}-config.bin")
     specs = []
     lattice, origin_hu = geometry[:, 1:].view(np.int32), geometry[:, 0].view(np.float32)

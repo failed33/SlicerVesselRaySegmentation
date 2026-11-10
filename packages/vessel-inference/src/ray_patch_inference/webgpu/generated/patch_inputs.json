@@ -116,6 +116,19 @@
                 "size": 4,
                 "elementStride": 0
               }
+            },
+            {
+              "name": "rayStart",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 32,
+                "size": 4,
+                "elementStride": 0
+              }
             }
           ]
         }
@@ -577,10 +590,10 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "4197dd7dd2793b82947bbfeec1ebfa4dabc24e328528f09073516453b926c741",
+    "source_sha256": "207155df5337a6483d52d81e09cb4dcd8a86ee8942233c8b0aabc40f144e9f1c",
     "include_sha256": {
       "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
     },
-    "wgsl_sha256": "5a1f0868752aac51b0932b39341586218c0a916eb05e3f80308ee7a594f2c846"
+    "wgsl_sha256": "a3099e5e86a67b4a4abe18dd2f0db68a87c11b438006bcc8b1a53237c410683e"
   }
 }

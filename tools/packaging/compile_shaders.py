@@ -24,6 +24,7 @@ SOURCES = (ROOT / "packages/vessel-inference/src", ROOT / "packages/vessel-rays/
 # vessel_rays' kernels and the shared ray sources that every kernel may include.
 INCLUDE = ROOT / "packages/vessel-rays/src/vessel_rays/webgpu"
 RAY_PATCH = ROOT / "packages/vessel-inference/src/ray_patch_inference/webgpu"
+MODEL_P = ROOT / "packages/vessel-inference/src/model_p_inference/webgpu"
 VERSION = "2026.12"
 ASSETS = {
     ("Darwin", "arm64"): (
@@ -71,12 +72,15 @@ def download_compiler(cache: Path) -> Path:
 def shaders() -> dict[Path, dict[str, int]]:
     """Map each kernel source to the Python constants it is compiled with."""
     sys.path[:0] = map(str, SOURCES)
+    from model_p_inference.constants import SHADER_CONSTANTS as MODEL_P_CONSTANTS
     from ray_patch_inference.constants import SHADER_CONSTANTS
     from vessel_rays.shaders import RAW_PROFILE_CONSTANTS
 
     return {
         INCLUDE / "raw_profiles.slang": RAW_PROFILE_CONSTANTS,
         RAY_PATCH / "patch_inputs.slang": SHADER_CONSTANTS,
+        MODEL_P / "context_crop.slang": MODEL_P_CONSTANTS,
+        MODEL_P / "merge_partials.slang": MODEL_P_CONSTANTS,
     }
 
 

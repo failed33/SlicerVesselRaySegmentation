@@ -23,6 +23,7 @@ require_software_adapter build/backend/native/report.json
 export DAWN_ORT_NATIVE_ASSETS="$PWD/build/native/assets"
 .venv/bin/python -m pytest -q packages/vessel-gpu/tests/test_raw_sampling_parity.py
 .venv/bin/python -m unittest discover -s tests/integration/runtime -p test_patch_parity.py -v
+.venv/bin/python -m unittest discover -s tests/integration/runtime -p test_model_p_kernels.py -v
 # Record which ModelP operator patterns the provider runs without CPU fallback
 .venv/bin/python -m unittest discover -s tests/integration/runtime -p test_model_p_operators.py -v
 unset DAWN_ORT_NATIVE_ASSETS

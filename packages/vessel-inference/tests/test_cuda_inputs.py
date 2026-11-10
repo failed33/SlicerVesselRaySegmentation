@@ -8,7 +8,7 @@ from ray_patch_inference.shaders import patch_shader
 def test_cuda_reflection_preserves_packed_onnx_buffers_and_pointer_order():
     shader = patch_shader("cuda")
     sizes = {
-        "config": 32,
+        "config": 36,
         "volume_zyx": 64,
         "ray_geometry": 28,
         "ray_features": 120 * 2 * 4,

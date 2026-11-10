@@ -37,7 +37,7 @@ class CudaPatchInputs:
         depth, height, width = case.volume.shape
         z, y, x = case.center - PATCH_SIZE // 2
         config = config_record(
-            (depth, height, width), case.n_rays, case.h0, (int(z), int(y), int(x))
+            (depth, height, width), case.n_rays, case.h0, (int(z), int(y), int(x)), ray_start=0
         )
         self.host.upload(self._storage["config"], config)
         self.host.upload(self._storage["ray_geometry"], case.geometry)

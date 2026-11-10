@@ -1,9 +1,11 @@
 // The v6 Q16 ray sampling and seven patch input tensors;
 // ray_patch_inference.inputs.reference_patch_inputs is the reference.
 // Each invocation owns one complete ray, including its packed mask words.
+// Output row i holds geometry row rayStart + i, so one upload serves every chunk.
 struct PatchConfig {
     uint depth; uint height; uint width; uint rayCount;
     int cornerZ; int cornerY; int cornerX; float h0;
+    uint rayStart;
 };
 struct RayGeometry {
     float originHU;
@@ -50,7 +52,7 @@ void writeGeometry(uint ray, int3 originFP, int3 stepFP) {
     direction_zyx_norm[ray] = { direction.x, direction.y, direction.z };
 }
 void buildRay(uint ray) {
-    RayGeometry geometry = ray_geometry[ray];
+    RayGeometry geometry = ray_geometry[config[0].rayStart + ray];
     int3 originFP = int3(geometry.originZ, geometry.originY, geometry.originX);
     int3 stepFP = int3(geometry.stepZ, geometry.stepY, geometry.stepX);
     float h0 = max(abs(geometry.originHU), 1.0);
