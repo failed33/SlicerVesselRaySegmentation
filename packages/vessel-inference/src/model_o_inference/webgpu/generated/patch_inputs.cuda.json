@@ -609,9 +609,9 @@
     },
     "source_sha256": "37ce0b142f1d6842d311c5773b4edd9164ac091b790330fea99bf60242f3f76a",
     "include_sha256": {
-      "rays.slang": "5de95ba8c5dc80fab83a29beba51e80cc677104263e4ab994083dc107c4833aa"
+      "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
     },
-    "cuda_sha256": "fcedab387d2a0b11b3a2f097c952e20116f65cf24964c2be05e1e44c6cb925fb",
+    "cuda_sha256": "200b7f69629aee7dcf3db435b463aa865142d42308ad99963ff98223d9a4ed8e",
     "dependencies": {
       "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
       "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"

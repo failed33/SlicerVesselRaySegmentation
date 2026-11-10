@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 from model_o import reference
-from model_o_inference.constants import FIXED_POINT_SCALE
+from vessel_rays.geometry import FIXED_POINT_SCALE
 
 
 class Q16ReferenceTest(unittest.TestCase):

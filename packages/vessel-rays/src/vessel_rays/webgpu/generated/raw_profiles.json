@@ -339,7 +339,7 @@
     },
     "source_sha256": "9a9e7934b44a0d4cfcce45f519c71d6fed2d9aa0b115192986c9b1948fea7188",
     "include_sha256": {
-      "rays.slang": "5de95ba8c5dc80fab83a29beba51e80cc677104263e4ab994083dc107c4833aa"
+      "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
     },
     "wgsl_sha256": "1fb27780eb1284e559361220f3c6cb87cf111c92a6fb81a55a879e3409d0233e"
   }

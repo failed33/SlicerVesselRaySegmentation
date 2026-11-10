@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from vessel_rays.geometry import FIXED_POINT_SCALE
+from vessel_rays.geometry import FIXED_POINT_SCALE, MIN_TANGENT_WEIGHT
 
 from .geometry import RayGeometryConfig
 
@@ -26,10 +26,9 @@ from .geometry import RayGeometryConfig
 PATCH_SIZE: Final[int] = 48
 
 # Ray-geometry constants, frozen to the v5.0.0 training-data manifest values.
-# ``RAY_LENGTH = MAX_TRAVEL_MM / STEP_SIZE_MM = 30.0 / 0.25 = 120``.
 STEP_SIZE_MM: Final[float] = 0.25
 MAX_TRAVEL_MM: Final[float] = 30.0
-RAY_LENGTH: Final[int] = 120
+RAY_LENGTH: Final[int] = round(MAX_TRAVEL_MM / STEP_SIZE_MM)  # 120 samples
 FEATURE_CHANNELS: Final[tuple[str, ...]] = ("hu_normalized", "position")
 FEATURE_COUNT: Final[int] = len(FEATURE_CHANNELS)
 # Each ray owns whole packed mask words of four bool bytes.
@@ -47,13 +46,10 @@ NUM_RAYS: Final[int] = 1024
 
 # Tangent-weighted Fibonacci selection knobs. ``RAYS_OVERSAMPLE_FACTOR``
 # matches the ``int(num_rays * 1.5)`` oversample in
-# ``dataset-generation/generate_ray_profiles.py:603``.
-# ``MIN_TANGENT_WEIGHT`` mirrors the production-default in
-# ``SegmentationConfig.min_tangent_weight`` (0.1) -- this is the
-# rejection floor on ``|sin(angle)|`` between ray direction and vessel
-# tangent, used by ``weight_directions_by_tangent``.
+# ``dataset-generation/generate_ray_profiles.py:603``. The rejection floor is
+# ``vessel_rays.geometry.MIN_TANGENT_WEIGHT``, the production default of
+# ``SegmentationConfig.min_tangent_weight``.
 RAYS_OVERSAMPLE_FACTOR: Final[float] = 1.5
-MIN_TANGENT_WEIGHT: Final[float] = 0.1
 
 # Binary output uses the mathematical sigmoid(logit) > 0.5 boundary directly.
 LOGIT_THRESHOLD: Final[float] = 0.0

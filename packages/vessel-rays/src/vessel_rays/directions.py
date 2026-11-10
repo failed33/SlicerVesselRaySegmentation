@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .geometry import MIN_TANGENT_WEIGHT
+
 _NEAR_ZERO = 1e-12
 
 
@@ -36,7 +38,7 @@ def select_top_by_tangent_weight(
     directions: np.ndarray,
     tangent: np.ndarray,
     num_rays: int,
-    min_weight: float = 0.1,
+    min_weight: float = MIN_TANGENT_WEIGHT,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Select top num_rays directions weighted by sin(angle_to_tangent).
 
@@ -82,7 +84,7 @@ def weight_directions_by_tangent(
     directions: np.ndarray,
     tangent: np.ndarray,
     num_rays: int,
-    min_weight: float = 0.1,
+    min_weight: float = MIN_TANGENT_WEIGHT,
 ) -> np.ndarray:
     """Weight directions by sin(angle_to_tangent) and select top num_rays.
 

@@ -2,8 +2,10 @@
 // Kernels include this file textually, so their generated code equals inlined source.
 // The includer declares `StructuredBuffer<float> volume_zyx` and `config`, whose
 // element has uint depth, height and width fields.
+// FIXED_POINT_SCALE is vessel_rays.geometry's, passed by compile_shaders.py. Shifts
+// by 16 and masks of 65535, here and in including kernels, are its floor and
+// fraction; this guard is the one place that ties them to the scale.
 #if FIXED_POINT_SCALE != 65536
-// The shifts by 16 and masks of 65535 below are the Q16 floor and fraction.
 #error Ray sampling requires the Q16 lattice.
 #endif
 

@@ -12,7 +12,13 @@ from numba import njit, prange
 from numba.np.ufunc.parallel import NUM_THREADS
 
 from .lattice import validate_scale
-from .sampling import SampledProfiles, SamplerInfo, _validate_lattice, _validate_volume
+from .sampling import (
+    DEFAULT_MAX_RAYS,
+    SampledProfiles,
+    SamplerInfo,
+    _validate_lattice,
+    _validate_volume,
+)
 
 _PARALLEL_RAYS = 1024
 _PARALLEL_LOCK = Lock()
@@ -127,7 +133,7 @@ class NumbaRawProfileSampler:
     """
 
     def __init__(
-        self, volume: np.ndarray, max_rays: int = 4096, *, scale: int, workers: int = 4
+        self, volume: np.ndarray, max_rays: int = DEFAULT_MAX_RAYS, *, scale: int, workers: int = 4
     ) -> None:
         _validate_volume(volume, max_rays)
         validate_scale(scale)

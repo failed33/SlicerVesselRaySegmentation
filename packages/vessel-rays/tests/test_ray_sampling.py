@@ -5,12 +5,13 @@ from contextlib import closing
 import numpy as np
 import pytest
 from vessel_rays.directions import generate_fibonacci_sphere
+from vessel_rays.geometry import FIXED_POINT_SCALE
 from vessel_rays.lattice import quantize_to_fixed, ray_positions_fixed, round_fixed_to_voxel
 from vessel_rays.sampling import CpuRawProfileSampler, RawProfileSampler
 from vessel_rays.torch_sampling import TorchRawProfileSampler
 
 
-@pytest.mark.parametrize("scale", [2, 16, 65536])
+@pytest.mark.parametrize("scale", [2, 16, FIXED_POINT_SCALE])
 def test_rounding_preserves_negative_and_positive_even_ties(scale):
     halves = np.arange(-7, 8, 2)
     actual = round_fixed_to_voxel(halves * (scale // 2), scale)

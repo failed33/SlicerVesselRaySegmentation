@@ -10,6 +10,7 @@ from model_o_inference.constants import model_o_geometry
 from model_o_inference.geometry import RayGeometryConfig
 from model_o_inference.planning import PatchPlan, build_patch_plans
 from model_o_inference.preparation import RayContext, prepare_ray_context
+from vessel_rays.geometry import FIXED_POINT_SCALE
 from vessel_rays.lattice import fixed_to_float
 from vessel_rays.polylines import sample_polylines
 
@@ -191,7 +192,7 @@ def test_wider_sparse_gather_keeps_core_centers_and_matches_dense_origin_geometr
 
 
 def test_gather_halo_uses_continuous_center_and_signed_half_open_boundaries() -> None:
-    unit = 1 / 65536
+    unit = 1 / FIXED_POINT_SCALE
     positions = np.array(
         [
             [-0.5, 0, 0],
@@ -211,7 +212,12 @@ def test_gather_halo_uses_continuous_center_and_signed_half_open_boundaries() ->
 
 @pytest.mark.parametrize(
     "endpoint,covered",
-    [(-12.0, True), (12.0 - 1 / 65536, True), (12.0, False), (-12.0 - 1 / 65536, False)],
+    [
+        (-12.0, True),
+        (12.0 - 1 / FIXED_POINT_SCALE, True),
+        (12.0, False),
+        (-12.0 - 1 / FIXED_POINT_SCALE, False),
+    ],
 )
 def test_sparse_core_endpoint_coverage_uses_existing_origins_and_half_open_output_box(
     endpoint: float, covered: bool

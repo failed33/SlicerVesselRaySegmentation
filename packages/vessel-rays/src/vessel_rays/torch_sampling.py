@@ -7,7 +7,13 @@ import time
 import numpy as np
 
 from .lattice import validate_scale
-from .sampling import SampledProfiles, SamplerInfo, _validate_lattice, _validate_volume
+from .sampling import (
+    DEFAULT_MAX_RAYS,
+    SampledProfiles,
+    SamplerInfo,
+    _validate_lattice,
+    _validate_volume,
+)
 
 
 def _torch_interpolate(volume, positions, scale: int):
@@ -34,7 +40,12 @@ class TorchRawProfileSampler:
     """Own one CT upload and bounded sampling on an explicitly selected device."""
 
     def __init__(
-        self, volume: np.ndarray, max_rays: int = 4096, *, scale: int, device: str = "cuda"
+        self,
+        volume: np.ndarray,
+        max_rays: int = DEFAULT_MAX_RAYS,
+        *,
+        scale: int,
+        device: str = "cuda",
     ) -> None:
         import torch
 

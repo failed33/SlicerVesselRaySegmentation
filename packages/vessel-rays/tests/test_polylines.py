@@ -7,7 +7,7 @@ from typing import cast
 import numpy as np
 import pytest
 from scipy import ndimage
-from vessel_rays.geometry import OriginSamplingPolicy
+from vessel_rays.geometry import FIXED_POINT_SCALE, OriginSamplingPolicy
 from vessel_rays.lattice import fixed_to_float, quantize_to_fixed
 from vessel_rays.polylines import sample_polyline_geometry
 from vessel_rays.sampling import sample_origin_hu
@@ -35,7 +35,7 @@ def test_max_spacing_includes_endpoints_and_bounds_physical_gaps(
     np.testing.assert_allclose(np.linalg.norm(tangents, axis=1), 1, atol=1e-15)
     assert np.linalg.norm(np.diff(positions, axis=0) * scale, axis=1).max() <= 1 + 1e-14
     quantized = fixed_to_float(quantize_to_fixed(positions))
-    tolerance = np.linalg.norm(scale) / (1 << 16)
+    tolerance = np.linalg.norm(scale) / FIXED_POINT_SCALE
     assert np.linalg.norm(np.diff(quantized, axis=0) * scale, axis=1).max() <= 1 + tolerance
 
 

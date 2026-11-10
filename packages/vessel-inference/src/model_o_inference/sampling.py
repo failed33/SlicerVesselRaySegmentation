@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from vessel_rays.directions import select_top_by_tangent_weight
+from vessel_rays.geometry import MIN_TANGENT_WEIGHT
 
 _MAX_UINT16_INDEX_COUNT = int(np.iinfo(np.uint16).max) + 1
 
@@ -12,7 +13,7 @@ def compute_survivor_indices(
     base_dirs: np.ndarray,
     tangent: np.ndarray,
     num_rays: int,
-    min_weight: float = 0.1,
+    min_weight: float = MIN_TANGENT_WEIGHT,
 ) -> np.ndarray:
     """Compute survivor indices for tangent-weighted ray selection.
 

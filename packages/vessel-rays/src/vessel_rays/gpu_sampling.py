@@ -12,7 +12,13 @@ from numpy.typing import DTypeLike
 
 from .geometry import FIXED_POINT_SCALE
 from .lattice import validate_position_range, validate_scale
-from .sampling import SampledProfiles, SamplerInfo, _validate_lattice, _validate_volume
+from .sampling import (
+    DEFAULT_MAX_RAYS,
+    SampledProfiles,
+    SamplerInfo,
+    _validate_lattice,
+    _validate_volume,
+)
 from .shaders import Shader, ShaderTarget, raw_profile_shader
 
 
@@ -63,7 +69,12 @@ class GpuRawProfileSampler[Buffer]:
     _kernel: GpuKernel
 
     def __init__(
-        self, device: GpuDevice[Buffer], volume: np.ndarray, max_rays: int = 4096, *, scale: int
+        self,
+        device: GpuDevice[Buffer],
+        volume: np.ndarray,
+        max_rays: int = DEFAULT_MAX_RAYS,
+        *,
+        scale: int,
     ) -> None:
         _validate_volume(volume, max_rays)
         validate_scale(scale)

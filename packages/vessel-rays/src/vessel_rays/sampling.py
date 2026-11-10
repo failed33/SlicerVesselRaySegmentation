@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 import numpy as np
 from scipy import ndimage
@@ -12,6 +12,8 @@ from scipy import ndimage
 from .lattice import round_fixed_to_voxel, validate_position_range, validate_scale
 
 SamplingBackend = Literal["cpu", "cuda", "numba"]
+# Rays per sample call that a sampler allocates for unless told otherwise.
+DEFAULT_MAX_RAYS: Final[int] = 4096
 
 
 @dataclass(frozen=True)
@@ -92,7 +94,7 @@ def _validate_lattice(lattice: np.ndarray, length: int, capacity: int) -> None:
 class CpuRawProfileSampler:
     """Borrow one validated CT and evaluate the SciPy trilinear reference."""
 
-    def __init__(self, volume: np.ndarray, max_rays: int = 4096, *, scale: int) -> None:
+    def __init__(self, volume: np.ndarray, max_rays: int = DEFAULT_MAX_RAYS, *, scale: int) -> None:
         _validate_volume(volume, max_rays)
         validate_scale(scale)
         self._volume: np.ndarray | None = volume

@@ -9,6 +9,7 @@ import pytest
 numba = pytest.importorskip("numba")
 
 from vessel_rays import numba_sampling
+from vessel_rays.geometry import FIXED_POINT_SCALE
 from vessel_rays.numba_sampling import NumbaRawProfileSampler
 from vessel_rays.sampling import CpuRawProfileSampler, SampledProfiles
 
@@ -21,7 +22,7 @@ def _assert_profiles(actual: SampledProfiles, expected: SampledProfiles) -> None
 
 
 @pytest.mark.parametrize("dtype", [np.int16, np.float32, np.float64])
-@pytest.mark.parametrize("scale", [2, 6, 16, 65536])
+@pytest.mark.parametrize("scale", [2, 6, 16, FIXED_POINT_SCALE])
 @pytest.mark.parametrize("length", [1, 120, 160])
 def test_random_sampling_is_bitwise_equal(dtype, scale, length):
     rng = np.random.default_rng(231)
@@ -47,11 +48,11 @@ def test_parallel_sampling_preserves_exact_profiles_and_thread_mask(dtype):
     volume = rng.integers(-1000, 2000, (2, 2, 520)).astype(dtype)
     rows = np.array(
         [
-            [0, 0, -32768, 0, 0, 1],
-            [0, 0, 512 * 65536 + 1, 0, 0, 4096],
-            [0, 0, 519 * 65536 + 32768, 0, 0, -1],
-            [3 * 65536, 0, 0, 0, 0, 1],
-            [0, 0, 0, 0, 0, 65536],
+            [0, 0, -FIXED_POINT_SCALE // 2, 0, 0, 1],
+            [0, 0, 512 * FIXED_POINT_SCALE + 1, 0, 0, 4096],
+            [0, 0, 519 * FIXED_POINT_SCALE + FIXED_POINT_SCALE // 2, 0, 0, -1],
+            [3 * FIXED_POINT_SCALE, 0, 0, 0, 0, 1],
+            [0, 0, 0, 0, 0, FIXED_POINT_SCALE],
         ],
         np.int32,
     )
@@ -59,9 +60,9 @@ def test_parallel_sampling_preserves_exact_profiles_and_thread_mask(dtype):
     previous = numba.get_num_threads()
     try:
         numba.set_num_threads(1)
-        with closing(CpuRawProfileSampler(volume, scale=65536)) as reference:
+        with closing(CpuRawProfileSampler(volume, scale=FIXED_POINT_SCALE)) as reference:
             expected = reference.sample(lattice, 160)
-        with closing(NumbaRawProfileSampler(volume, scale=65536, workers=4)) as sampler:
+        with closing(NumbaRawProfileSampler(volume, scale=FIXED_POINT_SCALE, workers=4)) as sampler:
             _assert_profiles(sampler.sample(lattice, 160), expected)
         assert numba.get_num_threads() == 1
     finally:
@@ -75,13 +76,15 @@ def test_full_length_nonlinear_three_axis_interpolation_is_bitwise_equal(dtype, 
     volume = rng.integers(-1024, 3500, (8, 9, 11)).astype(dtype)
     if np.issubdtype(dtype, np.floating):
         volume += rng.normal(0, 0.3, volume.shape).astype(dtype)
-    origins = rng.integers(2 * 65536, 4 * 65536, (1024, 3))
+    origins = rng.integers(2 * FIXED_POINT_SCALE, 4 * FIXED_POINT_SCALE, (1024, 3))
     steps = rng.integers(-256, 257, (1024, 3))
     steps[~steps.any(axis=1), 0] = 1
     lattice = np.column_stack((origins, steps)).astype(np.int32)
-    with closing(CpuRawProfileSampler(volume, scale=65536)) as reference:
+    with closing(CpuRawProfileSampler(volume, scale=FIXED_POINT_SCALE)) as reference:
         expected = reference.sample(lattice, 160)
-    with closing(NumbaRawProfileSampler(volume, scale=65536, workers=workers)) as sampler:
+    with closing(
+        NumbaRawProfileSampler(volume, scale=FIXED_POINT_SCALE, workers=workers)
+    ) as sampler:
         actual = sampler.sample(lattice, 160)
     np.testing.assert_array_equal(actual.valid_lengths, 160)
     _assert_profiles(actual, expected)
@@ -126,13 +129,13 @@ def test_invalid_scale_is_rejected(scale):
 @pytest.mark.parametrize("workers", [0, -1, True, 2.5])
 def test_invalid_worker_request_is_rejected(workers):
     with pytest.raises(ValueError, match="workers"):
-        NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=65536, workers=workers)
+        NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=FIXED_POINT_SCALE, workers=workers)
 
 
 @pytest.mark.parametrize("capacity", [0, -1, True, 2.5])
 def test_invalid_capacity_is_rejected(capacity):
     with pytest.raises(ValueError, match="capacity"):
-        NumbaRawProfileSampler(np.zeros((2, 2, 2)), max_rays=capacity, scale=65536)
+        NumbaRawProfileSampler(np.zeros((2, 2, 2)), max_rays=capacity, scale=FIXED_POINT_SCALE)
 
 
 @pytest.mark.parametrize(
@@ -140,7 +143,7 @@ def test_invalid_capacity_is_rejected(capacity):
 )
 def test_invalid_ct_is_rejected(volume):
     with pytest.raises(ValueError, match="finite scalar"):
-        NumbaRawProfileSampler(volume, scale=65536)
+        NumbaRawProfileSampler(volume, scale=FIXED_POINT_SCALE)
 
 
 def test_lattice_validation_and_capacity_run_before_jit(monkeypatch):
@@ -148,7 +151,7 @@ def test_lattice_validation_and_capacity_run_before_jit(monkeypatch):
         raise AssertionError("Invalid input reached a compiled kernel")
 
     monkeypatch.setattr(numba_sampling, "_sample_serial", unexpected)
-    sampler = NumbaRawProfileSampler(np.zeros((2, 2, 2)), max_rays=1, scale=65536)
+    sampler = NumbaRawProfileSampler(np.zeros((2, 2, 2)), max_rays=1, scale=FIXED_POINT_SCALE)
     with pytest.raises(ValueError, match="int32"):
         sampler.sample(np.zeros((1, 6), np.int64), 120)
     with pytest.raises(ValueError, match="nonzero"):
@@ -176,7 +179,7 @@ def test_serial_dispatch_does_not_change_mask(monkeypatch, count, workers):
     monkeypatch.setattr(numba_sampling, "_sample_serial", serial)
     monkeypatch.setattr(numba_sampling, "_sample_parallel", lambda *args: pytest.fail("parallel"))
     with closing(
-        NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=65536, workers=workers)
+        NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=FIXED_POINT_SCALE, workers=workers)
     ) as sampler:
         lattice = np.tile(np.array([0, 0, 0, 0, 0, 1], np.int32), (count, 1))
         sampler.sample(lattice, 1)
@@ -197,7 +200,7 @@ def test_parallel_worker_cap_and_mask_are_restored_after_failure(monkeypatch):
     try:
         numba.set_num_threads(1)
         with closing(
-            NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=65536, workers=2**20)
+            NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=FIXED_POINT_SCALE, workers=2**20)
         ) as sampler:
             lattice = np.tile(np.array([0, 0, 0, 0, 0, 1], np.int32), (1024, 1))
             with pytest.raises(RuntimeError, match="synthetic kernel failure"):
@@ -209,7 +212,7 @@ def test_parallel_worker_cap_and_mask_are_restored_after_failure(monkeypatch):
 
 
 def test_metadata_identifies_explicit_cpu_backend():
-    with closing(NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=65536)) as sampler:
+    with closing(NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=FIXED_POINT_SCALE)) as sampler:
         assert sampler.info.backend == "numba"
         assert sampler.info.ct_uploads == 0
         assert sampler.info.device == "cpu"
@@ -219,19 +222,28 @@ def test_metadata_identifies_explicit_cpu_backend():
 def test_noncontiguous_lattice_is_borrowed_without_requiring_layout_conversion():
     volume = np.arange(8 * 9 * 10, dtype=np.int16).reshape(8, 9, 10)
     lattice = np.zeros((2, 12), np.int32)[:, ::2]
-    lattice[:] = [[65536, 65536, 65536, 4096, 0, 0], [0, 0, 0, 0, 65536, 0]]
+    lattice[:] = [
+        [FIXED_POINT_SCALE, FIXED_POINT_SCALE, FIXED_POINT_SCALE, 4096, 0, 0],
+        [0, 0, 0, 0, FIXED_POINT_SCALE, 0],
+    ]
     lattice.flags.writeable = False
-    with closing(CpuRawProfileSampler(volume, scale=65536)) as reference:
+    with closing(CpuRawProfileSampler(volume, scale=FIXED_POINT_SCALE)) as reference:
         expected = reference.sample(lattice, 120)
-    with closing(NumbaRawProfileSampler(volume, scale=65536)) as sampler:
+    with closing(NumbaRawProfileSampler(volume, scale=FIXED_POINT_SCALE)) as sampler:
         _assert_profiles(sampler.sample(lattice, 120), expected)
 
 
 def test_concurrent_sampler_instances_return_exact_profiles_and_restore_masks():
     z, y, x = np.indices((16, 16, 16))
     volume = (200 + 7 * z + 3 * y + x).astype(np.float32)
-    lattice = np.tile(np.array([4 * 65536, 4 * 65536, 4 * 65536, 0, 0, 4096], np.int32), (1024, 1))
-    with closing(CpuRawProfileSampler(volume, scale=65536)) as reference:
+    lattice = np.tile(
+        np.array(
+            [4 * FIXED_POINT_SCALE, 4 * FIXED_POINT_SCALE, 4 * FIXED_POINT_SCALE, 0, 0, 4096],
+            np.int32,
+        ),
+        (1024, 1),
+    )
+    with closing(CpuRawProfileSampler(volume, scale=FIXED_POINT_SCALE)) as reference:
         expected = reference.sample(lattice, 120)
 
     def collect(sampler):
@@ -245,8 +257,8 @@ def test_concurrent_sampler_instances_return_exact_profiles_and_restore_masks():
             numba.set_num_threads(previous)
 
     with (
-        closing(NumbaRawProfileSampler(volume, scale=65536, workers=4)) as first,
-        closing(NumbaRawProfileSampler(volume, scale=65536, workers=2)) as second,
+        closing(NumbaRawProfileSampler(volume, scale=FIXED_POINT_SCALE, workers=4)) as first,
+        closing(NumbaRawProfileSampler(volume, scale=FIXED_POINT_SCALE, workers=2)) as second,
     ):
         # Compile both selected paths before simultaneous calls from fresh threads.
         _assert_profiles(first.sample(lattice, 120), expected)

@@ -8,6 +8,7 @@ def application_summary() -> dict[str, object]:
     import numpy as np
     from model_o_inference.geometry import RayGeometryConfig
     from model_o_inference.preparation import prepare_ray_context
+    from vessel_rays.geometry import FIXED_POINT_SCALE
 
     z, y, x = np.indices((5, 5, 5))
     volume = (100 * z + 10 * y + x).astype(np.float32)
@@ -19,7 +20,7 @@ def application_summary() -> dict[str, object]:
     np.testing.assert_array_equal(context.sample_edges, [0, 0, 0])
     np.testing.assert_array_equal(context.ray_origin_hu, np.repeat([221, 222, 223], 8))
     np.testing.assert_array_equal(
-        context.ray_lattice_fp[:, :3], np.repeat(positions, 8, axis=0) * 65536
+        context.ray_lattice_fp[:, :3], np.repeat(positions, 8, axis=0) * FIXED_POINT_SCALE
     )
     assert context.n_rays == 24
     assert context.ray_lattice_fp.dtype == np.int32
