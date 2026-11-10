@@ -12,14 +12,9 @@ from typing import TYPE_CHECKING, Final
 
 import onnx
 from onnx import TensorProto
-from ray_patch_inference.constants import (
-    CONTEXT_MARGIN_VOXELS,
-    FEATURE_CHANNELS,
-    GATHER_MARGIN_VOXELS,
-    PATCH_OVERLAP,
-    PATCH_SIZE,
-)
+from ray_patch_inference.constants import FEATURE_CHANNELS, PATCH_SIZE
 from ray_patch_inference.graph_preparation import prepare_graph
+from ray_patch_inference.metadata import require_v6_metadata
 from ray_patch_inference.shader_contract import output_specs
 
 from .constants import OUTPUT_NAME
@@ -27,18 +22,6 @@ from .constants import OUTPUT_NAME
 if TYPE_CHECKING:
     from dawn_ort import DawnHost, GpuSession
 
-# Sampling and planner contract of v6 training; exports must declare each value.
-MODEL_METADATA: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "ray_context_policy": "full_physical",
-        "origin_sampling_policy": "max_spacing",
-        "origin_hu_policy": "trilinear",
-        "source_grid": "native",
-        "patch_overlap": str(PATCH_OVERLAP),
-        "context_margin_voxels": str(CONTEXT_MARGIN_VOXELS),
-        "gather_margin_voxels": str(GATHER_MARGIN_VOXELS),
-    }
-)
 DAWN_PROVIDER_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "preferredLayout": "NCHW",
@@ -96,12 +79,7 @@ def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
         raise ValueError("ModelO export must declare its ordered feature_channels metadata")
     if json.loads(metadata["feature_channels"]) != list(FEATURE_CHANNELS):
         raise ValueError("ModelO feature channel order does not match normalized HU, position")
-    for field, expected in MODEL_METADATA.items():
-        if metadata.get(field) != expected:
-            raise ValueError(
-                f"ModelO {field}={metadata.get(field)!r} is unsupported; "
-                f"runtime requires {expected!r}"
-            )
+    require_v6_metadata(metadata, "ModelO")
 
 
 def create_model_o_session(host: DawnHost, path: str, n_rays: int) -> GpuSession:

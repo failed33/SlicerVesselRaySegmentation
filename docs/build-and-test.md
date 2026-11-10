@@ -547,7 +547,7 @@ drop are removed, so there is no flat-profile CPU-parity exception.
 `graph.py` requires exactly the seven named inputs, a two-channel feature tensor,
 matching tensor dtypes and `mask_logits` output, plus ONNX metadata
 `feature_channels='["hu_normalized", "position"]'` and every v6 sampling and
-planner key in `graph.MODEL_METADATA`: `ray_context_policy=full_physical`,
+planner key in `ray_patch_inference.metadata.V6_METADATA`: `ray_context_policy=full_physical`,
 `origin_sampling_policy=max_spacing`, `origin_hu_policy=trilinear`,
 `source_grid=native`, `patch_overlap=0.5`, `context_margin_voxels=12` and
 `gather_margin_voxels=1`. Missing keys are rejected. Two channels alone cannot

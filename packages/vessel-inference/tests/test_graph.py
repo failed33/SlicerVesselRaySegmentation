@@ -7,10 +7,11 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 import pytest
-from model_o_inference.graph import MODEL_METADATA, prepare_model_o, validate_model_o
+from model_o_inference.graph import prepare_model_o, validate_model_o
 from onnx import TensorProto, helper, numpy_helper
 from ray_patch_inference.constants import FEATURE_CHANNELS
 from ray_patch_inference.graph_preparation import _lower_group_norm
+from ray_patch_inference.metadata import V6_METADATA
 from ray_patch_inference.shader_contract import output_specs
 
 
@@ -31,7 +32,7 @@ def model():
     )
     result = helper.make_model(graph, ir_version=10, opset_imports=[helper.make_opsetid("", 24)])
     helper.set_model_props(
-        result, {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **MODEL_METADATA}
+        result, {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **V6_METADATA}
     )
     return result
 
@@ -49,8 +50,8 @@ def test_v6_contract_metadata_survives_preparation_and_executes(tmp_path):
     onnx.save(model(), path)
     prepared = onnx.load_model_from_string(prepare_model_o(str(path), 5))
     metadata = {entry.key: entry.value for entry in prepared.metadata_props}
-    assert metadata == {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **MODEL_METADATA}
-    assert MODEL_METADATA == {
+    assert metadata == {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **V6_METADATA}
+    assert V6_METADATA == {
         "ray_context_policy": "full_physical",
         "origin_sampling_policy": "max_spacing",
         "origin_hu_policy": "trilinear",

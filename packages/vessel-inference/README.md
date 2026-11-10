@@ -20,7 +20,7 @@ Models and patient data are supplied separately.
 ModelO uses exactly two ordered ray-feature channels, `hu_normalized` and
 `position`, within its seven input tensors. Exports must declare that ordered
 list as JSON in ONNX `feature_channels` metadata, and must declare the v6 sampling
-and planner contract listed in `model_o_inference.graph.MODEL_METADATA`. The runtime
+and planner contract listed in `ray_patch_inference.metadata.V6_METADATA`. The runtime
 validates names, shapes, dtypes and that metadata before session creation.
 
 Preparation implements the v6 training contract. Origins are placed at most 1 mm
