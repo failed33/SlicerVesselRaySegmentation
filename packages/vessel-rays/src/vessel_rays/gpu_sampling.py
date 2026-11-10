@@ -66,8 +66,6 @@ class GpuRawProfileSampler[Buffer]:
     trajectories outside that range. The caller closes ``device`` after the sampler.
     """
 
-    _kernel: GpuKernel
-
     def __init__(
         self,
         device: GpuDevice[Buffer],
@@ -88,7 +86,7 @@ class GpuRawProfileSampler[Buffer]:
         device.upload(self._volume, np.ascontiguousarray(volume, np.float32))
         # Ray-length-sized outputs and the kernel binding them, rebuilt per length.
         self._length = 0
-        self._buffers: dict[str, Buffer] = {}
+        self._binding: tuple[GpuKernel, dict[str, Buffer]] | None = None
         self._bound = ExitStack()
         self.info = SamplerInfo("slang", 1, device.shader_target, None, "caller_device")
 
@@ -100,13 +98,14 @@ class GpuRawProfileSampler[Buffer]:
         _validate_lattice(lattice, length, self._capacity)
         validate_position_range(lattice[:, :3], lattice[:, 3:], length, np.int32)
         started = time.perf_counter()
-        device, buffers, rays = self._device, self._bind(length, volume), len(lattice)
+        device, rays = self._device, len(lattice)
+        kernel, buffers = self._bind(length, volume)
         rows = np.zeros((self._capacity, 6), np.int32)
         rows[:rays] = lattice
         device.upload(buffers["lattice"], rows)
         device.upload(buffers["config"], np.array([*self._shape, rays, length], np.uint32))
         if rays:
-            self._kernel.dispatch(rays)
+            kernel.dispatch(rays)
         hu = device.read(buffers["hu"], np.float32).reshape(-1, length)[:rays]
         indices = device.read(buffers["voxel_indices"], np.int32).reshape(-1, length)[:rays]
         lengths = device.read(buffers["valid_lengths"], np.int32)[:rays]
@@ -118,11 +117,10 @@ class GpuRawProfileSampler[Buffer]:
             self._shape,
         )
 
-    def _bind(self, length: int, volume: Buffer) -> dict[str, Buffer]:
-        if length == self._length:
-            return self._buffers
-        self._bound.close()
-        self._length = 0
+    def _bind(self, length: int, volume: Buffer) -> tuple[GpuKernel, dict[str, Buffer]]:
+        if self._binding is not None and length == self._length:
+            return self._binding
+        self._unbind()
         device, capacity = self._device, self._capacity
         shapes = {
             "config": ((5,), np.uint32),
@@ -135,16 +133,23 @@ class GpuRawProfileSampler[Buffer]:
         for name, (shape, dtype) in shapes.items():
             buffers[name] = device.empty(shape, dtype)
             self._bound.callback(device.release, buffers[name])
-        self._kernel = device.kernel(self._shader, {**buffers, "volume_zyx": volume})
-        self._bound.callback(self._kernel.close)
-        self._length, self._buffers = length, buffers
-        return buffers
+        kernel = device.kernel(self._shader, {**buffers, "volume_zyx": volume})
+        self._bound.callback(kernel.close)
+        self._length, self._binding = length, (kernel, buffers)
+        return self._binding
+
+    def _unbind(self) -> None:
+        """Close the kernel and its buffers, then drop them: CUDA frees with the last reference."""
+        try:
+            self._bound.close()
+        finally:
+            self._binding = None
 
     def close(self) -> None:
         """Release the kernel, its buffers and the device CT; the device stays open."""
         if self._volume is not None:
             try:
-                self._bound.close()
+                self._unbind()
             finally:
                 self._device.release(self._volume)
                 self._volume = None

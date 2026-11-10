@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Mapping
 
 import numpy as np
@@ -70,6 +71,41 @@ class _Device:
         raise AssertionError("The sampler borrows its device")
 
 
+class _CudaDevice:
+    """Free tensors with their last reference, as ORT does on CUDA; ``release`` is a no-op."""
+
+    shader_target: ShaderTarget = "cuda"
+
+    def __init__(self) -> None:
+        self.tensors: list[weakref.ref[np.ndarray]] = []
+        self.peak = 0
+
+    def live(self) -> int:
+        return sum(tensor() is not None for tensor in self.tensors)
+
+    def empty(self, shape: tuple[int, ...], dtype: DTypeLike) -> np.ndarray:
+        tensor = np.zeros(shape, dtype)
+        self.tensors.append(weakref.ref(tensor))
+        self.peak = max(self.peak, self.live())
+        return tensor
+
+    def upload(self, target: np.ndarray, values: np.ndarray) -> None:
+        target[...] = values.reshape(target.shape)
+
+    def kernel(self, shader: Shader, buffers: Mapping[str, np.ndarray]) -> _Kernel:
+        return _Kernel(buffers)
+
+    def read(self, source: np.ndarray, dtype: DTypeLike) -> np.ndarray:
+        return source.view(dtype).reshape(-1).copy()
+
+    def release(self, buffer: np.ndarray) -> None: ...
+
+    def synchronize(self) -> None: ...
+
+    def close(self) -> None:
+        raise AssertionError("The sampler borrows its device")
+
+
 def _lattice(rows: int, rng: np.random.Generator) -> np.ndarray:
     origins = rng.uniform(-3, 12, (rows, 3))
     steps = rng.uniform(-0.6, 0.6, (rows, 3))
@@ -95,6 +131,19 @@ def test_chunks_match_the_cpu_reference_and_rebind_only_for_new_lengths():
     assert sum(upload.shape == volume.shape for upload in device.uploads) == 1
     with pytest.raises(RuntimeError, match="closed"):
         sampler.sample(_lattice(1, rng), 4)
+
+
+def test_unbinding_drops_tensors_before_rebinding_and_on_close():
+    rng = np.random.default_rng(3)
+    volume = rng.normal(40, 300, (6, 9, 11)).astype(np.float32)
+    device = _CudaDevice()
+    sampler = GpuRawProfileSampler(device, volume, 8, scale=FIXED_POINT_SCALE)
+    for length in (12, 30):
+        sampler.sample(_lattice(8, rng), length)
+    # The CT and one set of five outputs: the old set is freed before the new one exists.
+    assert device.peak == 6
+    sampler.close()
+    assert device.live() == 0
 
 
 def test_rejects_other_scales_and_int32_trajectory_overflow():
