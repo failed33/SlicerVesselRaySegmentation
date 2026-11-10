@@ -1,7 +1,7 @@
 """A rejected graph's error outlives device teardown without crashing (opt-in native).
 
-The model holds a string operator no GPU provider implements, and CPU fallback is
-disabled. Each case runs in a fresh process that keeps the error after closing the
+The model holds a string operator no GPU provider implements, and the default
+session policy refuses CPU fallback. Each case runs in a fresh process that keeps the error after closing the
 device (and unregistering the Dawn provider), then exits: releasing a native session
 held by that error would crash instead (exit 139).
 """
@@ -60,17 +60,14 @@ ort.unregister_execution_provider_library("rejection")
 """
 
 _CUDA = f"""
-import onnxruntime as ort
 from cuda_ort import initialize_cuda
 from cuda_ort.host import CudaHost
 from cuda_ort.session import create_cuda_session
 {_MODEL}
 initialize_cuda()
 host = CudaHost()
-options = ort.SessionOptions()
-options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
 try:
-    create_cuda_session(host, model, options)
+    create_cuda_session(host, model)
 except Exception as rejected:
     error = rejected
 host.close()
@@ -104,3 +101,4 @@ def test_cuda_rejection_survives_host_teardown(tmp_path: Path) -> None:
     process = _run(_CUDA, cwd=tmp_path)
     assert process.returncode == 0, process.stdout + process.stderr
     assert "ONNX Runtime rejected the CUDA session" in process.stdout
+    assert "fallback to CPU EP has been explicitly disabled" in process.stdout

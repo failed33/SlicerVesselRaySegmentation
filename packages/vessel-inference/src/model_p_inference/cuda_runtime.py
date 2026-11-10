@@ -10,40 +10,13 @@ import numpy as np
 import onnxruntime as ort
 from cuda_ort import initialize_cuda
 from cuda_ort.host import CudaHost
-from cuda_ort.session import PROVIDER, create_cuda_session
+from cuda_ort.session import PROVIDER, CudaSession
 from ray_patch_inference.inputs import PackedRayCase
 from ray_patch_inference.patch_execution import PatchBackend
 
 from .bundle import ModelPBundle
 from .request import ModelPRequest
 from .sessions import Tensor
-
-
-class CudaSession:
-    """One session and IO binding; runs queue on the host stream without synchronizing."""
-
-    def __init__(
-        self,
-        host: CudaHost,
-        model: bytes,
-        inputs: Mapping[str, Tensor[ort.OrtValue]],
-        outputs: Mapping[str, Tensor[ort.OrtValue]],
-    ) -> None:
-        self._session = create_cuda_session(host, model)
-        self._binding = self._session.io_binding()
-        for name, tensor in inputs.items():
-            self._binding.bind_ortvalue_input(name, tensor.buffer)
-        for name, tensor in outputs.items():
-            self._binding.bind_ortvalue_output(name, tensor.buffer)
-        self._options = ort.RunOptions()
-        self._options.add_run_config_entry("disable_synchronize_execution_providers", "1")
-
-    def submit(self) -> None:
-        self._session.run_with_iobinding(self._binding, self._options)
-
-    def close(self) -> None:
-        # Release ORT's arena with the last references.
-        del self._binding, self._session
 
 
 @dataclass(frozen=True)
@@ -66,7 +39,12 @@ class CudaSessions:
         inputs: Mapping[str, Tensor[ort.OrtValue]],
         outputs: Mapping[str, Tensor[ort.OrtValue]],
     ) -> CudaSession:
-        return CudaSession(self._host, model, inputs, outputs)
+        return CudaSession(
+            self._host,
+            model,
+            {name: tensor.buffer for name, tensor in inputs.items()},
+            {name: tensor.buffer for name, tensor in outputs.items()},
+        )
 
     def stage(self, tensor: Tensor[ort.OrtValue]) -> _Snapshot:
         snapshot = self._host.empty(tensor.shape, tensor.dtype)

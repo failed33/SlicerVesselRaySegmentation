@@ -36,7 +36,7 @@ def run(directory: Path) -> dict:
         resources.callback(builder.close)
         pipeline = CudaPatchInference(host, directory / "selected.onnx", case, device_volume)
         resources.callback(pipeline.close)
-        assignments = pipeline.native_session.get_provider_graph_assignment_info()
+        assignments = pipeline.session.native_session.get_provider_graph_assignment_info()
         cuda_nodes = sum(
             len(group.get_nodes())
             for group in assignments

@@ -569,9 +569,10 @@ python -m unittest discover -s tests/integration/runtime -p test_model_p_operato
 
 A session that ONNX Runtime rejects keeps its partially created native session alive
 in the exception's traceback; released after the Dawn host and provider library are
-gone, it crashed the process. `dawn_ort.GpuSession` and
-`cuda_ort.session.create_cuda_session` therefore raise plain `RuntimeError`s that
-hold no native object. `packages/vessel-gpu/tests/test_native_session_errors.py`
+gone, it crashed the process. `dawn_ort.GpuSession` and `cuda_ort.session`
+(`create_cuda_session`, `CudaSession.submit`) therefore raise plain `RuntimeError`s
+that hold no native object. Both refuse CPU fallback unless the caller's session
+options state a policy, so every node of a production graph runs on the device. `packages/vessel-gpu/tests/test_native_session_errors.py`
 keeps such an error past device teardown in a subprocess and requires a clean exit.
 
 `tests/integration/runtime/test_model_p_runtime.py` runs whole ModelP requests

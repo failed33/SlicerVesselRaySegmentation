@@ -290,9 +290,11 @@ def test_cuda_pipeline_close_drops_session_state_when_input_release_fails() -> N
     def fail():
         raise RuntimeError("synchronize failed")
 
-    state = {"binding": object(), "native_session": object(), "logits": object()}
+    closed = []
+    state = {"session": SimpleNamespace(close=lambda: closed.append(True)), "logits": object()}
     pipeline = object.__new__(CudaPatchInference)
     vars(pipeline).update(state, _inputs=SimpleNamespace(close=fail))
     with pytest.raises(RuntimeError, match="synchronize failed"):
         pipeline.close()
+    assert closed == [True]
     assert not vars(pipeline).keys() & {*state, "_inputs"}
