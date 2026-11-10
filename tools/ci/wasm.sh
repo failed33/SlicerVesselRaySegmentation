@@ -11,5 +11,6 @@ python tools/packaging/build_wasm.py --output build/wasm --jobs "$CMAKE_BUILD_PA
 
 # Build the shared Python wheels
 uv build packages/vessel-rays --out-dir build/backend/dist
+uv build packages/vessel-gpu --out-dir build/backend/dist
 uv build packages/vessel-inference --out-dir build/backend/dist
 

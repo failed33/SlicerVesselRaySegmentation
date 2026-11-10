@@ -135,7 +135,7 @@ acceptance:native:
         prefix: native-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key:
-        files: [packages/vessel-inference/native/pins.cmake]
+        files: [packages/vessel-gpu/native/pins.cmake]
         prefix: ccache-native-ubuntu2404-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/ccache/]
       when: always
@@ -164,12 +164,12 @@ acceptance:wasm:
         prefix: wasm-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key:
-        files: [packages/vessel-inference/native/pins.cmake, packages/vessel-inference/wasm/toolchain.json]
+        files: [packages/vessel-gpu/native/pins.cmake, packages/vessel-gpu/wasm/toolchain.json]
         prefix: ccache-wasm-ubuntu2404-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/ccache/, build/cache/emscripten/]
       when: always
     - key:
-        files: [packages/vessel-inference/native/pins.cmake]
+        files: [packages/vessel-gpu/native/pins.cmake]
         prefix: npm-wasm-node24-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/npm/]
   script:

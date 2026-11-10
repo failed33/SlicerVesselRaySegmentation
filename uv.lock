@@ -73,6 +73,7 @@ conflicts = [[
 members = [
     "monai-label-service",
     "slicer-vessel-ray-segmentation-dev",
+    "vessel-gpu",
     "vessel-inference",
     "vessel-rays",
 ]
@@ -3210,44 +3211,19 @@ wheels = [
 ]
 
 [[package]]
-name = "vessel-inference"
+name = "vessel-gpu"
 version = "0.1.0"
-source = { editable = "packages/vessel-inference" }
+source = { editable = "packages/vessel-gpu" }
 dependencies = [
     { name = "numpy" },
-    { name = "scipy" },
-    { name = "vessel-rays" },
 ]
 
 [package.optional-dependencies]
-arg = [
-    { name = "onnxruntime" },
-    { name = "scikit-image" },
-    { name = "simpleitk" },
-]
-arg-support = [
-    { name = "scikit-image" },
-    { name = "simpleitk" },
-]
 cuda = [
     { name = "cuda-bindings", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
 dawn = [
     { name = "onnxruntime" },
-]
-model-o = [
-    { name = "onnx" },
-    { name = "onnxruntime" },
-    { name = "pydantic" },
-    { name = "simpleitk" },
-]
-model-o-support = [
-    { name = "onnx" },
-    { name = "pydantic" },
-    { name = "simpleitk" },
-]
-schemas = [
-    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -3267,20 +3243,9 @@ test = [
 requires-dist = [
     { name = "cuda-bindings", marker = "(sys_platform == 'linux' and extra == 'cuda') or (sys_platform == 'win32' and extra == 'cuda')", specifier = ">=13,<14" },
     { name = "numpy", specifier = ">=1.26,<3" },
-    { name = "onnx", marker = "extra == 'model-o-support'", specifier = ">=1.23,<2" },
-    { name = "onnxruntime", marker = "extra == 'arg'", specifier = "==1.30.0" },
     { name = "onnxruntime", marker = "extra == 'dawn'", specifier = "==1.30.0" },
-    { name = "pydantic", marker = "extra == 'schemas'", specifier = ">=2.13,<3" },
-    { name = "scikit-image", marker = "extra == 'arg-support'", specifier = ">=0.26,<1" },
-    { name = "scipy", specifier = ">=1.13,<2" },
-    { name = "simpleitk", marker = "extra == 'arg-support'", specifier = ">=2.5,<3" },
-    { name = "simpleitk", marker = "extra == 'model-o-support'", specifier = ">=2.5,<3" },
-    { name = "vessel-inference", extras = ["arg-support"], marker = "extra == 'arg'" },
-    { name = "vessel-inference", extras = ["dawn", "model-o-support"], marker = "extra == 'model-o'" },
-    { name = "vessel-inference", extras = ["schemas"], marker = "extra == 'model-o-support'" },
-    { name = "vessel-rays", editable = "packages/vessel-rays" },
 ]
-provides-extras = ["dawn", "arg-support", "arg", "model-o-support", "model-o", "schemas", "cuda"]
+provides-extras = ["dawn", "cuda"]
 
 [package.metadata.requires-dev]
 native = [
@@ -3289,6 +3254,82 @@ native = [
     { name = "jinja2", specifier = "==3.1.6" },
     { name = "libclang", specifier = "==18.1.1" },
 ]
+test = [
+    { name = "onnx", specifier = ">=1.23,<2" },
+    { name = "onnxruntime", specifier = "==1.30.0" },
+    { name = "pytest", specifier = ">=8" },
+]
+
+[[package]]
+name = "vessel-inference"
+version = "0.1.0"
+source = { editable = "packages/vessel-inference" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "vessel-gpu" },
+    { name = "vessel-rays" },
+]
+
+[package.optional-dependencies]
+arg = [
+    { name = "onnxruntime" },
+    { name = "scikit-image" },
+    { name = "simpleitk" },
+]
+arg-support = [
+    { name = "scikit-image" },
+    { name = "simpleitk" },
+]
+cuda = [
+    { name = "vessel-gpu", extra = ["cuda"] },
+]
+dawn = [
+    { name = "vessel-gpu", extra = ["dawn"], marker = "extra == 'extra-16-vessel-inference-dawn' or (extra == 'extra-16-vessel-inference-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-16-vessel-inference-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-16-vessel-inference-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-16-vessel-inference-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-16-vessel-inference-test' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-16-vessel-inference-test' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-arg-webgpu') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-dev') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-model-o') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
+]
+model-o = [
+    { name = "onnx" },
+    { name = "pydantic" },
+    { name = "simpleitk" },
+    { name = "vessel-gpu", extra = ["dawn"], marker = "extra == 'extra-16-vessel-inference-model-o' or (extra == 'extra-16-vessel-inference-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-16-vessel-inference-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-16-vessel-inference-dawn' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-16-vessel-inference-dawn' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-16-vessel-inference-test' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-16-vessel-inference-test' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-arg-webgpu') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-dev') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-model-o') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
+]
+model-o-support = [
+    { name = "onnx" },
+    { name = "pydantic" },
+    { name = "simpleitk" },
+]
+schemas = [
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+test = [
+    { name = "onnx" },
+    { name = "onnxruntime" },
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26,<3" },
+    { name = "onnx", marker = "extra == 'model-o-support'", specifier = ">=1.23,<2" },
+    { name = "onnxruntime", marker = "extra == 'arg'", specifier = "==1.30.0" },
+    { name = "pydantic", marker = "extra == 'schemas'", specifier = ">=2.13,<3" },
+    { name = "scikit-image", marker = "extra == 'arg-support'", specifier = ">=0.26,<1" },
+    { name = "scipy", specifier = ">=1.13,<2" },
+    { name = "simpleitk", marker = "extra == 'arg-support'", specifier = ">=2.5,<3" },
+    { name = "simpleitk", marker = "extra == 'model-o-support'", specifier = ">=2.5,<3" },
+    { name = "vessel-gpu", editable = "packages/vessel-gpu" },
+    { name = "vessel-gpu", extras = ["cuda"], marker = "extra == 'cuda'", editable = "packages/vessel-gpu" },
+    { name = "vessel-gpu", extras = ["dawn"], marker = "extra == 'dawn'", editable = "packages/vessel-gpu" },
+    { name = "vessel-inference", extras = ["arg-support"], marker = "extra == 'arg'" },
+    { name = "vessel-inference", extras = ["dawn", "model-o-support"], marker = "extra == 'model-o'" },
+    { name = "vessel-inference", extras = ["schemas"], marker = "extra == 'model-o-support'" },
+    { name = "vessel-rays", editable = "packages/vessel-rays" },
+]
+provides-extras = ["dawn", "arg-support", "arg", "model-o-support", "model-o", "schemas", "cuda"]
+
+[package.metadata.requires-dev]
 test = [
     { name = "onnx", specifier = ">=1.23,<2" },
     { name = "onnxruntime", specifier = "==1.30.0" },

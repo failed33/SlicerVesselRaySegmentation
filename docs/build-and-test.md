@@ -162,7 +162,7 @@ after selecting the extension revision it should use.
 and formatting. The root virtual development project is the uv workspace root.
 It pins Pyrefly 0.55.0 and Ruff 0.15.6 and holds their only configuration; it is
 not an installable extension or runtime dependency. `uv sync` installs only these
-tools. The workspace environment adds `vessel-rays`, `vessel-inference` and the
+tools. The workspace environment adds `vessel-rays`, `vessel-gpu`, `vessel-inference` and the
 MONAI service as editable installs from the one lockfile:
 
 ```sh
@@ -172,7 +172,7 @@ uv run --frozen ruff format --check .
 uv sync --frozen --all-packages --all-extras --group native --group test
 uv run --frozen pyrefly check
 uv run --frozen lint-imports
-.venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-inference/tests
+.venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-gpu/tests packages/vessel-inference/tests
 .venv/bin/python -m pytest -q deployment/monai/tests
 ```
 
@@ -181,7 +181,9 @@ packaging/publication tools and infrastructure/integration tests. It explicitly
 permits missing host modules supplied by Slicer, SlicerVMTK and Pyodide; real
 application tests still validate those APIs. The root `pyproject.toml` declares
 the service's CUDA groups in conflict with every CPU ONNX Runtime extra and group
-of the service and `vessel-inference`, so they are excluded from this environment
+of the service and `vessel-inference`. uv carries them to `vessel-gpu[dawn]`, which
+those extras select, so `vessel-gpu` needs no entries of its own. The CUDA groups are
+excluded from this environment
 and selected only with `--package monai-label-service --group ...`.
 No type-error categories are disabled to pass these gates. Import Linter contracts
 in the root `pyproject.toml` layer the distributions (`vessel_rays` below the GPU
@@ -330,12 +332,15 @@ Build a desktop package after compiling and bundling native assets:
 
 ```sh
 uv build packages/vessel-rays --out-dir build/backend/dist
+uv build packages/vessel-gpu --out-dir build/backend/dist
 uv build packages/vessel-inference --out-dir build/backend/dist
 python tools/packaging/bundle_desktop.py --native-archive build/backend/native/dawn-ort-linux-x86_64.zip \
   --wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl \
+  --wheel build/backend/dist/vessel_gpu-0.1.0-py3-none-any.whl \
   --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
 python tools/packaging/build_scripted.py --slicer-version 5.10 \
   --inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl \
+  --inference-wheel build/backend/dist/vessel_gpu-0.1.0-py3-none-any.whl \
   --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl \
   --desktop-runtime build/desktop-runtime/desktop-linux-x86_64 --output build/desktop-package
 build/desktop-runtime/desktop-linux-x86_64/python/bin/python3 tests/integration/runtime/fixtures.py --output build/runtime-fixtures
@@ -346,8 +351,8 @@ Software-only hosts also need `VRS_RUNTIME_ALLOW_SOFTWARE=1` and
 `ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER=1`. Select the native archive and bundle
 directory for the current platform; use the downloaded Slicer's reported version.
 
-For browser acceptance, build the [WASM component](../packages/vessel-inference/wasm/README.md),
-then add both `--inference-wheel` arguments and `--wasm-runtime build/wasm/dist`
+For browser acceptance, build the [WASM component](../packages/vessel-gpu/wasm/README.md),
+then add the three `--inference-wheel` arguments and `--wasm-runtime build/wasm/dist`
 to the scripted packaging command above.
 After creating the SlicerWeb wheel and building its web app, invoke:
 

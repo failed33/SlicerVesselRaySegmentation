@@ -27,7 +27,7 @@ _FORBIDDEN = (
 
 
 def check_numerical_profile(application: Path) -> dict[str, object]:
-    # dawn_ort ships in the same wheel but must not load in the numerical profile.
+    # dawn_ort ships in vessel-gpu, a dependency, but must not load in the numerical profile.
     unexpected = [
         name
         for name in _FORBIDDEN
@@ -71,7 +71,7 @@ def check_numerical_profile(application: Path) -> dict[str, object]:
         "profile": "numerical",
         "versions": {
             name: importlib.metadata.version(name)
-            for name in ("vessel-rays", "vessel-inference", "numpy", "scipy")
+            for name in ("vessel-rays", "vessel-gpu", "vessel-inference", "numpy", "scipy")
         },
         "source_imports": False,
         "module_paths": locations,

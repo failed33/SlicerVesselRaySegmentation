@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-INFERENCE = ROOT / "packages/vessel-inference"
+GPU_PACKAGE = ROOT / "packages/vessel-gpu"
 ORT_URL = "https://github.com/microsoft/onnxruntime.git"
 DAWN_URL = "https://github.com/google/dawn.git"
 WASM_NAME = "ort-wasm-simd-threaded.asyncify"
@@ -35,8 +35,8 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def read_pins(inference: Path = INFERENCE) -> dict[str, str]:
-    text = (inference / "native/pins.cmake").read_text()
+def read_pins(gpu: Path = GPU_PACKAGE) -> dict[str, str]:
+    text = (gpu / "native/pins.cmake").read_text()
     pins = {}
     for key in ("ORT_COMMIT", "DAWN_COMMIT"):
         matches = re.findall(rf"^set\({key} ([0-9a-f]{{40}})\)$", text, re.MULTILINE)
@@ -46,22 +46,22 @@ def read_pins(inference: Path = INFERENCE) -> dict[str, str]:
     return pins
 
 
-def patch_paths(inference: Path = INFERENCE) -> tuple[Path, ...]:
+def patch_paths(gpu: Path = GPU_PACKAGE) -> tuple[Path, ...]:
     return (
-        inference / "native/patches/pr32688-runtime.patch",
-        inference / "native/patches/wgsl-optional-variable-prerequisite.patch",
-        inference / "wasm/ort-webgpu-esm.patch",
+        gpu / "native/patches/pr32688-runtime.patch",
+        gpu / "native/patches/wgsl-optional-variable-prerequisite.patch",
+        gpu / "wasm/ort-webgpu-esm.patch",
     )
 
 
-def source_identity(inference: Path = INFERENCE) -> dict[str, object]:
-    toolchain = json.loads((inference / "wasm/toolchain.json").read_text())
+def source_identity(gpu: Path = GPU_PACKAGE) -> dict[str, object]:
+    toolchain = json.loads((gpu / "wasm/toolchain.json").read_text())
     return {
-        **read_pins(inference),
+        **read_pins(gpu),
         **toolchain,
         "patches": [
-            {"path": str(path.relative_to(inference)), "sha256": sha256(path)}
-            for path in patch_paths(inference)
+            {"path": str(path.relative_to(gpu)), "sha256": sha256(path)}
+            for path in patch_paths(gpu)
         ],
     }
 
@@ -153,7 +153,7 @@ def apply_patches(source: Path, output: Path, pins: dict[str, str]) -> None:
             f"-DWGSL_PATCH={wgsl}",
             f"-DPATCH_STATE_FILE={output / 'patch-state.txt'}",
             "-P",
-            str(INFERENCE / "native/apply_patches.cmake"),
+            str(GPU_PACKAGE / "native/apply_patches.cmake"),
         ],
         ROOT,
         output,

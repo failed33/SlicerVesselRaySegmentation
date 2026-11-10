@@ -6,6 +6,8 @@ RUN pip install --no-cache-dir uv==0.12.23
 COPY pyproject.toml uv.lock ./
 COPY packages/vessel-rays/pyproject.toml packages/vessel-rays/README.md packages/vessel-rays/LICENSE.txt packages/vessel-rays/
 COPY packages/vessel-rays/src packages/vessel-rays/src
+COPY packages/vessel-gpu/pyproject.toml packages/vessel-gpu/README.md packages/vessel-gpu/LICENSE.txt packages/vessel-gpu/
+COPY packages/vessel-gpu/src packages/vessel-gpu/src
 COPY packages/vessel-inference/pyproject.toml packages/vessel-inference/README.md packages/vessel-inference/LICENSE.txt packages/vessel-inference/
 COPY packages/vessel-inference/src packages/vessel-inference/src
 COPY deployment/monai/pyproject.toml deployment/monai/README.md deployment/monai/LICENSE.txt deployment/monai/
@@ -68,7 +70,7 @@ ENV PATH=/opt/tools/bin:$PATH LD_LIBRARY_PATH=/opt/rocm/lib
 FROM arg-rocm-runtime AS arg_migraphx_plugin
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git ninja-build patchelf pkg-config migraphx-dev=2.14.0.70101-38~24.04 && rm -rf /var/lib/apt/lists/*
 RUN /opt/tools/bin/pip install --no-cache-dir cmake==4.2.3
-COPY packages/vessel-inference/native/migraphx /opt/migraphx-build
+COPY packages/vessel-gpu/native/migraphx /opt/migraphx-build
 RUN bash /opt/migraphx-build/build.sh /output/wheels /opt/rocm
 
 FROM arg-rocm-runtime AS arg_migraphx

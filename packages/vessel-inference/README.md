@@ -1,7 +1,8 @@
 # Vessel inference
 
 `vessel-inference` supplies shared ARG and ModelO inference. The base wheel
-depends only on [`vessel-rays`](../vessel-rays/README.md), NumPy and SciPy and is
+depends only on [`vessel-rays`](../vessel-rays/README.md),
+[`vessel-gpu`](../vessel-gpu/README.md) (without its native extras), NumPy and SciPy and is
 tested on Python 3.12 and 3.14. Optional extras select `arg`, `model-o`, `schemas`,
 `dawn` or `cuda`. Native inference and the MONAI Label environment
 use Python 3.12 and ONNX Runtime 1.30.0.
@@ -71,35 +72,11 @@ The default `uv build` builds the wheel from the source distribution. Package
 acceptance also installs the wheel into a fresh environment and checks its WGSL
 resources. This catches missing files that source-tree tests cannot detect.
 
-## Native assets
+## GPU hosts
 
-The Python wheel contains no native libraries. Build the separate matched asset
-set using CMake 3.28+, Ninja and a C++20 compiler:
-
-```sh
-uv sync --frozen --package vessel-inference --group native --group test
-cmake -S packages/vessel-inference/native -B build/native -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DPython3_EXECUTABLE="$PWD/.venv/bin/python" \
-  -DCMAKE_INSTALL_PREFIX="$PWD/build/native/assets"
-cmake --build build/native --parallel 2
-cmake --install build/native
-python tools/packaging/bundle_native.py --build build/native --output build/backend/native
-```
-
-`native/pins.cmake` fixes the Dawn and ORT source identities. The build verifies
-Dawn headers against the provider's generated headers and applies the required
-ConvTranspose3D patches. The bundle contains the host bridge, provider, generated
-`webgpu.py`, upstream notices, platform identity and SHA-256 inventory. Distribute
-these files together. ModelO's `--assets` option accepts the extracted
-bundle directory. Do not mix this provider with another ORT version.
-
-The build selects Metal on macOS, Vulkan on Linux and D3D12 on Windows. Linux
-builds Dawn from source on both architectures. macOS and Windows use pinned
-upstream archives. Configured targets are not a claim of hardware acceptance. Public CI
-currently compiles Linux x86-64 and checks the bundle on Mesa software Vulkan.
-Physical GPU regression tests require `DAWN_ORT_NATIVE_ASSETS` and explicitly
-reject software and Null adapters.
+Dawn and CUDA execution use the device hosts and native asset build of
+[`vessel-gpu`](../vessel-gpu/README.md). The `dawn` and `cuda` extras select its
+matching extras.
 
 ## CUDA ModelO
 
@@ -119,13 +96,13 @@ The shader builder regenerates CUDA, its reflection and matching upstream prelud
 alongside WGSL. `compile_shaders.py --check` checks both targets. Generated CUDA
 and its prelude carry SHA-256 checks and the upstream Slang license in the wheel.
 
-The desktop packager combines the native asset ZIP, shared Python wheel, a private
+The desktop packager combines the native asset ZIP, shared Python wheels, a private
 CPython installation and locked `arg`/`model-o` dependencies. It does not install
 packages into Slicer's interpreter. The host acceptance launches this packaged
 worker and verifies dependency origins after relocation.
 
 SlicerWeb uses the same numerical Python code in Pyodide. A separate
-[WASM build](wasm/README.md) compiles the patched ORT C++ WebGPU provider and its
+[WASM build](../vessel-gpu/wasm/README.md) compiles the patched ORT C++ WebGPU provider and its
 matching JavaScript bindings. The browser supplies WebGPU; desktop Dawn libraries
 are not loaded there. Slang supplies the ray shader; WGSL and reflection are
 generated package resources. See the canonical [build and validation guide](../../docs/build-and-test.md)

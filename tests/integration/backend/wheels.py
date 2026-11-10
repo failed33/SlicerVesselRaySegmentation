@@ -295,7 +295,13 @@ def main() -> None:
             "packages": locations,
             "versions": {
                 name: importlib.metadata.version(name)
-                for name in ("vessel-inference", "monai-label-service", "onnxruntime", "monailabel")
+                for name in (
+                    "vessel-gpu",
+                    "vessel-inference",
+                    "monai-label-service",
+                    "onnxruntime",
+                    "monailabel",
+                )
             },
             "http": checks,
             "worker_container": worker,

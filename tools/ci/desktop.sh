@@ -24,7 +24,7 @@ if [[ "$mode" == runtime ]]; then
   mkdir -p build/runtime
   tar -xzf build/desktop-runtime.tar.gz -C build/runtime
   build/runtime/python/bin/python3 tests/integration/runtime/fixtures.py --output build/runtime-fixtures
-  package_args+=(--inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --desktop-runtime build/runtime)
+  package_args+=(--inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_gpu-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --desktop-runtime build/runtime)
 elif [[ "$mode" != scripted ]]; then
   echo "Unknown desktop acceptance mode: $mode" >&2; exit 2
 fi

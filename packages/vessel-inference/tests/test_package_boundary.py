@@ -34,17 +34,6 @@ def _absolute_imports(path: Path) -> list[str]:
     return imports
 
 
-def test_core_imports_only_standard_library_and_runtime_dependencies():
-    allowed = sys.stdlib_module_names | {"numpy", "onnxruntime"}
-    violations = [
-        (path.name, name)
-        for path in (_SOURCE / "dawn_ort").glob("*.py")
-        for name in _absolute_imports(path)
-        if name.split(".")[0] not in allowed
-    ]
-    assert not violations, violations
-
-
 def test_numerical_modules_import_only_standard_library_numpy_and_scipy():
     allowed = sys.stdlib_module_names | {"numpy", "scipy", "vessel_rays"}
     violations = [
@@ -118,11 +107,7 @@ def test_model_runtime_has_no_source_checkout_or_serving_dependencies():
     forbidden = {"VesselPathTracerLib", "VesselBranchSplitterLib", "monai_service", "examples"}
     violations = [
         (str(path.relative_to(_SOURCE)), name)
-        for package in (
-            "arg_inference",
-            "model_o_inference",
-            "cuda_ort",
-        )
+        for package in ("arg_inference", "model_o_inference")
         for path in (_SOURCE / package).rglob("*.py")
         for name in _absolute_imports(path)
         if name.split(".")[0] in forbidden

@@ -61,6 +61,7 @@ python-version = "3.12"
 python-interpreter-path = ".venv/bin/python"
 search-path = [
     "packages/vessel-rays/src",
+    "packages/vessel-gpu/src",
     "packages/vessel-inference/src",
     "deployment/monai",
     "VesselRaySegmentation",
