@@ -1,4 +1,12 @@
-"""Named ONNX input/output bindings backed by caller-owned Dawn buffers."""
+"""Named ONNX input/output bindings backed by caller-owned Dawn buffers.
+
+Releasing a native session after its Dawn device or provider library is gone
+crashes the process, and an ORT exception's traceback keeps the failed session and
+the frames' session options alive. Session creation and submission therefore
+report ORT failures as plain ``RuntimeError``s raised from frames that hold only
+the caller's arguments: the original exception and the native objects it retains
+are released before the error leaves this module, while the device still exists.
+"""
 
 from __future__ import annotations
 
@@ -18,7 +26,8 @@ class GpuSession:
     """One ONNX session and reusable binding, with completion before release.
 
     Initialization completes uploads/prepacking before caller shaders can run.
-    Submissions and consumers use the host's ordered queue.
+    Submissions and consumers use the host's ordered queue. ORT failures raise
+    ``RuntimeError``s that callers may keep past device teardown.
     """
 
     def __init__(
@@ -42,26 +51,15 @@ class GpuSession:
         if managed.intersection(settings):
             raise ValueError("Device, lifetime and queue policy are managed by the runtime")
         self.host = host
-        if options is None:
-            options = ort.SessionOptions()
-            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-        # Honor explicit caller policy; GPU-only remains the default.
-        try:
-            options.get_session_config_entry("session.disable_cpu_ep_fallback")
-        except RuntimeError:
-            options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-        # The pinned native provider can return only bias after GPU weight
-        # prepacking. Keep original initializers alive and use its direct path.
-        options.add_session_config_entry("session.disable_prepacking", "1")
-        self._session: ort.InferenceSession | None = create_session(
-            host,
-            str(model) if isinstance(model, Path) else model,
-            options=options,
-            **settings,
-        )
+        self._session: ort.InferenceSession | None = _create(host, model, options, settings)
         # ORT initialization queues initializer uploads and weight prepacking.
         # Finish this phase before exposing the shared device to caller kernels.
-        host.synchronize()
+        try:
+            host.synchronize()
+        except BaseException:
+            # Release the native session while its device exists; the error retains self.
+            self._session = None
+            raise
         self._binding = None
         self._outputs: Mapping[str, DeviceTensor] = MappingProxyType({})
         self._resources = ExitStack()
@@ -116,8 +114,13 @@ class GpuSession:
             raise RuntimeError("GPU binding has been closed or has not been created")
         for output in self._outputs.values():
             output.validate(self.host)
-        run(self.native_session, self._binding)
-        return self._outputs
+        try:
+            run(self.native_session, self._binding)
+        except Exception as error:
+            failure = f"{type(error).__name__}: {error}"
+        else:
+            return self._outputs
+        raise RuntimeError(f"ONNX Runtime run failed: {failure}")
 
     def close(self) -> None:
         if self._session is not None:
@@ -126,3 +129,36 @@ class GpuSession:
             self._binding = self._session = None
             self._outputs = MappingProxyType({})
             self.host.raise_errors()
+
+
+def _create(
+    host: DawnHost,
+    model: bytes | str | Path,
+    options: ort.SessionOptions | None,
+    provider_options: dict[str, str],
+) -> ort.InferenceSession:
+    try:
+        return create_session(
+            host,
+            str(model) if isinstance(model, Path) else model,
+            options=_gpu_options(options),
+            **provider_options,
+        )
+    except Exception as error:
+        failure = f"{type(error).__name__}: {error}"
+    raise RuntimeError(f"ONNX Runtime rejected the session: {failure}")
+
+
+def _gpu_options(options: ort.SessionOptions | None) -> ort.SessionOptions:
+    """Apply the GPU session policy, honoring an explicit CPU fallback choice."""
+    if options is None:
+        options = ort.SessionOptions()
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+    try:
+        options.get_session_config_entry("session.disable_cpu_ep_fallback")
+    except RuntimeError:
+        options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
+    # The pinned native provider can return only bias after GPU weight
+    # prepacking. Keep original initializers alive and use its direct path.
+    options.add_session_config_entry("session.disable_prepacking", "1")
+    return options

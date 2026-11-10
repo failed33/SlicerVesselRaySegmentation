@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import re
 import sys
-import traceback
 import unittest
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
@@ -25,10 +24,10 @@ import onnx
 import onnxruntime as ort
 from cuda_ort import cuda_device_available, initialize_cuda
 from cuda_ort.host import CudaHost
+from cuda_ort.session import create_cuda_session
 from dawn_ort import DawnHost, DeviceTensor, GpuSession
 from dawn_ort.host import Buffer
 from dawn_ort.platforms import platform_config
-from model_o_inference.cuda_runtime import create_cuda_session
 from model_o_inference.graph import DAWN_PROVIDER_OPTIONS
 from numpy.typing import ArrayLike
 from onnx import TensorProto, helper, numpy_helper
@@ -317,13 +316,17 @@ def expected_outputs(pattern: Pattern) -> dict[str, np.ndarray]:
     return dict(zip(names, reference, strict=True))
 
 
-def _assert_device_only(session: ort.InferenceSession, provider: str) -> None:
-    elsewhere = sorted(
+def _nodes_elsewhere(session: ort.InferenceSession, provider: str) -> list[tuple[str, str]]:
+    return sorted(
         (group.ep_name, node.op_type)
         for group in session.get_provider_graph_assignment_info()
         if group.ep_name != provider
         for node in group.get_nodes()
     )
+
+
+def _require_device_only(elsewhere: list[tuple[str, str]], provider: str) -> None:
+    """Fail from a frame without native sessions, so the error may outlive the device."""
     if elsewhere:
         raise AssertionError(f"Nodes outside {provider}: {elsewhere}")
 
@@ -364,13 +367,14 @@ def _run_dawn(
             host.upload(buffer, inputs[name])
         try:
             session = _dawn_session(host, model, cpu_fallback=False)
-        except Exception:
+        except RuntimeError:
             # Name the nodes the provider leaves to the CPU.
             with closing(_dawn_session(host, model, cpu_fallback=True)) as diagnosis:
-                _assert_device_only(diagnosis.native_session, _WEBGPU)
+                elsewhere = _nodes_elsewhere(diagnosis.native_session, _WEBGPU)
+            _require_device_only(elsewhere, _WEBGPU)
             raise
         owned.callback(session.close)
-        _assert_device_only(session.native_session, _WEBGPU)
+        _require_device_only(_nodes_elsewhere(session.native_session, _WEBGPU), _WEBGPU)
         session.bind(tensors(sources, inputs), outputs=tensors(targets, expected))
         session.submit()
         return {
@@ -389,33 +393,13 @@ def _run_cuda(
 
     try:
         session = open_session(cpu_fallback=False)
-    except Exception:
+    except RuntimeError:
         # Name the nodes the provider leaves to the CPU.
-        _assert_device_only(open_session(cpu_fallback=True), _CUDA)
+        _require_device_only(_nodes_elsewhere(open_session(cpu_fallback=True), _CUDA), _CUDA)
         raise
-    _assert_device_only(session, _CUDA)
+    _require_device_only(_nodes_elsewhere(session, _CUDA), _CUDA)
     outputs = cast(list[np.ndarray], session.run(list(expected), dict(inputs)))
     return dict(zip(expected, outputs, strict=True))
-
-
-def _released(run: Runner) -> Runner:
-    """Release a failed run's ORT objects while their device and provider still exist.
-
-    Releasing them from a retained traceback, including a rejected session's in the
-    exception context, after the host or provider library is gone crashes the process.
-    """
-
-    def checked(model: bytes, inputs: Arrays, expected: Arrays) -> dict[str, np.ndarray]:
-        try:
-            return run(model, inputs, expected)
-        except Exception as error:
-            failure: BaseException | None = error
-            while failure is not None:
-                traceback.clear_frames(failure.__traceback__)
-                failure = failure.__context__
-            raise
-
-    return checked
 
 
 @contextmanager
@@ -427,7 +411,7 @@ def dawn_runner(assets: Path) -> Iterator[Runner]:
         resources.callback(ort.unregister_execution_provider_library, "model_p_operators")
         host = DawnHost(assets / "webgpu.py")
         resources.callback(host.close)
-        yield _released(partial(_run_dawn, host))
+        yield partial(_run_dawn, host)
 
 
 @contextmanager
@@ -435,7 +419,7 @@ def cuda_runner() -> Iterator[Runner]:
     """Run patterns with the production CUDA session policy on the host's stream."""
     initialize_cuda()
     with closing(CudaHost()) as host:
-        yield _released(partial(_run_cuda, host))
+        yield partial(_run_cuda, host)
 
 
 def assert_matches(actual: Arrays, expected: Arrays) -> None:

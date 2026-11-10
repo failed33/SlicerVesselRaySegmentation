@@ -12,6 +12,7 @@ import numpy as np
 import onnxruntime as ort
 from cuda_ort import initialize_cuda
 from cuda_ort.host import CudaHost
+from cuda_ort.session import PROVIDER, create_cuda_session
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.cuda_inputs import CudaPatchInputs
 from ray_patch_inference.inputs import PackedRayCase
@@ -20,8 +21,6 @@ from ray_patch_inference.stitching import mask_from_logits
 
 from .constants import OUTPUT_NAME, OUTPUT_SHAPE
 from .graph import prepare_model_o
-
-_PROVIDER = "CUDAExecutionProvider"
 
 
 @dataclass(frozen=True)
@@ -33,39 +32,6 @@ class _PendingPatch:
 
     def close(self) -> None:
         """ORT frees the snapshot with its last reference."""
-
-
-def create_cuda_session(
-    host: CudaHost, model: bytes, options: ort.SessionOptions | None = None
-) -> ort.InferenceSession:
-    """Open ``model`` on the host's stream; ``options`` may carry extra config entries."""
-    if options is None:
-        options = ort.SessionOptions()
-    options.intra_op_num_threads = 1
-    options.inter_op_num_threads = 1
-    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-    options.add_session_config_entry("session.disable_prepacking", "1")
-    options.add_session_config_entry("session.record_ep_graph_assignment_info", "1")
-    session = ort.InferenceSession(
-        model,
-        sess_options=options,
-        providers=[
-            (
-                _PROVIDER,
-                {
-                    "device_id": "0",
-                    "use_tf32": "0",
-                    "user_compute_stream": str(int(host.stream)),
-                    "arena_extend_strategy": "kSameAsRequested",
-                    "cudnn_conv_algo_search": "HEURISTIC",
-                },
-            )
-        ],
-    )
-    session.disable_fallback()
-    if _PROVIDER not in session.get_providers():
-        raise RuntimeError("CUDA session did not initialize CUDAExecutionProvider")
-    return session
 
 
 class CudaPatchInference:
@@ -119,4 +85,4 @@ def open_cuda(model_path: Path, volume: np.ndarray) -> Iterator[PatchBackend[Pac
         host.upload(ct, volume)
         host.synchronize()
         open_pipeline = partial(CudaPatchInference, host, model_path, volume=ct)
-        yield PatchBackend("cuda", _PROVIDER, open_pipeline)
+        yield PatchBackend("cuda", PROVIDER, open_pipeline)
