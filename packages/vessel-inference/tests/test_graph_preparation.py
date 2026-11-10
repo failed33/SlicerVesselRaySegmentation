@@ -76,7 +76,12 @@ def test_lowered_conv_transpose_equals_cpu_conv_transpose(data_shape, kernel, dt
     expected = run(model.SerializeToString(), data)
     actual = run(prepared, data)
     assert actual.dtype == expected.dtype and actual.shape == expected.shape
-    np.testing.assert_array_equal(actual, expected)
+    if dtype is np.float32:
+        np.testing.assert_array_equal(actual, expected)
+    else:
+        # Half-precision kernels accumulate in a provider-specific order.
+        tolerance = 8 * np.spacing(np.abs(expected).max())
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=tolerance)
 
 
 def test_shared_weights_remain_for_their_other_users():

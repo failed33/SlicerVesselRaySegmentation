@@ -106,8 +106,9 @@ def native_provider_options(
         "validationMode": "full",
     }
     if device_owner == "host":
-        if dtype is np.float16:
-            assert host.w.wgpuDeviceHasFeature(host.device, host.w.WGPUFeatureName_ShaderF16)
+        has_f16 = host.w.wgpuDeviceHasFeature(host.device, host.w.WGPUFeatureName_ShaderF16)
+        if dtype is np.float16 and not has_f16:
+            pytest.skip("The adapter has no shader-f16 feature")
         options.update(
             deviceId=str(host.context_id),
             webgpuInstance=str(address(host.instance)),
