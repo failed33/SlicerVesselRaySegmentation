@@ -8,7 +8,7 @@ from functools import cache
 import numpy as np
 
 from .constants import FEATURE_COUNT, PATCH_SIZE, RAY_LENGTH
-from .shaders import load_shader
+from .shaders import patch_shader
 
 
 @dataclass(frozen=True)
@@ -25,9 +25,7 @@ class OutputSpec:
 @cache
 def config_dtype() -> np.dtype:
     """Support the scalar config ABI, rejecting implicit padding/layout changes."""
-    parameter = next(
-        p for p in load_shader("patch_inputs").metadata["parameters"] if p["name"] == "config"
-    )
+    parameter = next(p for p in patch_shader().metadata["parameters"] if p["name"] == "config")
     fields = parameter["type"]["resultType"]["fields"]
     scalar_types = {"uint32": np.uint32, "int32": np.int32, "float32": np.float32}
     for index, field in enumerate(fields):

@@ -9,11 +9,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from cuda_ort.host import checked
+from vessel_rays.shaders import Shader
 
 from .constants import PATCH_SIZE
 from .inputs import PackedRayCase, RayCase
 from .shader_contract import config_dtype, config_record, output_specs
-from .shaders import Shader, load_shader
+from .shaders import patch_shader
 
 if TYPE_CHECKING:
     import onnxruntime as ort
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 @cache
 def _compile_cubin(capability: str) -> bytes:
     """NVRTC compiles generated CUDA; Slang is only needed during packaging."""
-    shader = load_shader("patch_inputs", "cuda")
+    shader = patch_shader("cuda")
     nvrtc = import_module("cuda.bindings.nvrtc")
     prelude = Path(__file__).with_name("webgpu") / "generated/slang-cuda-prelude.h"
     program = checked(
@@ -80,7 +81,7 @@ class CudaPatchInputs:
 
     def __init__(self, host: CudaHost, case: RayCase | PackedRayCase, volume: ort.OrtValue) -> None:
         self.host = host
-        self._shader = load_shader("patch_inputs", "cuda")
+        self._shader = patch_shader("cuda")
         self.gpu_inputs = {
             spec.name: host.empty(spec.shape, spec.dtype) for spec in output_specs(case.n_rays)
         }

@@ -15,7 +15,7 @@ from dawn_ort.host import Buffer, DawnHost
 from .constants import PATCH_SIZE
 from .inputs import PackedRayCase, RayCase
 from .shader_contract import config_dtype, config_record, output_specs
-from .shaders import load_shader
+from .shaders import patch_shader
 
 
 class DawnPatchInputs:
@@ -32,7 +32,7 @@ class DawnPatchInputs:
         self.host = host
         self.case = case
         self.specs = output_specs(case.n_rays)
-        self.shader = load_shader("patch_inputs")
+        self.shader = patch_shader()
         if ct_buffer is not None and (
             ct_buffer.host is not host or ct_buffer.closed or ct_buffer.size != case.volume.nbytes
         ):

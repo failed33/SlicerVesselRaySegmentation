@@ -48,11 +48,12 @@ def check_installed_packages() -> dict[str, str]:
         path = Path(spec.origin).resolve()
         assert path.is_relative_to(Path(sys.prefix).resolve()), (name, path, sys.prefix)
         locations[name] = str(path.relative_to(sys.prefix))
-    from model_o_inference.shaders import load_shader
+    from model_o_inference.shaders import patch_shader
+    from vessel_rays.shaders import raw_profile_shader
 
-    for name in ("patch_inputs",):
-        assert "@compute" in load_shader(name).code
-        assert "__global__" in load_shader(name, "cuda").code
+    for load in (patch_shader, raw_profile_shader):
+        assert "@compute" in load("wgsl").code
+        assert "__global__" in load("cuda").code
     return locations
 
 

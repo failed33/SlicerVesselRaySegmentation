@@ -32,6 +32,9 @@ MAX_TRAVEL_MM: Final[float] = 30.0
 RAY_LENGTH: Final[int] = 120
 FEATURE_CHANNELS: Final[tuple[str, ...]] = ("hu_normalized", "position")
 FEATURE_COUNT: Final[int] = len(FEATURE_CHANNELS)
+# Each ray owns whole packed mask words of four bool bytes.
+if RAY_LENGTH % 4:
+    raise ValueError("Packed mask words must belong to one ray: RAY_LENGTH % 4 != 0")
 SHADER_CONSTANTS: Final[dict[str, int]] = {
     "PATCH_SIZE": PATCH_SIZE,
     "RAY_LENGTH": RAY_LENGTH,

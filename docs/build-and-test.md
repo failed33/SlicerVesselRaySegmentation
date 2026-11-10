@@ -416,10 +416,12 @@ textually includes the shared Q16 rounding, clamped trilinear sampling and ray
 stepping in `packages/vessel-rays/src/vessel_rays/webgpu/rays.slang`; a Slang
 module `import` cannot reference the including kernel's buffers, and inclusion
 keeps the generated ModelO WGSL byte-identical to the previously inlined source.
-Slang 2026.12 generates the WGSL and reflection resources in
+The raw-profile kernel `vessel_rays/webgpu/raw_profiles.slang` includes the same
+source and implements `CpuRawProfileSampler`'s contract on a GPU. Slang 2026.12
+generates WGSL, CUDA and reflection resources in each kernel's
 `webgpu/generated/`. Python does not rewrite shader source at runtime.
 
-Regenerate after editing the shader or the shared constants:
+Regenerate every kernel after editing a shader or the shared constants:
 
 ```sh
 python tools/packaging/compile_shaders.py
@@ -429,8 +431,9 @@ python tools/packaging/compile_shaders.py --check
 The tool downloads an official compiler archive pinned by platform and SHA-256
 into ignored `build/slang/`. Linux x86-64 and macOS ARM64 are supported build
 hosts. `--compiler /path/to/slangc` uses an existing 2026.12 compiler. Generation
-uses precise floating-point mode and records source/WGSL digests, compiler flags
-and the shared Python constants in the reflection JSON. CI regenerates on Linux
+uses precise floating-point mode and records source, included-source and
+generated-code digests, compiler flags and the Python constants in the
+reflection JSON; `vessel_rays.shaders.load_shader` verifies them at load time. CI regenerates on Linux
 and rejects stale checked resources. Ordinary source-distribution and wheel
 builds consume those resources without downloading or installing a compiler.
 SlangPy and Slang-RHI are not application dependencies.
@@ -440,8 +443,8 @@ The ray shader directly declares ten storage buffers, a 32-byte config record,
 int64 indices. Three-scalar output records preserve ONNX's 12-byte `(N,3)` row
 stride; plain float3 arrays would have a 16-byte stride under the
 [WGSL layout rules](https://www.w3.org/TR/WGSL/#alignment-and-size). Each
-120-sample ray owns complete packed mask words. Regeneration and resource loading
-reject ray lengths not divisible by four.
+120-sample ray owns complete packed mask words; `model_o_inference.constants`
+rejects ray lengths not divisible by four.
 
 | Owner | Responsibility |
 | --- | --- |
@@ -450,7 +453,8 @@ reject ray lengths not divisible by four.
 | Python tensor contract | ONNX names, logical shapes, dtypes and byte lengths |
 | Existing GPU hosts | Shared device/buffer ownership, dispatch, ORT binding and readback |
 
-`shaders.py` loads and verifies resources. `shader_contract.py` retains semantic
+`vessel_rays.shaders` loads and verifies resources; `model_o_inference.shaders`
+supplies ModelO's directory and constants. `shader_contract.py` retains semantic
 ONNX types because reflection cannot infer that uint storage holds bool bytes or
 int64 words. `dawn_inputs.py` binds buffers by reflected resource name and reuses
 the request's CT buffer. Config marshalling supports the explicit contiguous

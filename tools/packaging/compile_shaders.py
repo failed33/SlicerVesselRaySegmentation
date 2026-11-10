@@ -19,12 +19,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "packages/vessel-inference/src"
 # CI runs this tool with a bare interpreter, without the workspace environment.
-SOURCES = (SOURCE, ROOT / "packages/vessel-rays/src")
-SHADERS = SOURCE / "model_o_inference/webgpu"
-# Shared ray sampling sources, textually included by the kernels.
+SOURCES = (ROOT / "packages/vessel-inference/src", ROOT / "packages/vessel-rays/src")
+# vessel_rays' kernels and the shared ray sources that every kernel may include.
 INCLUDE = ROOT / "packages/vessel-rays/src/vessel_rays/webgpu"
+MODEL_O = ROOT / "packages/vessel-inference/src/model_o_inference/webgpu"
 VERSION = "2026.12"
 ASSETS = {
     ("Darwin", "arm64"): (
@@ -69,23 +68,27 @@ def download_compiler(cache: Path) -> Path:
     return destination / "bin/slangc"
 
 
-def constants() -> dict[str, int]:
+def shaders() -> dict[Path, dict[str, int]]:
+    """Map each kernel source to the Python constants it is compiled with."""
     sys.path[:0] = map(str, SOURCES)
     from model_o_inference.constants import SHADER_CONSTANTS
+    from vessel_rays.shaders import RAW_PROFILE_CONSTANTS
 
-    if SHADER_CONSTANTS["RAY_LENGTH"] % 4:
-        raise ValueError("Packed mask words must belong to one ray: RAY_LENGTH % 4 != 0")
-    return SHADER_CONSTANTS
+    return {
+        INCLUDE / "raw_profiles.slang": RAW_PROFILE_CONSTANTS,
+        MODEL_O / "patch_inputs.slang": SHADER_CONSTANTS,
+    }
 
 
-def compile_shaders(compiler: Path, output: Path) -> None:
+def check_version(compiler: Path) -> None:
     version = subprocess.run(
         [str(compiler), "-version"], check=True, capture_output=True, text=True
     )
     if (version.stdout + version.stderr).strip() != VERSION:
         raise ValueError(f"Expected Slang {VERSION}, got {version.stdout}{version.stderr}")
-    values = constants()
-    source = SHADERS / "patch_inputs.slang"
+
+
+def compile_shader(compiler: Path, source: Path, values: dict[str, int], output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     for target in ("wgsl", "cuda"):
         code = output / f"{source.stem}.{'cu' if target == 'cuda' else 'wgsl'}"
@@ -173,14 +176,17 @@ def main() -> None:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     compiler = args.compiler.resolve() if args.compiler else download_compiler(args.cache.resolve())
-    with tempfile.TemporaryDirectory() as staging:
-        output = Path(staging) if args.check else SHADERS / "generated"
-        compile_shaders(compiler, output)
-        if args.check:
-            for path in output.iterdir():
-                packaged = SHADERS / "generated" / path.name
-                if not packaged.is_file() or packaged.read_bytes() != path.read_bytes():
-                    raise ValueError(f"Generated shader is stale: {packaged}")
+    check_version(compiler)
+    for source, values in shaders().items():
+        generated = source.parent / "generated"
+        with tempfile.TemporaryDirectory() as staging:
+            output = Path(staging) if args.check else generated
+            compile_shader(compiler, source, values, output)
+            if args.check:
+                for path in output.iterdir():
+                    packaged = generated / path.name
+                    if not packaged.is_file() or packaged.read_bytes() != path.read_bytes():
+                        raise ValueError(f"Generated shader is stale: {packaged}")
     print(json.dumps({"status": "verified" if args.check else "generated", "compiler": VERSION}))
 
 

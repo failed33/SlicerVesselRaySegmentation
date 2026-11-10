@@ -44,6 +44,7 @@ def check_numerical_profile(application: Path) -> dict[str, object]:
         "model_o_inference.stitching",
         "model_o_inference.shader_contract",
         "model_o_inference.shaders",
+        "vessel_rays.shaders",
     )
     installed = Path(sysconfig.get_path("purelib")).resolve()
     locations = {}
@@ -60,9 +61,10 @@ def check_numerical_profile(application: Path) -> dict[str, object]:
     unexpected = sorted(loaded.intersection(_FORBIDDEN))
     if unexpected:
         raise AssertionError(f"Numerical preparation imported unrelated packages: {unexpected}")
-    load_shader = importlib.import_module("model_o_inference.shaders").load_shader
-    if not all(load_shader(name).code for name in ("patch_inputs",)):
-        raise AssertionError("The installed wheel omitted ModelO WGSL")
+    patch_shader = importlib.import_module("model_o_inference.shaders").patch_shader
+    raw_profile_shader = importlib.import_module("vessel_rays.shaders").raw_profile_shader
+    if not (patch_shader().code and raw_profile_shader("wgsl").code):
+        raise AssertionError("The installed wheels omitted generated WGSL")
     return {
         "status": "passed",
         "python": sys.version.split()[0],

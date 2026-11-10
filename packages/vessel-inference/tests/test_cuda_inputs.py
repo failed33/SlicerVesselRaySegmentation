@@ -5,11 +5,12 @@ import copy
 import numpy as np
 import pytest
 from model_o_inference.cuda_inputs import _parameter_record
-from model_o_inference.shaders import Shader, load_shader
+from model_o_inference.shaders import patch_shader
+from vessel_rays.shaders import Shader
 
 
 def test_cuda_reflection_preserves_packed_onnx_buffers_and_pointer_order():
-    shader = load_shader("patch_inputs", "cuda")
+    shader = patch_shader("cuda")
     sizes = {
         "config": 32,
         "volume_zyx": 64,
@@ -34,10 +35,11 @@ def test_cuda_reflection_preserves_packed_onnx_buffers_and_pointer_order():
 
 
 def test_changed_cuda_layout_is_rejected_before_launch():
-    shader = load_shader("patch_inputs", "cuda")
+    shader = patch_shader("cuda")
     metadata = copy.deepcopy(shader.metadata)
     metadata["parameters"][0]["binding"]["size"] = 8
     with pytest.raises(ValueError, match="pointer/count"):
         _parameter_record(
-            Shader(shader.code, metadata), {p["name"]: (0x1000, 0) for p in metadata["parameters"]}
+            Shader(shader.name, shader.code, metadata),
+            {p["name"]: (0x1000, 0) for p in metadata["parameters"]},
         )

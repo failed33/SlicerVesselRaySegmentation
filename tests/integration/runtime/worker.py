@@ -18,12 +18,12 @@ async def run_runtime(
         raise AssertionError("Runtime acceptance must execute inside SlicerWeb's job worker")
     import_runtime = js.Function("url", "return import(url)")
     runtime = await import_runtime(runtime_adapter_url)
-    from model_o_inference.shaders import load_shader
+    from model_o_inference.shaders import patch_shader
 
     options: dict[str, Any] = dict(runtime_options)
+    shader = patch_shader()
     options["model_o_shaders"] = {
-        name: {"code": load_shader(name).code, "metadata": load_shader(name).metadata}
-        for name in ("patch_inputs",)
+        "patch_inputs": {"code": shader.code, "metadata": shader.metadata}
     }
     result = json.loads(str(await runtime.run(json.dumps(options))))
     import numpy as np
