@@ -93,18 +93,21 @@ def ray_positions_fixed(origin_fp: np.ndarray, step_fp: np.ndarray, n_steps: int
     return origin.reshape(1, 3) + offsets * step.reshape(1, 3)
 
 
-def validate_position_range(origins: np.ndarray, steps: np.ndarray, length: int) -> None:
-    """Reject trajectories whose integer multiplication or addition can overflow."""
-    maximum = int(np.iinfo(np.int64).max)
+def validate_position_range(
+    origins: np.ndarray, steps: np.ndarray, length: int, dtype: type[np.signedinteger] = np.int64
+) -> None:
+    """Reject trajectories whose integer multiplication or addition overflows ``dtype``."""
+    name = np.dtype(dtype).name
+    maximum = int(np.iinfo(dtype).max)
     if length > maximum - 1:
-        raise OverflowError("ray length exceeds int64 range")
+        raise OverflowError(f"ray length exceeds {name} range")
     if not origins.size or not length:
         return
     # Python integers avoid overflow while bounding the vectorized int64 arithmetic.
     origin_bound = max(abs(int(origins.min())), abs(int(origins.max())))
     step_bound = max(abs(int(steps.min())), abs(int(steps.max())))
     if origin_bound + length * step_bound > maximum:
-        raise OverflowError("fixed-point ray positions exceed int64 range")
+        raise OverflowError(f"fixed-point ray positions exceed {name} range")
 
 
 def ray_voxels_from_lattice(

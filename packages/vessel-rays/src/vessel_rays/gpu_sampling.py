@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
+from contextlib import ExitStack
 from typing import Protocol
 
 import numpy as np
 from numpy.typing import DTypeLike
 
-from .shaders import Shader, ShaderTarget
+from .geometry import FIXED_POINT_SCALE
+from .lattice import validate_position_range, validate_scale
+from .sampling import SampledProfiles, SamplerInfo, _validate_lattice, _validate_volume
+from .shaders import Shader, ShaderTarget, raw_profile_shader
 
 
 class GpuKernel(Protocol):
@@ -45,3 +50,90 @@ class GpuDevice[Buffer](Protocol):
     def synchronize(self) -> None: ...
 
     def close(self) -> None: ...
+
+
+class GpuRawProfileSampler[Buffer]:
+    """Upload one CT to a borrowed GPU device and sample raw profiles with Slang.
+
+    Results follow ``CpuRawProfileSampler``: exact voxel indices and valid lengths,
+    float32 trilinear HU. The kernel evaluates positions in int32, so it rejects
+    trajectories outside that range. The caller closes ``device`` after the sampler.
+    """
+
+    _kernel: GpuKernel
+
+    def __init__(
+        self, device: GpuDevice[Buffer], volume: np.ndarray, max_rays: int = 4096, *, scale: int
+    ) -> None:
+        _validate_volume(volume, max_rays)
+        validate_scale(scale)
+        if scale != FIXED_POINT_SCALE:
+            raise ValueError("The GPU raw kernel implements the Q16 lattice")
+        if volume.size > np.iinfo(np.int32).max:
+            raise ValueError("GPU voxel indices require fewer than 2**31 voxels")
+        self._device, self._shape, self._capacity = device, volume.shape, max_rays
+        self._shader = raw_profile_shader(device.shader_target)
+        self._volume: Buffer | None = device.empty(volume.shape, np.float32)
+        device.upload(self._volume, np.ascontiguousarray(volume, np.float32))
+        # Ray-length-sized outputs and the kernel binding them, rebuilt per length.
+        self._length = 0
+        self._buffers: dict[str, Buffer] = {}
+        self._bound = ExitStack()
+        self.info = SamplerInfo("slang", 1, device.shader_target, None, "caller_device")
+
+    def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles:
+        """Return validated physical prefixes with zero HU and -1 index padding."""
+        volume = self._volume
+        if volume is None:
+            raise RuntimeError("Raw sampler is closed")
+        _validate_lattice(lattice, length, self._capacity)
+        validate_position_range(lattice[:, :3], lattice[:, 3:], length, np.int32)
+        started = time.perf_counter()
+        device, buffers, rays = self._device, self._bind(length, volume), len(lattice)
+        rows = np.zeros((self._capacity, 6), np.int32)
+        rows[:rays] = lattice
+        device.upload(buffers["lattice"], rows)
+        device.upload(buffers["config"], np.array([*self._shape, rays, length], np.uint32))
+        if rays:
+            self._kernel.dispatch(rays)
+        hu = device.read(buffers["hu"], np.float32).reshape(-1, length)[:rays]
+        indices = device.read(buffers["voxel_indices"], np.int32).reshape(-1, length)[:rays]
+        lengths = device.read(buffers["valid_lengths"], np.int32)[:rays]
+        return SampledProfiles(
+            hu,
+            indices.astype(np.int64),
+            lengths.astype(np.int64),
+            {"sampling_wall": time.perf_counter() - started},
+            self._shape,
+        )
+
+    def _bind(self, length: int, volume: Buffer) -> dict[str, Buffer]:
+        if length == self._length:
+            return self._buffers
+        self._bound.close()
+        self._length = 0
+        device, capacity = self._device, self._capacity
+        shapes = {
+            "config": ((5,), np.uint32),
+            "lattice": ((capacity, 6), np.int32),
+            "hu": ((capacity, length), np.float32),
+            "voxel_indices": ((capacity, length), np.int32),
+            "valid_lengths": ((capacity,), np.int32),
+        }
+        buffers = {}
+        for name, (shape, dtype) in shapes.items():
+            buffers[name] = device.empty(shape, dtype)
+            self._bound.callback(device.release, buffers[name])
+        self._kernel = device.kernel(self._shader, {**buffers, "volume_zyx": volume})
+        self._bound.callback(self._kernel.close)
+        self._length, self._buffers = length, buffers
+        return buffers
+
+    def close(self) -> None:
+        """Release the kernel, its buffers and the device CT; the device stays open."""
+        if self._volume is not None:
+            try:
+                self._bound.close()
+            finally:
+                self._device.release(self._volume)
+                self._volume = None

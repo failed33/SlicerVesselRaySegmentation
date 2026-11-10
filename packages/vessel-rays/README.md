@@ -4,6 +4,8 @@
 and raw volume measurements. Import `vessel_rays` directly instead of using model
 modules for shared numerics. The base wheel requires NumPy/SciPy; the `torch`
 extra adds the optional Torch CPU/CUDA sampler. Neither path imports model execution.
+The package also owns the shared Slang ray sampling source and the generated
+raw-profile kernel, loaded by `vessel_rays.shaders` without a runtime compiler.
 
 ```python
 from contextlib import closing
@@ -40,6 +42,24 @@ run serially. Parallel submissions are serialized across sampler instances to
 support Numba's workqueue threading layer, and the caller's thread mask is
 restored on success or failure. Serial calls release the GIL. CPU and CUDA
 selection remain explicit; missing optional dependencies raise at selection.
+
+`GpuRawProfileSampler` runs the same contract with the Slang kernel in
+`vessel_rays/webgpu/raw_profiles.slang` on a caller-owned device that satisfies
+`vessel_rays.gpu_sampling.GpuDevice`, such as `vessel-gpu`'s `DawnHost` or
+`CudaHost`. It uploads the CT once, keeps capacity-sized outputs per sample
+count and releases both on `close`; the caller closes the device afterwards. Voxel
+indices and valid lengths equal the SciPy reference; HU is float32 interpolation.
+The kernel implements the Q16 lattice only and evaluates positions in int32. The
+`make_sampler` backend names are unchanged: `"cuda"` remains the Torch sampler.
+
+```python
+from dawn_ort import DawnHost
+from vessel_rays.gpu_sampling import GpuRawProfileSampler
+
+with closing(DawnHost(assets / "webgpu.py")) as device:
+    with closing(GpuRawProfileSampler(device, volume_zyx, 4096, scale=65536)) as sampler:
+        profiles = sampler.sample(lattice, length=120)
+```
 
 ## Build and test
 
