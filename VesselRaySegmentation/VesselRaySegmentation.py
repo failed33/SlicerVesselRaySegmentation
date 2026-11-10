@@ -144,7 +144,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
     def test_component_cleanup_preserves_prediction(self) -> None:
         import sys
 
-        from VesselRaySegmentationLib.islands import find_islands
+        from VesselRaySegmentationLib.vessels.islands import find_islands
 
         original, result = self._prediction()
         segment_id = original.GetSegmentation().GetNthSegmentID(0)
@@ -229,7 +229,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(slicer.mrmlScene.GetNumberOfNodes(), nodes_before)
 
     def test_centerline_snapshot_keeps_world_geometry(self) -> None:
-        from VesselRaySegmentationLib.centerlines import collect_polylines
+        from VesselRaySegmentationLib.vessels.centerlines import collect_polylines
 
         root = VesselRaySegmentationLogic.create_centerline()
         curve = VesselRaySegmentationLogic.create_centerline()

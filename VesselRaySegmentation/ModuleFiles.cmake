@@ -3,8 +3,6 @@ set(MODULE_PYTHON_SCRIPTS
     ${MODULE_NAME}.py
     VesselRaySegmentationLib/__init__.py
     VesselRaySegmentationLib/browser.py
-    VesselRaySegmentationLib/centerlines.py
-    VesselRaySegmentationLib/islands.py
     SegmentEditorVesselIslandsLib/__init__.py
     SegmentEditorVesselIslandsLib/SegmentEditorEffect.py
     VesselRaySegmentationLib/ui/__init__.py
@@ -21,6 +19,9 @@ set(MODULE_PYTHON_SCRIPTS
     VesselRaySegmentationLib/parameters.py
     VesselRaySegmentationLib/scene.py
     VesselRaySegmentationLib/tasks.py
+    VesselRaySegmentationLib/vessels/__init__.py
+    VesselRaySegmentationLib/vessels/centerlines.py
+    VesselRaySegmentationLib/vessels/islands.py
     VesselRaySegmentationLib/widgets.py)
 set(MODULE_PYTHON_RESOURCES Resources/Icons/${MODULE_NAME}.png
                             Resources/UI/${MODULE_NAME}.ui

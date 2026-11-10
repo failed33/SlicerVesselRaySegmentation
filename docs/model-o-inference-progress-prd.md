@@ -102,7 +102,7 @@ Show "Cancelling" until execution and cleanup finish. Report cancellation failur
 | Controls and feedback | `WorkflowPanel` and `RequestFeedback` |
 | Scene capture, source validation and import | `VesselRaySegmentationLogic` |
 | Request delivery, cancellation and upload-session lifetime | `TaskController` |
-| Shared request/response data and wire decoding | `monai/contracts.py` |
+| Shared request/response data and wire decoding | `monai/contracts.py`; submitted requests and results in `monai/images.py` |
 | Native HTTP and SSE operations | `MonaiClient` and `BrowserClient` |
 | Authenticated registration and response lifetime | FastAPI dependencies and the native route adapter |
 | Execution cancellation and counts | AnyIO cancel scopes, `label_inference.control` and the existing executors |

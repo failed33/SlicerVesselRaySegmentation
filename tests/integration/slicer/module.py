@@ -37,10 +37,10 @@ def test_automatic_centerlines() -> dict:
     """Require actual tube coverage when the host has SlicerVMTK installed."""
     import numpy as np
     from VesselRaySegmentationLib import VesselRaySegmentationLogic
-    from VesselRaySegmentationLib.centerlines import collect_polylines
     from VesselRaySegmentationLib.monai.contracts import ConnectionSettings
     from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult
     from VesselRaySegmentationLib.scene import capture_volume
+    from VesselRaySegmentationLib.vessels.centerlines import collect_polylines
 
     if slicer.app.moduleManager().module("ExtractCenterline") is None:
         return {
@@ -59,7 +59,7 @@ def test_automatic_centerlines() -> dict:
     curve, summary = VesselRaySegmentationLogic.extract_centerlines(segmentation, segment_id)
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
     lines = collect_polylines(hierarchy.GetItemByDataNode(curve), np.eye(4))
-    from VesselRaySegmentationLib.centerlines import _markup_nodes
+    from VesselRaySegmentationLib.vessels.centerlines import _markup_nodes
 
     for branch in _markup_nodes(hierarchy.GetItemByDataNode(curve)):
         branch_lines = collect_polylines(hierarchy.GetItemByDataNode(branch), np.eye(4))

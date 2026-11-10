@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from slicer.ScriptedLoadableModule import ScriptedLoadableModuleLogic
 
-from . import centerlines, scene
+from . import scene
 from .monai.contracts import ConnectionSettings, ModelDescriptor
 from .monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
 from .parameters import VesselRaySegmentationParameterNode
+from .vessels import centerlines
 
 
 class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
