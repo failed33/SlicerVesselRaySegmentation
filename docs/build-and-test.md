@@ -331,9 +331,11 @@ Build a desktop package after compiling and bundling native assets:
 uv build packages/vessel-rays --out-dir build/backend/dist
 uv build packages/vessel-inference --out-dir build/backend/dist
 python tools/packaging/bundle_desktop.py --native-archive build/backend/native/dawn-ort-linux-x86_64.zip \
-  --wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
+  --wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl \
+  --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
 python tools/packaging/build_scripted.py --slicer-version 5.10 \
-  --inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl \
+  --inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl \
+  --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl \
   --desktop-runtime build/desktop-runtime/desktop-linux-x86_64 --output build/desktop-package
 build/desktop-runtime/desktop-linux-x86_64/python/bin/python3 tests/integration/runtime/fixtures.py --output build/runtime-fixtures
 ```
