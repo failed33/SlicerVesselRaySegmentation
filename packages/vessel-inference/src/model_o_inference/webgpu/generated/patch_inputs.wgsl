@@ -138,37 +138,37 @@ fn inVolume_0( v_2 : vec3<i32>) -> bool
     return _S6;
 }
 
-fn inPatch_0( v_3 : vec3<i32>) -> bool
+fn volumeIndex_0( v_3 : vec3<i32>) -> u32
 {
-    var _S7 : bool;
-    if((all((v_3 >= vec3<i32>(i32(0))))))
-    {
-        _S7 = (all((v_3 < vec3<i32>(i32(48)))));
-    }
-    else
-    {
-        _S7 = false;
-    }
-    return _S7;
+    return u32(v_3.x) * config_0[i32(0)].height_0 * config_0[i32(0)].width_0 + u32(v_3.y) * config_0[i32(0)].width_0 + u32(v_3.z);
 }
 
-fn volumeIndex_0( v_4 : vec3<i32>) -> u32
+fn loadClamped_0( v_4 : vec3<i32>) -> f32
 {
-    return u32(v_4.x) * config_0[i32(0)].height_0 * config_0[i32(0)].width_0 + u32(v_4.y) * config_0[i32(0)].width_0 + u32(v_4.z);
-}
-
-fn loadClamped_0( v_5 : vec3<i32>) -> f32
-{
-    return volume_zyx_0[volumeIndex_0(clamp(v_5, vec3<i32>(i32(0)), dimensions_0() - vec3<i32>(i32(1))))];
+    return volume_zyx_0[volumeIndex_0(clamp(v_4, vec3<i32>(i32(0)), dimensions_0() - vec3<i32>(i32(1))))];
 }
 
 fn sampleHU_0( posFP_0 : vec3<i32>) -> f32
 {
     var lo_0 : vec3<i32> = (posFP_0 >> (vec3<u32>(u32(16))));
     var fraction_0 : vec3<f32> = vec3<f32>((posFP_0 & (vec3<i32>(i32(65535))))) / vec3<f32>(6.5536e+04f);
-    var _S8 : f32 = fraction_0.z;
-    var _S9 : f32 = fraction_0.y;
-    return mix(mix(mix(loadClamped_0(lo_0), loadClamped_0(lo_0 + vec3<i32>(i32(0), i32(0), i32(1))), _S8), mix(loadClamped_0(lo_0 + vec3<i32>(i32(0), i32(1), i32(0))), loadClamped_0(lo_0 + vec3<i32>(i32(0), i32(1), i32(1))), _S8), _S9), mix(mix(loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(0), i32(0))), loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(0), i32(1))), _S8), mix(loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(1), i32(0))), loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(1), i32(1))), _S8), _S9), fraction_0.x);
+    var _S7 : f32 = fraction_0.z;
+    var _S8 : f32 = fraction_0.y;
+    return mix(mix(mix(loadClamped_0(lo_0), loadClamped_0(lo_0 + vec3<i32>(i32(0), i32(0), i32(1))), _S7), mix(loadClamped_0(lo_0 + vec3<i32>(i32(0), i32(1), i32(0))), loadClamped_0(lo_0 + vec3<i32>(i32(0), i32(1), i32(1))), _S7), _S8), mix(mix(loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(0), i32(0))), loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(0), i32(1))), _S7), mix(loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(1), i32(0))), loadClamped_0(lo_0 + vec3<i32>(i32(1), i32(1), i32(1))), _S7), _S8), fraction_0.x);
+}
+
+fn inPatch_0( v_5 : vec3<i32>) -> bool
+{
+    var _S9 : bool;
+    if((all((v_5 >= vec3<i32>(i32(0))))))
+    {
+        _S9 = (all((v_5 < vec3<i32>(i32(48)))));
+    }
+    else
+    {
+        _S9 = false;
+    }
+    return _S9;
 }
 
 fn patchIndex_0( v_6 : vec3<i32>) -> u32
@@ -213,19 +213,10 @@ fn buildRay_0( ray_1 : u32)
         var posFP_1 : vec3<i32> = originFP_1 + stepFP_1 * vec3<i32>(i32(_S13));
         var voxel_0 : vec3<i32> = roundVoxel_0(posFP_1);
         var local_0 : vec3<i32> = voxel_0 - _S12;
-        var _S14 : bool;
+        var valid_1 : bool;
         if(!stopped_0)
         {
-            _S14 = inVolume_0(voxel_0);
-        }
-        else
-        {
-            _S14 = false;
-        }
-        var valid_1 : bool;
-        if(_S14)
-        {
-            valid_1 = inPatch_0(local_0);
+            valid_1 = inVolume_0(voxel_0);
         }
         else
         {
@@ -242,16 +233,25 @@ fn buildRay_0( ray_1 : u32)
         }
         ray_hu_0[sample_0] = hu_0;
         ray_features_0[sample_0 * u32(2)] = hu_0 / _S11;
-        var _S15 : u32;
+        var _S14 : bool;
         if(valid_1)
         {
-            _S15 = patchIndex_0(local_0);
+            _S14 = inPatch_0(local_0);
         }
         else
         {
-            _S15 = u32(0);
+            _S14 = false;
         }
-        voxel_indices_0[sample_0] = vec2<u32>(_S15, u32(0));
+        var _S15 : vec2<u32>;
+        if(_S14)
+        {
+            _S15 = vec2<u32>(patchIndex_0(local_0), u32(0));
+        }
+        else
+        {
+            _S15 = vec2<u32>(u32(4294967295), u32(4294967295));
+        }
+        voxel_indices_0[sample_0] = _S15;
         writeMask_0(sample_0, valid_1);
         if(valid_1)
         {

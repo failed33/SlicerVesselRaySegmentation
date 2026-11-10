@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .constants import PATCH_SIZE
-from .inputs import PackedRayCase, RayCase
+from .inputs import PackedRayCase
 from .shader_contract import config_dtype, config_record, output_specs
 from .shaders import patch_shader
 
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 class CudaPatchInputs:
     """Own the sampler kernel and tensors, borrowing the host's stream and CT."""
 
-    def __init__(self, host: CudaHost, case: RayCase | PackedRayCase, volume: ort.OrtValue) -> None:
+    def __init__(self, host: CudaHost, case: PackedRayCase, volume: ort.OrtValue) -> None:
         self.host = host
         self.gpu_inputs = {
             spec.name: host.empty(spec.shape, spec.dtype) for spec in output_specs(case.n_rays)

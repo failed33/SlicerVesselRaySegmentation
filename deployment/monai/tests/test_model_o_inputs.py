@@ -8,9 +8,9 @@ from typing import cast
 import numpy as np
 import pytest
 from dawn_ort.host import Buffer, DawnHost, Kernel
-from model_o_inference import inputs
 from model_o_inference.dawn_inputs import DawnPatchInputs
-from model_o_inference.inputs import PackedRayCase, RayCase, pack_ray_geometry
+from model_o_inference.inputs import PackedRayCase, pack_ray_geometry
+from vessel_rays.lattice import ray_lattice
 from vessel_rays.shaders import Shader
 
 
@@ -57,16 +57,14 @@ class _Host:
         return cast(Kernel, kernel)
 
 
-def _case(n_rays: int = 2) -> RayCase:
-    return RayCase(
-        np.arange(24, dtype=np.float32).reshape(2, 3, 4),
-        (0.7, 1.1, 1.4),
-        np.arange(n_rays * 3, dtype=np.float64).reshape(n_rays, 3) / 3 - 2,
-        np.tile([0.1, -0.3, 0.9], (n_rays, 1)),
-        np.linspace(-1024.25, 333.5, n_rays, dtype=np.float32),
-        np.array([1, 2, 3]),
-        250.0,
-    )
+def _case(n_rays: int = 2) -> PackedRayCase:
+    spacing = (0.7, 1.1, 1.4)
+    directions = np.tile([0.1, -0.3, 0.9], (n_rays, 1))
+    lattice = ray_lattice(np.array([-2, -1.5, 1]), directions, 0.25, np.asarray(spacing))
+    origin_hu = np.linspace(-1024.25, 333.5, n_rays, dtype=np.float32)
+    volume = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+    geometry = pack_ray_geometry(lattice, origin_hu)
+    return PackedRayCase(volume, spacing, geometry, np.array([1, 2, 3]), 250.0)
 
 
 def test_capacity_builders_borrow_one_request_ct_upload_and_never_close_it() -> None:
@@ -94,7 +92,7 @@ def test_capacity_builders_borrow_one_request_ct_upload_and_never_close_it() -> 
     assert not host.buffers
 
 
-def test_legacy_case_still_uploads_owned_volume_and_generates_example_inputs() -> None:
+def test_owned_case_uploads_its_volume_and_generates_example_inputs() -> None:
     host = _Host()
     case = _case()
     builder = DawnPatchInputs(cast(DawnHost, host), case)
@@ -110,18 +108,7 @@ def test_legacy_case_still_uploads_owned_volume_and_generates_example_inputs() -
     assert len(host.released) == len(host.allocated)
 
 
-def test_packed_geometry_matches_legacy_hu_and_q16_words() -> None:
-    case = _case()
-    expected = np.column_stack([case.origin_hu.view(np.uint32), case.lattice.view(np.uint32)])
-    actual = pack_ray_geometry(case.lattice, case.origin_hu)
-    np.testing.assert_array_equal(actual, expected)
-    assert actual.dtype == np.uint32
-    assert actual.flags.c_contiguous
-
-
-def test_direct_packed_case_preserves_q16_bits_and_uploads_without_quantization(
-    monkeypatch,
-) -> None:
+def test_direct_packed_case_preserves_q16_bits_and_uploads_without_quantization() -> None:
     host = _Host()
     case = _case()
     lattice = np.array(
@@ -131,11 +118,6 @@ def test_direct_packed_case_preserves_q16_bits_and_uploads_without_quantization(
     hu = np.array([-1024.25, -0.0], dtype=np.float32)
     geometry = pack_ray_geometry(lattice, hu)
     packed = PackedRayCase(case.volume, case.spacing, geometry, case.center, case.h0)
-    monkeypatch.setattr(
-        inputs,
-        "quantize_to_fixed",
-        lambda *_args: pytest.fail("Already packed Q16 geometry must not be requantized"),
-    )
     builder = DawnPatchInputs(cast(DawnHost, host), packed, initialize=False)
     assert packed.packed_geometry is geometry
     builder.write_geometry(packed.packed_geometry)

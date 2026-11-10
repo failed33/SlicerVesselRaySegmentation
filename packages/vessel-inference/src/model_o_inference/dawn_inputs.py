@@ -13,7 +13,7 @@ from dawn_ort import DeviceTensor
 from dawn_ort.host import Buffer, DawnHost
 
 from .constants import PATCH_SIZE
-from .inputs import PackedRayCase, RayCase
+from .inputs import PackedRayCase
 from .shader_contract import config_dtype, config_record, output_specs
 from .shaders import patch_shader
 
@@ -24,7 +24,7 @@ class DawnPatchInputs:
     def __init__(
         self,
         host: DawnHost,
-        case: RayCase | PackedRayCase,
+        case: PackedRayCase,
         *,
         ct_buffer: Buffer | None = None,
         initialize: bool = True,

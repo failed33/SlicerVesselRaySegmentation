@@ -1,76 +1,18 @@
-"""Production Slang shader fixtures with a CPU sampling/feature oracle."""
+"""Production Slang shader fixtures with the package's NumPy patch-input reference."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 from contextlib import ExitStack, closing
-from itertools import product
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from model_o_inference.constants import PATCH_SIZE, RAY_LENGTH
+from model_o_inference.constants import PATCH_SIZE
+from model_o_inference.inputs import reference_patch_inputs
 from model_o_inference.shader_contract import config_record, output_specs
 from vessel_rays.lattice import FIXED_POINT_SCALE
-
-
-def interpolate(volume: np.ndarray, positions: np.ndarray) -> np.ndarray:
-    lower = np.floor(positions).astype(np.int64)
-    fraction = positions - lower
-    result = np.zeros(len(positions), np.float64)
-    for corner in product((0, 1), repeat=3):
-        index = np.clip(lower + corner, 0, np.array(volume.shape) - 1)
-        weight = np.prod(np.where(np.array(corner), fraction, 1 - fraction), axis=1)
-        result += volume[tuple(index.T)] * weight
-    return result
-
-
-def reference(
-    volume: np.ndarray, geometry: np.ndarray, center: np.ndarray, h0: float
-) -> dict[str, np.ndarray]:
-    """Independent float64 sampling with training-compatible per-patch truncation."""
-    lattice = geometry[:, 1:].view(np.int32).astype(np.int64)
-    origins = lattice[:, :3]
-    steps = lattice[:, 3:]
-    corner = center - PATCH_SIZE // 2
-    outputs = {s.name: np.zeros(s.shape, s.dtype) for s in output_specs(len(geometry))}
-    outputs["origin_zyx_norm"][:] = (origins / FIXED_POINT_SCALE - corner) / PATCH_SIZE
-    outputs["direction_zyx_norm"][:] = steps / FIXED_POINT_SCALE / PATCH_SIZE
-    for ray in range(len(geometry)):
-        positions = origins[ray] + np.arange(1, RAY_LENGTH + 1)[:, None] * steps[ray]
-        voxels = np.rint(positions.astype(np.float64) / FIXED_POINT_SCALE).astype(np.int64)
-        local = voxels - corner
-        valid = np.all((voxels >= 0) & (voxels < volume.shape), axis=1) & np.all(
-            (local >= 0) & (local < PATCH_SIZE), axis=1
-        )
-        count = int(np.flatnonzero(~valid)[0]) if not valid.all() else RAY_LENGTH
-        if count == 0:
-            continue
-        hu = interpolate(volume, positions[:count] / FIXED_POINT_SCALE)
-        outputs["voxel_indices"][ray, :count] = np.ravel_multi_index(
-            local[:count].T, (PATCH_SIZE,) * 3
-        )
-        outputs["ray_mask"][ray, :count] = True
-        outputs["ray_hu"][ray, :count] = hu
-        scale = max(abs(float(geometry[ray, 0:1].view(np.float32)[0])), 1.0)
-        outputs["ray_features"][ray, :count] = np.column_stack(
-            (hu / scale, np.arange(count) / max(count - 1, 1))
-        )
-    patch = outputs["ct_patch"][0]
-    for z in range(PATCH_SIZE):
-        for y in range(PATCH_SIZE):
-            absolute = corner + [z, y, 0]
-            if np.any(absolute[:2] < 0) or np.any(absolute[:2] >= volume.shape[:2]):
-                continue
-            lo, hi = max(0, -corner[2]), min(PATCH_SIZE, volume.shape[2] - corner[2])
-            if hi > lo:
-                patch[z, y, lo:hi] = volume[
-                    absolute[0], absolute[1], corner[2] + lo : corner[2] + hi
-                ]
-    if h0 > 1e-6:
-        patch /= h0
-    return outputs
 
 
 def make_tensor_bridge(output: Path, rays: int) -> None:
@@ -97,7 +39,7 @@ def make_tensor_bridge(output: Path, rays: int) -> None:
 
 
 def generate(output: Path) -> dict[str, Any]:
-    """Include signed ties, large-coordinate Q16 fractions, tails and padding."""
+    """Include signed ties, large-coordinate Q16 fractions, patch exits, tails and padding."""
     output.mkdir(parents=True, exist_ok=True)
     z, y, x = np.indices((4096, 13, 14))
     volume = (130 + 5 * z - 3 * y + 0.25 * x + 20 * np.sin(z / 3)).astype(np.float32)
@@ -117,6 +59,8 @@ def generate(output: Path) -> dict[str, Any]:
             [3072.5 - 1 / FIXED_POINT_SCALE, 5, 6, 0, 0, 0],
             [3072.5, 5, 6, 0, 0, 0],
             [3073.5, 5, 6, 0, 0, 0],
+            # The runtime's capacity padding: stationary, two voxels before the grid.
+            [-2, -2, -2, 0, 0, 0],
         ]
     )
     lattice = np.rint(patterns[np.arange(65) % len(patterns)] * FIXED_POINT_SCALE).astype(np.int32)
@@ -173,7 +117,8 @@ def write_case(
     config = config_record((depth, height, width), len(geometry), h0, (int(z), int(y), int(x)))
     config.tofile(output / f"{name}-config.bin")
     specs = []
-    expected = reference(data, geometry, center, h0)
+    lattice, origin_hu = geometry[:, 1:].view(np.int32), geometry[:, 0].view(np.float32)
+    expected = reference_patch_inputs(data, lattice, origin_hu, center, h0)
     for spec in output_specs(len(geometry)):
         filename = f"{name}-{spec.name}.bin"
         expected[spec.name].tofile(output / filename)

@@ -1,4 +1,5 @@
-// ModelO's training-compatible Q16 sampling and seven ONNX input tensors.
+// ModelO's v6 Q16 sampling and seven ONNX input tensors;
+// model_o_inference.inputs.reference_patch_inputs is the reference.
 // Each invocation owns one complete ray, including its packed mask words.
 struct PatchConfig {
     uint depth; uint height; uint width; uint rayCount;
@@ -61,13 +62,15 @@ void buildRay(uint ray) {
         int3 posFP = RAY_SAMPLE_FP(originFP, stepFP, k);
         int3 voxel = roundVoxel(posFP);
         int3 local = voxel - corner;
-        // Match training: stop at the first volume or patch exit.
-        bool valid = !stopped && inVolume(voxel) && inPatch(local);
+        // Match training: rays keep their physical prefix up to the first volume
+        // exit; only samples inside that prefix and the patch scatter.
+        bool valid = !stopped && inVolume(voxel);
         uint sample = ray * RAY_LENGTH + k;
         float hu = valid ? sampleHU(posFP) : 0.0;
         ray_hu[sample] = hu;
         ray_features[sample * FEATURE_COUNT] = hu / h0;
-        voxel_indices[sample] = uint2(valid ? patchIndex(local) : 0, 0);
+        // Two all-ones words are the int64 index -1 of samples that do not scatter.
+        voxel_indices[sample] = valid && inPatch(local) ? uint2(patchIndex(local), 0) : uint2(~0u, ~0u);
         writeMask(sample, valid);
         if (valid) validCount += 1;
         else stopped = true;

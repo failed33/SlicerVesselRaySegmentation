@@ -577,10 +577,10 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "37ce0b142f1d6842d311c5773b4edd9164ac091b790330fea99bf60242f3f76a",
+    "source_sha256": "84b3ead9bd3cdcdf51cd8ef95888c4ffa09c9603c3a646d67fc15f2ec36012d9",
     "include_sha256": {
       "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
     },
-    "wgsl_sha256": "5f1cbfbbe065fb99abac68268e0af2887ee30ef4c90806dde949271f68bdb589"
+    "wgsl_sha256": "5a1f0868752aac51b0932b39341586218c0a916eb05e3f80308ee7a594f2c846"
   }
 }
