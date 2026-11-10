@@ -18,6 +18,7 @@ from pathlib import PurePosixPath
 from typing import BinaryIO
 
 from label_inference.control import check_cancelled, current_progress
+from pydantic import TypeAdapter, ValidationError
 
 from monai_service.adapters.bindings import (
     binding_destination,
@@ -32,7 +33,6 @@ from monai_service.contracts import (
     Invocation,
 )
 from monai_service.schemas.execution import ContainerConfig, ProcessConfig
-from monai_service.worker_io import read_worker_progress
 
 STDERR_TAIL_BYTES = 8192
 CANCELLATION_POLL_SECONDS = 0.2
@@ -144,6 +144,37 @@ def _finish_process(
                 cleanup()
 
 
+@dataclass(frozen=True)
+class _PatchCounts:
+    """A count record a worker prints on stdout; other fields and lines are ignored."""
+
+    completed: int
+    total: int
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.completed <= self.total:
+            raise ValueError("Invalid patch progress counts")
+
+
+_patch_counts = TypeAdapter(_PatchCounts)
+
+
+def _read_worker_progress(stream: BinaryIO, report: Callable[[int, int], None]) -> None:
+    """Report count records and drain output even if observation is unavailable."""
+    reporting = True
+    for line in stream:
+        try:
+            counts = _patch_counts.validate_json(line, strict=True)
+        except ValidationError:
+            continue
+        if reporting:
+            try:
+                report(counts.completed, counts.total)
+            except Exception:
+                logger.warning("Inference progress updates unavailable", exc_info=True)
+                reporting = False
+
+
 def _run_process(
     command: list[str],
     timeout: float,
@@ -161,7 +192,7 @@ def _run_process(
             if sink is not None:
                 assert process.stdout is not None
                 reader = threading.Thread(
-                    target=read_worker_progress,
+                    target=_read_worker_progress,
                     args=(process.stdout, sink.publish),
                     daemon=True,
                 )

@@ -211,6 +211,9 @@ forbidden_modules = [
     "monai_service.application",
     "monai_service.models",
     "monai_service.registry",
+    "monai_service.worker_io",
+    "arg_inference",
+    "model_o_inference",
     "vessel_deployment",
     "monai_service.adapters.mlflow",
     "monai_service.app",
@@ -300,6 +303,8 @@ type = "forbidden"
 source_modules = ["monai_service.worker_io"]
 forbidden_modules = [
     "monai_service.models",
+    "arg_inference",
+    "model_o_inference",
     "monai_service.registry",
     "monai_service.adapters",
     "monai_service.application",
@@ -319,6 +324,7 @@ type = "forbidden"
 source_modules = ["monai_service.registry"]
 forbidden_modules = [
     "monai_service.models",
+    "monai_service.worker_io",
     "monai_service.application",
     "monai_service.app",
     "monai_service.tasks",
@@ -413,6 +419,7 @@ forbidden_modules = [
     "monai_service.application",
     "monai_service.models",
     "monai_service.registry",
+    "monai_service.worker_io",
     "monai_service.adapters.mlflow",
     "monai_service.tasks",
     "monai_service.app",
