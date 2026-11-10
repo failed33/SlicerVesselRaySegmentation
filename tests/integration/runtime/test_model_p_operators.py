@@ -208,8 +208,12 @@ def moe_finite_guard(comparison: bool) -> Pattern:
     """
     rng = np.random.default_rng(4)
     hidden = rng.standard_normal((16, 8, 10), np.float32)
-    hidden[0, 1, 2], hidden[3, 0, 5], hidden[7, 4, 9] = np.nan, np.inf, -np.inf
-    g = _Graph(hidden=hidden, ray_mask=rng.random((16, 10)) < 0.8)
+    rays, samples = [0, 3, 7], [2, 5, 9]
+    hidden[rays, [1, 0, 4], samples] = np.nan, np.inf, -np.inf
+    ray_mask = rng.random((16, 10)) < 0.8
+    # Only the guard can zero these unmasked samples.
+    ray_mask[rays, samples] = True
+    g = _Graph(hidden=hidden, ray_mask=ray_mask)
     if comparison:
         largest = g.constant(np.finfo(np.float32).max)
         finite = g("LessOrEqual", g("Abs", "hidden"), largest)
