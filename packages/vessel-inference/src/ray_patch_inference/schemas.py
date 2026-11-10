@@ -1,4 +1,4 @@
-"""ModelO request inputs, independent of serving and scene frameworks."""
+"""Polyline request inputs, independent of serving and scene frameworks."""
 
 from typing import Annotated
 

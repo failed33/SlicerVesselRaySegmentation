@@ -10,30 +10,25 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from .inputs import PackedRayCase
-
 
 class SupportsClose(Protocol):
     def close(self) -> None: ...
 
 
-class PatchPipeline[Pending: SupportsClose](Protocol):
+class PatchPipeline[Case, Pending: SupportsClose](Protocol):
     """One capacity group's owned session; each submission is closed by the caller."""
 
-    def submit(self, case: PackedRayCase) -> Pending: ...
+    def submit(self, case: Case) -> Pending: ...
 
     def collect(self, pending: Pending) -> NDArray[np.bool_]: ...
 
     def close(self) -> None: ...
 
 
-type PatchFactory = Callable[[PackedRayCase], PatchPipeline[Any]]
-
-
 @dataclass(frozen=True)
-class PatchBackend:
+class PatchBackend[Case]:
     """An opened device and its ORT provider, holding the request CT for every group pipeline."""
 
     name: str
     provider: str
-    open_pipeline: PatchFactory
+    open_pipeline: Callable[[Case], PatchPipeline[Case, Any]]

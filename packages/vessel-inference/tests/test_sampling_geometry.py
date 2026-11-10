@@ -7,15 +7,15 @@ from typing import cast
 
 import numpy as np
 import pytest
-from model_o_inference.constants import NUM_RAYS, model_o_geometry
-from model_o_inference.geometry import RayGeometryConfig
-from model_o_inference.planning import (
+from ray_patch_inference.constants import NUM_RAYS, V6_RAY_GEOMETRY
+from ray_patch_inference.geometry import RayGeometryConfig
+from ray_patch_inference.planning import (
     V6_PATCH_SETTINGS,
     PatchPlan,
     PatchSettings,
     build_patch_plans,
 )
-from model_o_inference.preparation import (
+from ray_patch_inference.preparation import (
     PolylineOutsideVolume,
     RayContext,
     prepare_ray_context,
@@ -62,7 +62,7 @@ def test_preparation_uses_max_spacing_q16_positions_and_float32_origin_hu() -> N
 
 def test_preparation_drops_outside_origins_short_rays_and_empty_origins() -> None:
     volume = np.zeros((6, 6, 6), dtype=np.float32)
-    geometry = model_o_geometry()
+    geometry = V6_RAY_GEOMETRY
     # Origins at z = -1.3, -0.3, 0.7, 1.7 and 2.7: the first rounds outside the volume.
     context = prepare_ray_context([[[-1.3, 3, 3], [2.7, 3, 3]]], volume, geometry, (1, 1, 1))
     voxels = round_fixed_to_voxel(context.ray_lattice_fp[:, :3])

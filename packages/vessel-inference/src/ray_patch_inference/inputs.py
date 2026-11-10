@@ -1,4 +1,4 @@
-"""Packed Q16 patch geometry and the NumPy specification of ModelO's patch inputs."""
+"""Packed Q16 patch geometry and the NumPy specification of the patch kernel's inputs."""
 
 from __future__ import annotations
 

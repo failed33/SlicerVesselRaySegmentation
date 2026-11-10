@@ -12,13 +12,14 @@ import numpy as np
 import onnxruntime as ort
 from cuda_ort import initialize_cuda
 from cuda_ort.host import CudaHost
+from ray_patch_inference.constants import PATCH_SIZE
+from ray_patch_inference.cuda_inputs import CudaPatchInputs
+from ray_patch_inference.inputs import PackedRayCase
+from ray_patch_inference.patch_execution import PatchBackend
+from ray_patch_inference.stitching import mask_from_logits
 
-from .constants import OUTPUT_NAME, OUTPUT_SHAPE, PATCH_SIZE
-from .cuda_inputs import CudaPatchInputs
+from .constants import OUTPUT_NAME, OUTPUT_SHAPE
 from .graph import prepare_model_o
-from .inputs import PackedRayCase
-from .patch_execution import PatchBackend
-from .stitching import mask_from_logits
 
 _PROVIDER = "CUDAExecutionProvider"
 
@@ -99,7 +100,7 @@ class CudaPatchInference:
 
 
 @contextmanager
-def open_cuda(model_path: Path, volume: np.ndarray) -> Iterator[PatchBackend]:
+def open_cuda(model_path: Path, volume: np.ndarray) -> Iterator[PatchBackend[PackedRayCase]]:
     """Open the CUDA host and keep the CT resident on its stream."""
     initialize_cuda()
     with closing(CudaHost()) as host:

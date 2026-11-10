@@ -1,7 +1,11 @@
 # Vessel inference
 
-`vessel-inference` supplies shared ARG and ModelO inference. The base wheel
-depends only on [`vessel-rays`](../vessel-rays/README.md),
+`vessel-inference` supplies shared ARG and ModelO inference. `ray_patch_inference`
+holds the model-agnostic part of ray-patch inference: v6 constants and geometry,
+request schema, CPU preparation and planning, the Slang patch-input kernel with its
+Dawn and CUDA builders, generic ONNX graph preparation, stitching and the request
+driver. `model_o_inference` adds the seven-input ModelO graph contract and its
+Dawn and CUDA pipelines. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
 [`vessel-gpu`](../vessel-gpu/README.md) (without its native extras), NumPy and SciPy and is
 tested on Python 3.12 and 3.14. Optional extras select `arg`, `model-o`, `schemas`,
 `dawn` or `cuda`. Native inference and the MONAI Label environment
@@ -23,7 +27,7 @@ apart along each polyline, including both endpoints, and quantized to Q16. Origi
 outside the CT, rays with fewer than two samples before their first volume exit and
 origins left without rays are dropped before planning. Polyline vertices outside
 the CT are rejected. Rays keep their full physical length; samples outside the patch
-carry voxel index -1 and do not scatter. `inputs.reference_patch_inputs` is the
+carry voxel index -1 and do not scatter. `ray_patch_inference.inputs.reference_patch_inputs` is the
 NumPy specification of the seven tensors the Slang kernel builds. Output logits are checked for finite values,
 thresholded strictly above zero and combined by boolean union. No final sigmoid,
 probability accumulator, smoothing or morphological closing is required.
@@ -55,7 +59,7 @@ origin and direction. GPU resources are scoped to the call.
 
 ```python
 from model_o_inference.runtime import ModelOExecution, predict_model_o_image
-from model_o_inference.schemas import ModelOParameters
+from ray_patch_inference.schemas import ModelOParameters
 
 mask, metadata = predict_model_o_image(
     image,
@@ -96,7 +100,7 @@ adds ONNX Runtime GPU 1.30 and the `cuda` extra's NVIDIA CUDA Python. See the
 [service instructions](../../deployment/monai/README.md#cuda-execution) for installation.
 
 CUDA and Dawn use the same Slang sampler, graph preparation, capacity groups,
-patch schedule, strict zero-logit threshold, binary union and preview observer.
+patch schedule, strict zero-logit threshold, binary union and progress observer.
 The CUDA path uses ORT-owned device tensors and a shared CUDA stream. NVRTC
 compiles the packaged CUDA source for the allocated device; it needs no runtime
 Slang compiler or Dawn bundle. Each inference pipeline owns its loaded CUDA

@@ -14,8 +14,8 @@ from pathlib import Path
 
 import numpy as np
 from model_o import generate
-from model_o_inference.constants import PATCH_SIZE, RAY_LENGTH
-from model_o_inference.inputs import PackedRayCase
+from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH
+from ray_patch_inference.inputs import PackedRayCase
 from vessel_rays.geometry import FIXED_POINT_SCALE
 
 _ASSETS = os.environ.get("DAWN_ORT_NATIVE_ASSETS")
@@ -38,7 +38,7 @@ def mask_to_patch(
 class PatchKernelParityTest(unittest.TestCase):
     def test_patch_inputs_equal_masked_raw_profiles(self) -> None:
         from dawn_ort import DawnHost
-        from model_o_inference.dawn_inputs import DawnPatchInputs
+        from ray_patch_inference.dawn_inputs import DawnPatchInputs
         from vessel_rays.gpu_sampling import GpuRawProfileSampler
 
         assert _ASSETS is not None

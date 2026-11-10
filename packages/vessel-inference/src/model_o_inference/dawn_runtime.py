@@ -13,13 +13,14 @@ import onnxruntime as ort
 from dawn_ort import DawnHost, DeviceTensor
 from dawn_ort.host import Buffer
 from dawn_ort.platforms import platform_config
+from ray_patch_inference.constants import PATCH_SIZE
+from ray_patch_inference.dawn_inputs import DawnPatchInputs
+from ray_patch_inference.inputs import PackedRayCase
+from ray_patch_inference.patch_execution import PatchBackend
+from ray_patch_inference.stitching import mask_from_logits
 
-from .constants import OUTPUT_NAME, OUTPUT_SHAPE, PATCH_SIZE
-from .dawn_inputs import DawnPatchInputs
+from .constants import OUTPUT_NAME, OUTPUT_SHAPE
 from .graph import create_model_o_session
-from .inputs import PackedRayCase
-from .patch_execution import PatchBackend
-from .stitching import mask_from_logits
 
 _PROVIDER = "WebGpuExecutionProvider"
 
@@ -60,7 +61,9 @@ class DawnPatchInference:
 
 
 @contextmanager
-def open_dawn(assets: Path, model_path: Path, volume: np.ndarray) -> Iterator[PatchBackend]:
+def open_dawn(
+    assets: Path, model_path: Path, volume: np.ndarray
+) -> Iterator[PatchBackend[PackedRayCase]]:
     """Register the Dawn provider, open its host and keep the CT resident."""
     provider_library = assets / platform_config(sys.platform).provider_library
     with ExitStack() as resources:

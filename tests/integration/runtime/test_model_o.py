@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 
 import numpy as np
-from model_o_inference.constants import PATCH_SIZE, RAY_LENGTH
-from model_o_inference.inputs import reference_patch_inputs
+from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH
+from ray_patch_inference.inputs import reference_patch_inputs
 from vessel_rays.geometry import FIXED_POINT_SCALE
 
 

@@ -7,15 +7,11 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 import pytest
-from model_o_inference.constants import FEATURE_CHANNELS
-from model_o_inference.graph import (
-    MODEL_METADATA,
-    _lower_group_norm,
-    prepare_model_o,
-    validate_model_o,
-)
-from model_o_inference.shader_contract import output_specs
+from model_o_inference.graph import MODEL_METADATA, prepare_model_o, validate_model_o
 from onnx import TensorProto, helper, numpy_helper
+from ray_patch_inference.constants import FEATURE_CHANNELS
+from ray_patch_inference.graph_preparation import _lower_group_norm
+from ray_patch_inference.shader_contract import output_specs
 
 
 def model():

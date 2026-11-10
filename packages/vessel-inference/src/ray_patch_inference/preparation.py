@@ -1,4 +1,4 @@
-"""Shared CT and ordered-polyline preparation for ModelO ray inputs.
+"""Shared CT and ordered-polyline preparation for ray-patch inputs.
 
 This builds compact case metadata without casting profiles or creating a GPU
 device. Polyline order defines the indices used for same-line patch gathering.

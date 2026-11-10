@@ -4,10 +4,10 @@ from __future__ import annotations
 
 
 def application_summary() -> dict[str, object]:
-    import model_o_inference.preparation as preparation
     import numpy as np
-    from model_o_inference.geometry import RayGeometryConfig
-    from model_o_inference.preparation import prepare_ray_context
+    import ray_patch_inference.preparation as preparation
+    from ray_patch_inference.geometry import RayGeometryConfig
+    from ray_patch_inference.preparation import prepare_ray_context
     from vessel_rays.geometry import FIXED_POINT_SCALE
 
     z, y, x = np.indices((5, 5, 5))

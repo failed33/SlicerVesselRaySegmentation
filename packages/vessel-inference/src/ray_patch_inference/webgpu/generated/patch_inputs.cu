@@ -1,7 +1,7 @@
 #include "slang-cuda-prelude.h"
 
 
-#line 4 "packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang"
+#line 4 "packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang"
 struct PatchConfig_0
 {
     uint depth_0;
@@ -275,7 +275,7 @@ __device__ RayGeometry_0 slang_ldg_1(RayGeometry_0 * ptr_1)
 }
 
 
-#line 33 "packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang"
+#line 33 "packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang"
 __device__ int3  patchCorner_0()
 {
 
@@ -520,7 +520,7 @@ __device__ float sampleHU_0(int3  posFP_0)
 }
 
 
-#line 34 "packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang"
+#line 34 "packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang"
 __device__ bool inPatch_0(int3  v_5)
 {
 
@@ -628,7 +628,7 @@ __device__ void buildRay_0(uint ray_1)
 #line 15
         int3  posFP_1 = originFP_1 + stepFP_1 * make_int3 (int(_S52));
 
-#line 63 "packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang"
+#line 63 "packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang"
         int3  voxel_0 = roundVoxel_0(posFP_1);
         int3  local_0 = voxel_0 - _S51;
 

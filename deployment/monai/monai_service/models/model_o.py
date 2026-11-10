@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from label_inference.control import ProgressSink, check_cancelled, current_progress
-from model_o_inference.preview import PatchProgress, ProgressObserver
-from model_o_inference.schemas import ModelOParameters
 from pydantic import BeforeValidator, TypeAdapter, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from ray_patch_inference.progress import PatchProgress, ProgressObserver
+from ray_patch_inference.schemas import ModelOParameters
 
 from monai_service.contracts import (
     FileArgument,
@@ -60,7 +60,7 @@ class ModelOSettings(BaseSettings):
 def _require_polylines_inside(request: InferenceRequest[ModelOParameters]) -> None:
     """Reject vertices outside the submitted CT before any worker starts."""
     import SimpleITK as sitk
-    from model_o_inference.preparation import PolylineOutsideVolume, require_polylines_inside
+    from ray_patch_inference.preparation import PolylineOutsideVolume, require_polylines_inside
 
     reader = sitk.ImageFileReader()
     reader.SetFileName(str(request.image))

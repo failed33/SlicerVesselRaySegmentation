@@ -18,7 +18,7 @@ async def run_runtime(
         raise AssertionError("Runtime acceptance must execute inside SlicerWeb's job worker")
     import_runtime = js.Function("url", "return import(url)")
     runtime = await import_runtime(runtime_adapter_url)
-    from model_o_inference.shaders import patch_shader
+    from ray_patch_inference.shaders import patch_shader
 
     options: dict[str, Any] = dict(runtime_options)
     shader = patch_shader()
@@ -27,7 +27,7 @@ async def run_runtime(
     }
     result = json.loads(str(await runtime.run(json.dumps(options))))
     import numpy as np
-    from model_o_inference.stitching import mask_from_logits
+    from ray_patch_inference.stitching import mask_from_logits
 
     fixture = result["model_o_shaders"].pop("threshold_fixture")
     np.testing.assert_array_equal(

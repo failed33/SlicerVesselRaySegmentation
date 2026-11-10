@@ -607,11 +607,11 @@
       "FIXED_POINT_SCALE": 65536,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "84b3ead9bd3cdcdf51cd8ef95888c4ffa09c9603c3a646d67fc15f2ec36012d9",
+    "source_sha256": "4197dd7dd2793b82947bbfeec1ebfa4dabc24e328528f09073516453b926c741",
     "include_sha256": {
       "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
     },
-    "cuda_sha256": "fbf0b364c15fe839cd83e7b6465e1644d32a7cc179c6c3bf992c6582f8e4f458",
+    "cuda_sha256": "1126be7cb18da84f58e3a69c1c973dc77abf1ad7a8ad1449254b903b6c42fda3",
     "dependencies": {
       "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
       "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"

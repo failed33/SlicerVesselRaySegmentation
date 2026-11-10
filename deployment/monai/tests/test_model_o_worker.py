@@ -16,17 +16,14 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 from model_o_inference import runtime
-from model_o_inference.patch_execution import PatchBackend
-from model_o_inference.planning import V6_PATCH_SETTINGS, PatchPlan
-from model_o_inference.preparation import PolylineOutsideVolume
-from model_o_inference.preview import PatchProgress
-from model_o_inference.runtime import (
-    ModelOExecution,
-    _volume_from_image,
-    predict_model_o,
-    predict_model_o_image,
-)
+from model_o_inference.runtime import ModelOExecution, predict_model_o, predict_model_o_image
 from pydantic import ValidationError
+from ray_patch_inference import driver
+from ray_patch_inference.driver import _volume_from_image
+from ray_patch_inference.patch_execution import PatchBackend
+from ray_patch_inference.planning import V6_PATCH_SETTINGS, PatchPlan
+from ray_patch_inference.preparation import PolylineOutsideVolume
+from ray_patch_inference.progress import PatchProgress
 
 from monai_service.contracts import (
     ArtifactIdentity,
@@ -80,11 +77,10 @@ def _pipeline_double(predict, close=lambda: None):
 def _infer_patches(monkeypatch, open_pipeline, plans, volume, *, context=None, **execution):
     """Run the shared group loop on a fake backend with every capacity group."""
     backend = PatchBackend("Vulkan", "WebGpuExecutionProvider", open_pipeline)
-    monkeypatch.setattr(runtime, "_open_backend", lambda *_args: nullcontext(backend))
     execution = ModelOExecution(backend="dawn", assets=Path("unused"), **execution)
-    groups = runtime._capacity_groups(plans)
-    run = runtime._PatchRun(volume, context, groups, execution.queue_depth)
-    return runtime._infer(run, execution, Path("unused.onnx"))
+    groups = driver._capacity_groups(plans)
+    run = driver._PatchRun(volume, context, groups, execution.queue_depth)
+    return driver._infer(run, lambda _volume: nullcontext(backend), execution.observer)
 
 
 def test_polyline_schema_preserves_order_and_freezes_nested_values(
@@ -215,8 +211,8 @@ def test_workflow_rejects_unsupported_queue_depth_environment(monkeypatch, queue
 def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
     polyline_data: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overlap
 ) -> None:
-    from model_o_inference import preparation
-    from model_o_inference.constants import model_o_geometry
+    from ray_patch_inference import preparation
+    from ray_patch_inference.constants import V6_RAY_GEOMETRY
 
     voxels = np.arange(12**3, dtype=np.float32).reshape((12,) * 3)
     image = sitk.GetImageFromArray(voxels)
@@ -234,7 +230,7 @@ def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
         assert polylines_zyx == parameters.polylines_zyx
         np.testing.assert_array_equal(volume, voxels)
         assert volume.dtype == np.float32
-        assert geometry == model_o_geometry()
+        assert geometry == V6_RAY_GEOMETRY
         assert spacing_zyx == (1.4, 1.1, 0.8)
         context = prepare(polylines_zyx, volume, geometry, spacing_zyx)
         captured.append(context)
@@ -249,8 +245,8 @@ def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
         assert set(context.sample_edges) == {0, 1}
         raise PlanningReached
 
-    monkeypatch.setattr(runtime, "prepare_ray_context", record_preparation)
-    monkeypatch.setattr(runtime, "build_patch_plans", reach_planner)
+    monkeypatch.setattr(driver, "prepare_ray_context", record_preparation)
+    monkeypatch.setattr(driver, "build_patch_plans", reach_planner)
     with pytest.raises(PlanningReached):
         predict_model_o(
             input_path,
@@ -285,14 +281,14 @@ def test_worker_rejects_non_scalar_or_nonfinite_ct(kind: str, tmp_path: Path) ->
 def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
     polyline_data: dict[str, object],
 ) -> None:
-    from model_o_inference.planning import build_patch_plans
+    from ray_patch_inference.planning import build_patch_plans
 
     image = sitk.GetImageFromArray(np.full((12,) * 3, 250, dtype=np.float32))
     image.SetSpacing((0.8, 1.1, 1.4))
     volume = _volume_from_image(image)
     parameters = ModelOParameters.model_validate(polyline_data)
-    context = runtime._prepare_rays(volume, parameters)
-    sparse = runtime._plan_patches(context, parameters)
+    context = driver._prepare_rays(volume, parameters)
+    sparse = driver._plan_patches(context, parameters)
     dense = build_patch_plans(context, replace(V6_PATCH_SETTINGS, overlap=None))
     capacity = max(len(plan.ray_indices) for plan in dense)
     for plan in sparse:
@@ -303,8 +299,8 @@ def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
             and np.array_equal(candidate.ray_indices, plan.ray_indices)
             and candidate.h0 == plan.h0
         )
-        actual = runtime._ray_case(volume, context, plan, capacity)
-        expected = runtime._ray_case(volume, context, reference, capacity)
+        actual = driver._ray_case(volume, context, plan, capacity)
+        expected = driver._ray_case(volume, context, reference, capacity)
         for field in ("packed_geometry", "center"):
             np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
         assert actual.h0 == expected.h0
@@ -318,9 +314,9 @@ def test_gpu_patch_progress_logs_first_periodic_and_last_completion(monkeypatch,
         clock[0] += 5
         return np.zeros((48,) * 3, dtype=bool)
 
-    monkeypatch.setattr(runtime, "_ray_case", lambda _image, _context, plan, _capacity: plan)
-    monkeypatch.setattr(runtime.time, "perf_counter", lambda: clock[0])
-    caplog.set_level("INFO", logger=runtime.__name__)
+    monkeypatch.setattr(driver, "_ray_case", lambda _image, _context, plan, _capacity: plan)
+    monkeypatch.setattr(driver.time, "perf_counter", lambda: clock[0])
+    caplog.set_level("INFO", logger=driver.__name__)
     volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32))
 
     inference = _infer_patches(monkeypatch, lambda _case: _pipeline_double(predict), plans, volume)
@@ -343,7 +339,7 @@ def test_gpu_patch_progress_logs_first_periodic_and_last_completion(monkeypatch,
 )
 def test_capacity_groups_bound_session_count_and_cap_at_actual_maximum(counts, expected) -> None:
     plans = [PatchPlan(np.array([32, 32, 32]), np.arange(count), 250.0) for count in counts]
-    groups = runtime._capacity_groups(plans)
+    groups = driver._capacity_groups(plans)
     assert {capacity: len(group) for capacity, group in groups.items()} == expected
     assert list(groups) == sorted(expected)
     assert max(groups) == max(counts)
@@ -363,7 +359,7 @@ def test_smaller_capacity_keeps_real_ray_geometry_and_invalid_padding() -> None:
     )
     volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32), spacing=(1.4, 1.1, 0.8))
     plan = PatchPlan(np.array([6, 6, 6]), np.array([1, 0]), 250.0)
-    small, large = (runtime._ray_case(volume, context, plan, capacity) for capacity in (4, 8))
+    small, large = (driver._ray_case(volume, context, plan, capacity) for capacity in (4, 8))
     np.testing.assert_array_equal(small.packed_geometry, large.packed_geometry[:4])
     lattice = small.packed_geometry[:, 1:].view(np.int32)
     np.testing.assert_array_equal(lattice[:2], context.ray_lattice_fp[[1, 0]])
@@ -380,7 +376,7 @@ def test_smaller_capacity_keeps_real_ray_geometry_and_invalid_padding() -> None:
 def test_grouped_inference_opens_one_group_at_a_time_and_preserves_max_union(
     monkeypatch, caplog, observed, queue_depth
 ) -> None:
-    from model_o_inference.stitching import MaskMerger
+    from ray_patch_inference.stitching import MaskMerger
 
     counts = [1024, 56320, 8192, 32768, 17408, 3072]
     plans = [
@@ -419,8 +415,8 @@ def test_grouped_inference_opens_one_group_at_a_time_and_preserves_max_union(
 
         return _pipeline_double(predict, close)
 
-    monkeypatch.setattr(runtime, "_ray_case", ray_case)
-    caplog.set_level("INFO", logger=runtime.__name__)
+    monkeypatch.setattr(driver, "_ray_case", ray_case)
+    caplog.set_level("INFO", logger=driver.__name__)
     inference = _infer_patches(
         monkeypatch,
         open_pipeline,
@@ -456,7 +452,7 @@ def test_grouped_inference_releases_current_group_when_prediction_fails(monkeypa
     def open_pipeline(_case):
         return _pipeline_double(predict, lambda: closed.append(True))
 
-    monkeypatch.setattr(runtime, "_ray_case", lambda *_args: None)
+    monkeypatch.setattr(driver, "_ray_case", lambda *_args: None)
     volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32))
     with pytest.raises(RuntimeError, match="prediction failed"):
         _infer_patches(monkeypatch, open_pipeline, plans, volume)
@@ -481,7 +477,7 @@ def test_progress_observer_failure_stops_patches_and_releases_gpu_group(
     def open_pipeline(_case):
         return _pipeline_double(predict, lambda: closed.append(True))
 
-    monkeypatch.setattr(runtime, "_ray_case", lambda _image, _context, plan, _capacity: plan)
+    monkeypatch.setattr(driver, "_ray_case", lambda _image, _context, plan, _capacity: plan)
     volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32))
     with pytest.raises(error, match="progress failed"):
         _infer_patches(
@@ -509,7 +505,7 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
         return _pipeline_double(lambda _case: np.ones((48,) * 3, dtype=bool))
 
     monkeypatch.setattr(dawn_runtime, "DawnPatchInference", pipeline)
-    caplog.set_level("DEBUG", logger=runtime.__name__)
+    caplog.set_level("DEBUG", logger=driver.__name__)
     baseline = predict_model_o(
         input_path,
         tmp_path / "model",
@@ -608,7 +604,7 @@ def test_empty_patch_plan_fails_before_opening_a_device(polyline_data, monkeypat
     def unexpected_backend(*_args):
         raise AssertionError("No device may open without patches")
 
-    monkeypatch.setattr(runtime, "build_patch_plans", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(driver, "build_patch_plans", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(runtime, "_open_backend", unexpected_backend)
     with pytest.raises(ValueError, match="no patches"):
         predict_model_o_image(

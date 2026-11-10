@@ -14,10 +14,10 @@ import numpy as np
 from cuda_ort import initialize_cuda
 from cuda_ort.host import CudaHost
 from model_o import attach_model, generate, generate_dense
-from model_o_inference.cuda_inputs import CudaPatchInputs
 from model_o_inference.cuda_runtime import CudaPatchInference
-from model_o_inference.inputs import PackedRayCase
-from model_o_inference.stitching import mask_from_logits
+from ray_patch_inference.cuda_inputs import CudaPatchInputs
+from ray_patch_inference.inputs import PackedRayCase
+from ray_patch_inference.stitching import mask_from_logits
 
 
 def run(directory: Path) -> dict:

@@ -1,5 +1,5 @@
-// ModelO's v6 Q16 sampling and seven ONNX input tensors;
-// model_o_inference.inputs.reference_patch_inputs is the reference.
+// The v6 Q16 ray sampling and seven patch input tensors;
+// ray_patch_inference.inputs.reference_patch_inputs is the reference.
 // Each invocation owns one complete ray, including its packed mask words.
 struct PatchConfig {
     uint depth; uint height; uint width; uint rayCount;

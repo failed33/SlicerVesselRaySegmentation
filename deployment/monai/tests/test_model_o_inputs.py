@@ -8,8 +8,8 @@ from typing import cast
 import numpy as np
 import pytest
 from dawn_ort.host import Buffer, DawnHost, Kernel
-from model_o_inference.dawn_inputs import DawnPatchInputs
-from model_o_inference.inputs import PackedRayCase, pack_ray_geometry
+from ray_patch_inference.dawn_inputs import DawnPatchInputs
+from ray_patch_inference.inputs import PackedRayCase, pack_ray_geometry
 from vessel_rays.lattice import ray_lattice
 from vessel_rays.shaders import Shader
 

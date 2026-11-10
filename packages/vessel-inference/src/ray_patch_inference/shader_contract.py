@@ -1,4 +1,4 @@
-"""ModelO's semantic ONNX tensor contract and reflected scalar config record."""
+"""The patch kernel's semantic tensor contract and reflected scalar config record."""
 
 from __future__ import annotations
 

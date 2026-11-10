@@ -1,4 +1,4 @@
-"""Same-polyline spatial gathering for ModelO patch inference."""
+"""Same-polyline spatial gathering for ray-patch inference."""
 
 from __future__ import annotations
 

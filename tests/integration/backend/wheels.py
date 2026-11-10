@@ -35,6 +35,7 @@ def check_installed_packages() -> dict[str, str]:
         "dawn_ort",
         "cuda_ort",
         "arg_inference",
+        "ray_patch_inference",
         "model_o_inference",
         "monai_service",
         "label_inference",
@@ -48,7 +49,7 @@ def check_installed_packages() -> dict[str, str]:
         path = Path(spec.origin).resolve()
         assert path.is_relative_to(Path(sys.prefix).resolve()), (name, path, sys.prefix)
         locations[name] = str(path.relative_to(sys.prefix))
-    from model_o_inference.shaders import patch_shader
+    from ray_patch_inference.shaders import patch_shader
     from vessel_rays.shaders import raw_profile_shader
 
     for load in (patch_shader, raw_profile_shader):

@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from model_o_inference.stitching import MaskMerger, mask_from_logits
+from ray_patch_inference.stitching import MaskMerger, mask_from_logits
 
 
 def test_zero_boundary_includes_positive_subnormals_and_excludes_signed_zero():

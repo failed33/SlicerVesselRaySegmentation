@@ -38,7 +38,7 @@ def test_numerical_modules_import_only_standard_library_numpy_and_scipy():
     violations = [
         (module, name)
         for module in _NUMERICAL_MODULES
-        for name in _absolute_imports(_SOURCE / "model_o_inference" / f"{module}.py")
+        for name in _absolute_imports(_SOURCE / "ray_patch_inference" / f"{module}.py")
         if name.split(".")[0] not in allowed
     ]
     assert not violations, violations
@@ -57,11 +57,12 @@ import sys
 sys.path[:0] = sys.argv[1:]
 import arg_inference
 from arg_inference.plans import Plan, load_plan
-from model_o_inference.constants import model_o_geometry
-from model_o_inference.geometry import RayGeometryConfig
-from model_o_inference.shaders import patch_shader
+import model_o_inference.constants
+from ray_patch_inference.constants import V6_RAY_GEOMETRY
+from ray_patch_inference.geometry import RayGeometryConfig
+from ray_patch_inference.shaders import patch_shader
 from vessel_rays.shaders import raw_profile_shader
-assert model_o_geometry().num_rays > 0
+assert V6_RAY_GEOMETRY.num_rays > 0
 assert patch_shader().code and raw_profile_shader("wgsl").code
 assert not {'numpy', 'scipy', 'onnxruntime', 'SimpleITK', 'pydantic', 'mlflow', 'torch'} & sys.modules.keys()
 """,
@@ -106,7 +107,7 @@ def test_model_runtime_has_no_source_checkout_or_serving_dependencies():
     forbidden = {"VesselPathTracerLib", "VesselBranchSplitterLib", "monai_service", "examples"}
     violations = [
         (str(path.relative_to(_SOURCE)), name)
-        for package in ("arg_inference", "model_o_inference")
+        for package in ("arg_inference", "model_o_inference", "ray_patch_inference")
         for path in (_SOURCE / package).rglob("*.py")
         for name in _absolute_imports(path)
         if name.split(".")[0] in forbidden

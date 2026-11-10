@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from model_o_inference.constants import PATCH_SIZE
-from model_o_inference.inputs import reference_patch_inputs
-from model_o_inference.shader_contract import config_record, output_specs
+from ray_patch_inference.constants import PATCH_SIZE
+from ray_patch_inference.inputs import reference_patch_inputs
+from ray_patch_inference.shader_contract import config_record, output_specs
 from vessel_rays.lattice import FIXED_POINT_SCALE
 
 
@@ -169,8 +169,8 @@ def generate_dense(output: Path) -> None:
 def run_native(host: Any, directory: Path) -> dict[str, Any]:
     import onnxruntime as ort
     from dawn_ort import DeviceTensor, GpuSession
-    from model_o_inference.dawn_inputs import DawnPatchInputs
-    from model_o_inference.inputs import PackedRayCase
+    from ray_patch_inference.dawn_inputs import DawnPatchInputs
+    from ray_patch_inference.inputs import PackedRayCase
 
     manifest = json.loads((directory / "model_o.json").read_text())
     geometry = np.fromfile(directory / manifest["geometry"], np.uint32).reshape(-1, 7)
@@ -251,7 +251,7 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
         builder.close()
         assert not ct.closed, "Borrowed CT was released by the input builder"
         trained = run_trained_native(host, directory, manifest, ct) if "model" in manifest else None
-        from model_o_inference.stitching import mask_from_logits
+        from ray_patch_inference.stitching import mask_from_logits
 
         values = np.fromfile(directory / "logits.bin", np.float32)
         logits = host.empty(values.shape, values.dtype)
@@ -331,7 +331,7 @@ def run_trained_native(
     host: Any, directory: Path, manifest: dict[str, Any], ct: Any
 ) -> dict[str, Any]:
     from model_o_inference.dawn_runtime import DawnPatchInference
-    from model_o_inference.inputs import PackedRayCase
+    from ray_patch_inference.inputs import PackedRayCase
 
     model_path = directory / manifest["model"]["file"]
     assert hashlib.sha256(model_path.read_bytes()).hexdigest() == manifest["model"]["sha256"]

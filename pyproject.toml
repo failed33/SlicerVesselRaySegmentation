@@ -111,6 +111,7 @@ root_packages = [
     "cuda_ort",
     "arg_inference",
     "model_o_inference",
+    "ray_patch_inference",
     "label_inference",
     "model_artifacts",
     "monai_service",
@@ -119,12 +120,13 @@ include_external_packages = true
 
 [[tool.importlinter.contracts]]
 id = "distribution-layers"
-name = "Ray numerics, GPU runtimes, model inference and the service depend downwards"
+name = "Ray numerics, GPU runtimes, ray-patch and model inference and the service depend downwards"
 type = "layers"
 layers = [
     "monai_service",
     "label_inference | model_artifacts",
     "arg_inference | model_o_inference",
+    "ray_patch_inference",
     "dawn_ort | cuda_ort",
     "vessel_rays",
 ]
@@ -135,6 +137,7 @@ name = "Shared inference is independent of the Slicer application"
 type = "forbidden"
 source_modules = [
     "vessel_rays",
+    "ray_patch_inference",
     "model_o_inference",
     "dawn_ort",
     "cuda_ort",
@@ -219,6 +222,7 @@ forbidden_modules = [
     "monai_service.worker_io",
     "arg_inference",
     "model_o_inference",
+    "ray_patch_inference",
     "vessel_deployment",
     "monai_service.adapters.mlflow",
     "monai_service.app",
@@ -310,6 +314,7 @@ forbidden_modules = [
     "monai_service.models",
     "arg_inference",
     "model_o_inference",
+    "ray_patch_inference",
     "monai_service.registry",
     "monai_service.adapters",
     "monai_service.application",

@@ -2,7 +2,7 @@
 
 import numpy as np
 from cuda_ort.host import parameter_record
-from model_o_inference.shaders import patch_shader
+from ray_patch_inference.shaders import patch_shader
 
 
 def test_cuda_reflection_preserves_packed_onnx_buffers_and_pointer_order():

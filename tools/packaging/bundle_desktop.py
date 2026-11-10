@@ -128,7 +128,7 @@ def bundle(native: Path, wheels: list[Path], output: Path, uv: str) -> Path:
 import importlib.metadata, importlib.util, json, os, pathlib, sys
 os.environ.setdefault('ORT_DISABLE_TELEMETRY', '1')
 import numpy, onnxruntime
-import model_o_inference.preparation, arg_inference.plans
+import ray_patch_inference.preparation, arg_inference.plans
 for name in ('torch', 'triton', 'nnunetv2', 'monailabel', 'mlflow', 'kubernetes'):
     assert importlib.util.find_spec(name) is None, name
 assert pathlib.Path(onnxruntime.__file__).is_relative_to(pathlib.Path(sys.prefix))

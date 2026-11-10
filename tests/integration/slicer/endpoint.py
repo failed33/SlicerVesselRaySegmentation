@@ -130,9 +130,9 @@ def create_application(
     from fastapi import HTTPException
     from fastapi import Request as HttpRequest
     from fastapi.middleware.cors import CORSMiddleware
-    from model_o_inference.schemas import ModelOParameters
     from monailabel.config import settings
     from pydantic import AnyHttpUrl
+    from ray_patch_inference.schemas import ModelOParameters
     from tests.fixtures import FixedArtifactSource, SmokeWorkflow
 
     from monai_service.adapters.execution import LocalProcessExecutor

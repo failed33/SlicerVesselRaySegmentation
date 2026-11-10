@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from model_o_inference import dawn_runtime, runtime
-from model_o_inference.planning import PatchPlan
+from ray_patch_inference import driver
+from ray_patch_inference.planning import PatchPlan
 
 
 class _Buffer:
@@ -133,7 +135,7 @@ def test_window_copies_each_output_before_reuse_and_collects_partial_tail(
     host = _Host()
     pipeline = _pipeline(monkeypatch, host)
     saved = []
-    with closing(runtime._predict_windows(pipeline, _cases(7), queue_depth)) as predictions:
+    with closing(driver._predict_windows(pipeline, _cases(7), queue_depth)) as predictions:
         for plan, mask in predictions:
             saved.append(mask)
             np.testing.assert_array_equal(mask, np.full((48,) * 3, plan.h0 > 0.5, bool))
@@ -168,7 +170,7 @@ def test_submission_and_collection_failures_close_all_pending_stages(
     elif failure in ("first_map", "second_map"):
         host.fail_read = 1 if failure == "first_map" else 2
     with pytest.raises(RuntimeError, match="stage failed|map failed|non-finite"):
-        with closing(runtime._predict_windows(pipeline, _cases(7), queue_depth)) as predictions:
+        with closing(driver._predict_windows(pipeline, _cases(7), queue_depth)) as predictions:
             list(predictions)
     assert host.stages and all(stage.closed for stage in host.stages)
     expected_stages = (
@@ -201,15 +203,13 @@ def test_consumer_failure_closes_uncollected_stages_before_group_and_ct(
     monkeypatch.setattr(dawn_runtime, "DawnHost", lambda _path: host)
     monkeypatch.setattr(dawn_runtime.ort, "register_execution_provider_library", lambda *_: None)
     monkeypatch.setattr(dawn_runtime.ort, "unregister_execution_provider_library", lambda *_: None)
-    monkeypatch.setattr(
-        runtime, "_ray_case", lambda _volume, _context, plan, _capacity: _case(plan)
-    )
+    monkeypatch.setattr(driver, "_ray_case", lambda _volume, _context, plan, _capacity: _case(plan))
     if failure == "merge":
-        from model_o_inference.stitching import MaskMerger
+        from ray_patch_inference.stitching import MaskMerger
 
         monkeypatch.setattr(MaskMerger, "aggregate", fail)
-    run = runtime._PatchRun(
-        SimpleNamespace(array=volume), None, runtime._capacity_groups(plans), queue_depth
+    run = driver._PatchRun(
+        SimpleNamespace(array=volume), None, driver._capacity_groups(plans), queue_depth
     )
     execution = runtime.ModelOExecution(
         backend="dawn",
@@ -217,8 +217,9 @@ def test_consumer_failure_closes_uncollected_stages_before_group_and_ct(
         queue_depth=queue_depth,
         observer=fail if failure == "observer" else None,
     )
+    open_backend = partial(runtime._open_backend, execution, Path("unused.onnx"))
     with pytest.raises(RuntimeError, match="consumer failed"):
-        runtime._infer(run, execution, Path("unused.onnx"))
+        driver._infer(run, open_backend, execution.observer)
     assert closed == ["group"]
     assert len(borrowed_ct) == 1 and borrowed_ct[0].closed
     assert host.events[-1] == "host closed"

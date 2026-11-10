@@ -1,4 +1,4 @@
-"""Typed patch progress, independent of image previews and hosting."""
+"""Typed patch progress, independent of hosting."""
 
 from collections.abc import Callable
 from dataclasses import dataclass

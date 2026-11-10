@@ -1,4 +1,4 @@
-"""Run the production ModelO ray shader on the Dawn device used by ORT.
+"""Run the production patch-input shader on the Dawn device used by ORT.
 
 Only compact geometry and patch metadata enter through Python. The seven
 generated tensors remain in caller-owned buffers, in the shipped ONNX dtypes.

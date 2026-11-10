@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 from model_o_inference.constants import INPUT_NAMES
-from model_o_inference.shader_contract import config_record, output_specs
-from model_o_inference.shaders import patch_shader
+from ray_patch_inference.shader_contract import config_record, output_specs
+from ray_patch_inference.shaders import patch_shader
 
 
 def test_packed_records_and_final_onnx_tensor_types():

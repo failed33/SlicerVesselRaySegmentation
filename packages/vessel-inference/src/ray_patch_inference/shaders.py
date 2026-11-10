@@ -1,4 +1,4 @@
-"""Load ModelO's generated patch-input kernel with its compile constants."""
+"""Load the generated v6 patch-input kernel with its compile constants."""
 
 from __future__ import annotations
 
@@ -12,5 +12,5 @@ from .constants import SHADER_CONSTANTS
 
 @cache
 def patch_shader(target: ShaderTarget = "wgsl") -> Shader:
-    """Return the verified kernel that builds ModelO's seven ONNX inputs."""
+    """Return the verified kernel that builds the seven patch input tensors."""
     return load_shader(Path(__file__).with_name("webgpu"), "patch_inputs", target, SHADER_CONSTANTS)
