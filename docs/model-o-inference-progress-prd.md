@@ -37,7 +37,7 @@ flowchart TB
     R --> N["_ProgressReporter.advance"]
 ```
 
-[`_ProgressReporter.advance`](../packages/vessel-inference/src/model_o_inference/runtime.py) increments the counter and creates [`PatchProgress`](../packages/vessel-inference/src/model_o_inference/preview.py). Direct execution uses its callback. Service-launched processes emit count records on stdout; the existing executor forwards them while it waits for execution.
+[`_ProgressReporter.advance`](../packages/vessel-inference/src/ray_patch_inference/driver.py) increments the counter and creates [`PatchProgress`](../packages/vessel-inference/src/ray_patch_inference/progress.py). Direct execution uses its callback. Service-launched processes emit count records on stdout; the existing executor forwards them while it waits for execution.
 
 ## Task lifecycle
 

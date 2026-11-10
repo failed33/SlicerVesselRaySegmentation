@@ -415,8 +415,8 @@ under ignored `build/shader-research/`, including `compiler.json`,
 
 ### Production shader build and contract
 
-The ModelO ray builder is authored in
-`packages/vessel-inference/src/model_o_inference/webgpu/patch_inputs.slang`. It
+The v6 ray-patch input builder, shared by ray-patch models, is authored in
+`packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang`. It
 textually includes the shared Q16 rounding, clamped trilinear sampling and ray
 stepping in `packages/vessel-rays/src/vessel_rays/webgpu/rays.slang`; a Slang
 module `import` cannot reference the including kernel's buffers, and inclusion
@@ -448,7 +448,7 @@ The ray shader directly declares ten storage buffers, a 32-byte config record,
 int64 indices. Three-scalar output records preserve ONNX's 12-byte `(N,3)` row
 stride; plain float3 arrays would have a 16-byte stride under the
 [WGSL layout rules](https://www.w3.org/TR/WGSL/#alignment-and-size). Each
-120-sample ray owns complete packed mask words; `model_o_inference.constants`
+120-sample ray owns complete packed mask words; `ray_patch_inference.constants`
 rejects ray lengths not divisible by four.
 
 | Owner | Responsibility |
@@ -458,8 +458,8 @@ rejects ray lengths not divisible by four.
 | Python tensor contract | ONNX names, logical shapes, dtypes and byte lengths |
 | Existing GPU hosts | Shared device/buffer ownership, dispatch, ORT binding and readback |
 
-`vessel_rays.shaders` loads and verifies resources; `model_o_inference.shaders`
-supplies ModelO's directory and constants. `shader_contract.py` retains semantic
+`vessel_rays.shaders` loads and verifies resources; `ray_patch_inference.shaders`
+supplies the kernel directory and constants. `shader_contract.py` retains semantic
 ONNX types because reflection cannot infer that uint storage holds bool bytes or
 int64 words. The `vessel-gpu` hosts bind buffers by reflected resource name;
 `dawn_inputs.py` reuses the request's CT buffer. Config marshalling supports the explicit contiguous
@@ -483,7 +483,7 @@ the patch with -1 off the patch or beyond the prefix, bit for bit. Capacity padd
 rays stay all-invalid with index -1.
 
 `tests/integration/runtime/fixtures.py` generates the existing shared ORT cases
-and `model_o/` fixtures from `model_o_inference.inputs.reference_patch_inputs`,
+and `model_o/` fixtures from `ray_patch_inference.inputs.reference_patch_inputs`,
 the NumPy specification of the kernel. It reuses the SciPy raw sampler and the
 lattice's patch-index rule, and its float32 operations follow the training batch
 adapter.
