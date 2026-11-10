@@ -6,7 +6,13 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from model_p_inference.context import context_bounds, context_box, crop_context, ray_extent
+from model_p_inference.context import (
+    context_bounds,
+    context_box,
+    crop_context,
+    ray_extent,
+    required_context_halo,
+)
 from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH, V6_RAY_GEOMETRY
 from ray_patch_inference.planning import V6_PATCH_SETTINGS, PatchSettings, build_patch_plans
 from ray_patch_inference.preparation import prepare_ray_context
@@ -93,6 +99,12 @@ def test_exact_bounds_follow_q16_floor_ceiling_halo_and_source_alignment():
     np.testing.assert_array_equal(upper, [3, 10, 5])
     with pytest.raises(ValueError, match="valid physical ray"):
         ray_extent(origins, steps, np.zeros(2))
+
+
+def test_halo_covers_convolution_support_and_trilinear_reads_per_axis():
+    assert required_context_halo(((2, 2, 2), (2, 2, 2))) == (15, 15, 15)
+    assert required_context_halo(((1, 2, 2), (2, 2, 2))) == (9, 15, 15)
+    assert required_context_halo(((1, 1, 1), (1, 1, 3))) == (7, 7, 11)
 
 
 def test_crop_repeats_edge_voxels_and_scales_hu():

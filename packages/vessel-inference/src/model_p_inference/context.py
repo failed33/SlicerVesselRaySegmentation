@@ -9,10 +9,9 @@ every patch's training bounds.
 The larger crop yields the training features at every valid ray sample, exactly in
 real arithmetic, when: (1) it contains the training bounds; (2) both lower corners
 are multiples of the encoder's cumulative stride in the source grid, so every
-level's feature lattice coincides; (3) the halo is at least the encoder's support
-radius plus one final stride for trilinear sampling (15 voxels for strides 2, 2;
-v6 uses 16), so no feature read by a valid sample sees the training crop's zero
-padding; (4) the encoder normalizes only over channels per voxel; (5) both crops
+level's feature lattice coincides; (3) the halo is at least
+``required_context_halo`` on every axis, so no feature read by a valid sample sees
+the training crop's zero padding; (4) the encoder normalizes only over channels per voxel; (5) both crops
 replicate CT edge voxels by source position; (6) samples beyond the physical prefix
 are masked. In float32 the features agree to rounding only: convolution
 accumulation order and the grid-normalized sampling coordinates depend on the crop
@@ -30,6 +29,25 @@ from ray_patch_inference.planning import PatchSettings
 from vessel_rays.geometry import FIXED_POINT_SCALE
 
 Triple = tuple[int, int, int]
+
+
+def required_context_halo(spatial_strides: Sequence[Sequence[int]]) -> Triple:
+    """Return the encoder's support radius plus trilinear interpolation, per ZYX axis.
+
+    Each encoder level is a residual block of two 3x3x3 convolutions, the first with
+    the level's stride (the native level has stride 1), and pointwise skips and
+    projections. Feature centers keep the context's zero origin, so a level widens
+    the radius by one cumulative stride before and one after its strided
+    convolution. Trilinear sampling reads up to one final cumulative stride beyond a
+    query. Strides (2, 2, 2) twice give receptive field 23 and halo 15.
+    """
+    radius = np.zeros(3, dtype=np.int64)
+    cumulative = np.ones(3, dtype=np.int64)
+    for stride in [(1, 1, 1), *spatial_strides]:
+        radius += cumulative
+        cumulative *= stride
+        radius += cumulative
+    return _triple(radius + cumulative)
 
 
 def ray_extent(

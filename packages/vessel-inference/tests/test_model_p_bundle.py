@@ -203,3 +203,22 @@ def test_manifest_rejects_other_contracts(tmp_path, key, value, message):
     (tmp_path / MANIFEST).write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match=message):
         load_manifest(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("change", "required"),
+    [
+        ({}, 15),
+        ({"spatial_strides": [[2, 2, 2]] * 2, "grid_alignment_zyx": [4, 4, 4]}, 15),
+        ({"spatial_strides": [[1, 1, 1]] * 2, "grid_alignment_zyx": [1, 1, 1]}, 7),
+    ],
+)
+def test_manifest_requires_a_halo_covering_the_encoder_support(tmp_path, change, required):
+    manifest = {**_bundle(tmp_path), **change}
+    for halo, accepted in ((1, False), (required - 1, False), (required, True)):
+        (tmp_path / MANIFEST).write_text(json.dumps({**manifest, "halo_voxels": halo}))
+        if accepted:
+            assert load_manifest(tmp_path).halo_voxels == required
+            continue
+        with pytest.raises(ValueError, match=f"halo_voxels must be at least {required}"):
+            load_manifest(tmp_path)

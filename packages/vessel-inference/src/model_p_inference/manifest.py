@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from ray_patch_inference.constants import FEATURE_CHANNELS
 from ray_patch_inference.metadata import require_v6_metadata
 
+from .context import required_context_halo
+
 MANIFEST: Final[str] = "manifest.json"
 GRAPHS: Final[tuple[str, ...]] = ("context.onnx", "rays.onnx", "decoder.onnx")
 
@@ -23,8 +25,9 @@ class ModelPManifest(BaseModel):
 
     Literal fields admit only the variant the serving graphs implement; free strings
     record provenance. The v6 sampling and planner keys hold ``V6_METADATA``'s strings.
-    The exporter verifies the dataset allow-list and that the halo covers the
-    encoder's support; ``grid_alignment_zyx`` must equal the cumulative strides.
+    The exporter verifies the dataset allow-list. The halo must cover
+    ``required_context_halo`` and ``grid_alignment_zyx`` must equal the cumulative
+    strides, so serving's larger crop reproduces the training features.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
@@ -71,6 +74,9 @@ class ModelPManifest(BaseModel):
         first, second = self.spatial_strides
         if self.grid_alignment_zyx != tuple(a * b for a, b in zip(first, second, strict=True)):
             raise ValueError("ModelP grid_alignment_zyx must equal the cumulative spatial strides")
+        halo = max(required_context_halo(self.spatial_strides))
+        if self.halo_voxels < halo:
+            raise ValueError(f"ModelP halo_voxels must be at least {halo} for spatial_strides")
         return self
 
 
