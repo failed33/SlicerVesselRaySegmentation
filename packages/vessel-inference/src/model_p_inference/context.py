@@ -1,18 +1,17 @@
-"""ModelP's CT context: training's exact per-patch bounds and serving's static box.
+"""ModelP's CT context rules shared by training's per-patch crop and serving's tiles.
 
 Bounds are integer voxels, inclusive lower and exclusive upper. The patch frame is
 relative to the patch corner ``trunc(center) - PATCH_SIZE // 2``; the source frame
-indexes the CT. Training crops ``context_bounds`` per patch. Serving crops one
-``ContextBox`` shape per request, aligned in the same source grid, that contains
-every patch's training bounds.
+indexes the CT. Training crops ``context_bounds`` per patch; serving encodes the
+tiles of ``model_p_inference.tiles`` once per request.
 
-The larger crop yields the training features at every valid ray sample, exactly in
-real arithmetic, when: (1) it contains the training bounds; (2) both lower corners
-are multiples of the encoder's cumulative stride in the source grid, so every
-level's feature lattice coincides; (3) the halo is at least
-``required_context_halo`` on every axis, so no feature read by a valid sample sees
-the training crop's zero padding; (4) the encoder normalizes only over channels per voxel; (5) both crops
-replicate CT edge voxels by source position; (6) samples beyond the physical prefix
+Another crop yields the training features at every valid ray sample, exactly in
+real arithmetic, when: (1) both lower corners are multiples of the encoder's
+cumulative stride in the source grid, so every level's feature lattice coincides;
+(2) every feature a valid sample reads lies at least the encoder's receptive radius
+inside both crops, which ``required_context_halo`` guarantees for the training
+crop; (3) the encoder normalizes only over channels per voxel; (4) both crops
+replicate CT edge voxels by source position; (5) samples beyond the physical prefix
 are masked. In float32 the features agree to rounding only: convolution
 accumulation order and the grid-normalized sampling coordinates depend on the crop
 extent and origin.
@@ -21,11 +20,8 @@ extent and origin.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 
 import numpy as np
-from ray_patch_inference.constants import RAY_LENGTH
-from ray_patch_inference.planning import PatchSettings
 from vessel_rays.geometry import FIXED_POINT_SCALE
 
 Triple = tuple[int, int, int]
@@ -50,13 +46,13 @@ def required_context_halo(spatial_strides: Sequence[Sequence[int]]) -> Triple:
     return _triple(radius + cumulative)
 
 
-def ray_extent(
+def ray_boxes(
     origin_fp: np.ndarray, step_fp: np.ndarray, lengths: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the floor and ceiling voxels of all origins and last valid samples.
+    """Return each valid ray's floor and ceiling voxels of its origin and last valid sample.
 
     Sample k of a ray lies at ``origin + (k + 1) * step``; rays without a valid
-    sample are ignored. Integer Q16 arithmetic keeps negative coordinates and ties.
+    sample are dropped. Integer Q16 arithmetic keeps negative coordinates and ties.
     """
     lengths = np.asarray(lengths, dtype=np.int64)
     active = lengths > 0
@@ -64,9 +60,16 @@ def ray_extent(
         raise ValueError("CT context requires at least one valid physical ray")
     origins = np.asarray(origin_fp, dtype=np.int64)[active]
     ends = origins + lengths[active, None] * np.asarray(step_fp, dtype=np.int64)[active]
-    low = np.minimum(origins.min(axis=0), ends.min(axis=0))
-    high = np.maximum(origins.max(axis=0), ends.max(axis=0))
+    low, high = np.minimum(origins, ends), np.maximum(origins, ends)
     return low // FIXED_POINT_SCALE, -(-high // FIXED_POINT_SCALE)
+
+
+def ray_extent(
+    origin_fp: np.ndarray, step_fp: np.ndarray, lengths: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the box of all ``ray_boxes``: the voxel extent of the rays' valid samples."""
+    low, high = ray_boxes(origin_fp, step_fp, lengths)
+    return low.min(axis=0), high.max(axis=0)
 
 
 def context_bounds(
@@ -101,48 +104,6 @@ def crop_context(
     context = np.asarray(volume_zyx[np.ix_(*indices)], dtype=np.float32)
     context /= np.float32(1000)
     return context
-
-
-@dataclass(frozen=True)
-class ContextBox:
-    """One request's static crop shape and its source-frame placement per patch."""
-
-    margin_zyx: Triple
-    shape_zyx: Triple
-    alignment_zyx: Triple
-
-    def lower(self, corner_zyx: Sequence[int] | np.ndarray) -> np.ndarray:
-        """Return the aligned source-frame lower corner for a patch corner."""
-        alignment = np.asarray(self.alignment_zyx, dtype=np.int64)
-        corner = np.asarray(corner_zyx, dtype=np.int64)
-        return (corner - self.margin_zyx) // alignment * alignment
-
-
-def context_box(
-    step_fp: np.ndarray,
-    halo_voxels: int,
-    grid_alignment_zyx: Sequence[int],
-    settings: PatchSettings,
-) -> ContextBox:
-    """Return the smallest static box containing every planned patch's training bounds.
-
-    The planner gathers origins within ``[c - G/2, c + G/2)`` of a sampled origin
-    ``c >= -0.5`` and places the corner at ``trunc(c) - P // 2``, so gathered
-    origins lie in ``[-g - 1, P + g + 1)`` of the patch frame, with ``g`` the gather
-    margin; the extra voxel covers ``trunc`` of centers in ``[-0.5, 0)``. Valid
-    samples lie at most ``r = ceil(RAY_LENGTH * max|step| / Q)`` voxels from their
-    origin. Training bounds therefore lie in ``[corner - a, corner + b)`` before
-    alignment, with ``a = g + 1 + r + halo`` and ``b = P + g + 2 + r + halo``; the
-    aligned lower corner is at most ``alignment - 1`` below ``corner - a``.
-    """
-    alignment = np.asarray(grid_alignment_zyx, dtype=np.int64)
-    largest = np.abs(np.asarray(step_fp, dtype=np.int64)).max(axis=0)
-    reach = -(-RAY_LENGTH * largest // FIXED_POINT_SCALE)
-    gather = settings.gather_margin_voxels
-    below = gather + 1 + reach + halo_voxels
-    above = settings.patch_size + gather + 2 + reach + halo_voxels
-    shape = -(-(below + above + alignment - 1) // alignment) * alignment
-    return ContextBox(_triple(below), _triple(shape), _triple(alignment))
 
 
 def _triple(values: np.ndarray) -> Triple:
