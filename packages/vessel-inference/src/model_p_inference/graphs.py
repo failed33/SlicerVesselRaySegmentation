@@ -1,10 +1,10 @@
 """ModelP's three-graph contract: tensor names, dtypes and the shapes each session fixes.
 
 Exports keep two kinds of named dynamic axes, which sessions fix before graph
-preparation: ``n_rays`` in rays.onnx (the runtime's ``RAY_CHUNK_SIZE``) and
-``context_d/h/w`` in context.onnx (the runtime's tile input ``TILE_CORE + 2 *
-halo_voxels``, see ``tiles.TileLayout``). Every other declared dimension is static,
-so neither runtime constant is a model contract.
+preparation: ``n_rays`` in rays.onnx (the runtime's ray chunk, ``RAY_CHUNK_SIZE`` by
+default) and ``context_d/h/w`` in context.onnx (the runtime's tile input, core plus
+twice ``halo_voxels``, see ``tiles.TileLayout``). Every other declared dimension is
+static, so neither runtime choice is a model contract.
 
 The WebGPU provider lacks IsNaN, IsInf, Or, Sum and 5D GridSample at the shipped
 opset. Exports therefore test finiteness as ``LessOrEqual(Abs(x), float32 max)``:
@@ -18,10 +18,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
+import numpy as np
 import onnx
-from onnx import TensorProto
+from onnx import TensorProto, helper
 from ray_patch_inference.constants import RAY_LENGTH
 from ray_patch_inference.shader_contract import output_specs
 
@@ -31,12 +32,8 @@ from .constants import (
     CONTEXT_INPUT,
     DECODER_INPUTS,
     LEVELS,
-    RAY_CHUNK_SIZE,
     VOXELS,
 )
-
-if TYPE_CHECKING:
-    from .tiles import TileLayout
 
 UNSUPPORTED_OPERATORS: Final = frozenset({"GridSample", "IsNaN", "IsInf", "Or", "Sum"})
 LOGITS: Final[str] = "mask_logits"
@@ -143,14 +140,28 @@ def validate_graph(model: onnx.ModelProto, spec: GraphSpec, label: str) -> None:
         raise ValueError(f"ModelP {label} uses operators the WebGPU provider lacks: {operators}")
 
 
-def context_dimensions(layout: TileLayout) -> dict[str, int]:
-    """Fix context.onnx to the layout's tile input."""
-    return dict(zip(CONTEXT_AXES, layout.input_shape, strict=True))
+def context_dimensions(tile_input: int) -> dict[str, int]:
+    """Fix context.onnx to the cubic tile input of ``tile_input`` voxels per axis."""
+    return dict.fromkeys(CONTEXT_AXES, tile_input)
 
 
-def rays_dimensions() -> dict[str, int]:
-    """Fix rays.onnx to the runtime chunk."""
-    return {RAY_AXIS: RAY_CHUNK_SIZE}
+def rays_dimensions(ray_chunk: int) -> dict[str, int]:
+    """Fix rays.onnx to the runtime ray chunk."""
+    return {RAY_AXIS: ray_chunk}
+
+
+def bound_tensors(spec: GraphSpec, ray_chunk: int) -> dict[str, tuple[tuple[int, ...], np.dtype]]:
+    """Return the shape and dtype of each rays.onnx or decoder.onnx tensor a session binds.
+
+    Their only named axis is the ray axis.
+    """
+    return {
+        tensor.name: (
+            tuple(dim if isinstance(dim, int) else ray_chunk for dim in tensor.shape),
+            np.dtype(helper.tensor_dtype_to_np_dtype(tensor.elem_type)),
+        )
+        for tensor in (*spec.inputs, *spec.outputs)
+    }
 
 
 def require_static(model: onnx.ModelProto, label: str) -> None:

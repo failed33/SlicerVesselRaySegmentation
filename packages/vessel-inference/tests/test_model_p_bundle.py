@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import onnx
 import pytest
+from model_p_inference.bundle import load_bundle
 from model_p_inference.constants import (
     CHUNK_OUTPUTS,
     CONTEXT_FEATURES,
@@ -127,13 +128,16 @@ def test_tiny_exports_satisfy_the_specs_and_prepare_to_static_sessions():
         channels=PROJECTION,
     )
     assert layout.level_shapes == ((12, 12, 12), (12, 6, 6), (6, 3, 3))
+    (tile_input, *_) = layout.input_shape
     context = onnx.load_from_string(
-        prepare_graph(graphs["context.onnx"], context_dimensions(layout))
+        prepare_graph(graphs["context.onnx"], context_dimensions(tile_input))
     )
     require_static(context, "context")
     produced = [[d.dim_value for d in v.type.tensor_type.shape.dim] for v in context.graph.output]
     assert produced == [[1, PROJECTION, *shape] for shape in layout.level_shapes]
-    rays = onnx.load_from_string(prepare_graph(graphs["rays.onnx"], rays_dimensions()))
+    rays = onnx.load_from_string(
+        prepare_graph(graphs["rays.onnx"], rays_dimensions(RAY_CHUNK_SIZE))
+    )
     require_static(rays, "rays")
     shapes = {v.name: [d.dim_value for d in v.type.tensor_type.shape.dim] for v in rays.graph.input}
     assert shapes["ray_features"] == [RAY_CHUNK_SIZE, RAY_LENGTH, 2]
@@ -258,3 +262,85 @@ def test_manifest_requires_an_aligned_halo_covering_the_encoder_support(tmp_path
             continue
         with pytest.raises(ValueError, match=message):
             load_manifest(tmp_path)
+
+
+def test_bundle_prepares_every_session_for_the_execution_policy(tmp_path):
+    _bundle(tmp_path)
+    bundle = load_bundle(tmp_path, ray_chunk=40, tile_core=8)
+    assert (bundle.ray_chunk, bundle.tile_core) == (40, 8)
+    rays = onnx.load_from_string(bundle.rays)
+    assert rays.graph.input[0].type.tensor_type.shape.dim[0].dim_value == 40
+    # A tile input is the core plus the manifest's halo of 16 on each side.
+    context = onnx.load_from_string(bundle.context)
+    assert [d.dim_value for d in context.graph.input[0].type.tensor_type.shape.dim] == [
+        1,
+        1,
+        40,
+        40,
+        40,
+    ]
+
+
+def _rewrite(directory: Path, name: str, model: onnx.ModelProto) -> None:
+    data = model.SerializeToString()
+    (directory / name).write_bytes(data)
+    manifest = json.loads((directory / MANIFEST).read_text())
+    manifest["graphs"][name] = hashlib.sha256(data).hexdigest()
+    (directory / MANIFEST).write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("hash", "rays.onnx differs"),
+        ("rename", "decoder.onnx inputs must be"),
+        ("shape", "mask_logits must be"),
+        ("banned", "IsInf"),
+        ("strides", "levels must be"),
+        ("tile_core", "multiple of grid_alignment_zyx"),
+    ],
+)
+def test_bundle_rejects_incompatible_graphs_and_policies(tmp_path, change, message):
+    _bundle(tmp_path)
+    graphs, tile_core = _graphs(), 8
+    if change == "hash":
+        (tmp_path / "rays.onnx").write_bytes(b"changed")
+    elif change == "rename":
+        graphs["decoder.onnx"].graph.input[0].name = "sums"
+        _rewrite(tmp_path, "decoder.onnx", graphs["decoder.onnx"])
+    elif change == "shape":
+        graphs["decoder.onnx"].graph.output[0].type.tensor_type.shape.dim[2].dim_value = 24
+        _rewrite(tmp_path, "decoder.onnx", graphs["decoder.onnx"])
+    elif change == "banned":
+        graphs["rays.onnx"].graph.node.append(helper.make_node("IsInf", ["ray_hu"], ["inf"]))
+        _rewrite(tmp_path, "rays.onnx", graphs["rays.onnx"])
+    elif change == "strides":
+        # The first strided level also halves Z, which the manifest's (1, 2, 2) keeps.
+        graphs["context.onnx"].graph.node[1].attribute[1].ints[:] = [2, 2, 2]
+        _rewrite(tmp_path, "context.onnx", graphs["context.onnx"])
+    else:
+        tile_core = 6
+    with pytest.raises(ValueError, match=message):
+        load_bundle(tmp_path, ray_chunk=40, tile_core=tile_core)
+
+
+def test_inference_rejects_a_bundle_before_reading_rays_or_opening_a_device(tmp_path, monkeypatch):
+    import SimpleITK as sitk
+    from model_p_inference import runtime
+    from ray_patch_inference import driver
+    from ray_patch_inference.schemas import RayPatchParameters
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("A rejected bundle must not reach ray preparation or a device")
+
+    _bundle(tmp_path)
+    (tmp_path / "context.onnx").write_bytes(b"changed")
+    monkeypatch.setattr(driver, "prepare_ray_context", unexpected)
+    monkeypatch.setattr(runtime, "_open_backend", unexpected)
+    with pytest.raises(ValueError, match="context.onnx differs"):
+        runtime.predict_model_p_image(
+            sitk.GetImageFromArray(np.zeros((8,) * 3, np.float32)),
+            tmp_path,
+            RayPatchParameters(polylines_zyx=[[[2, 2, 2], [4, 4, 4]]]),
+            runtime.ModelPExecution(backend="cuda"),
+        )

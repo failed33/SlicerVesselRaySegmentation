@@ -1,4 +1,4 @@
-"""Device-generic dispatch of ModelP's context, atlas and merge kernels.
+"""Device-generic dispatch of ModelP's ray-chunk, context, atlas and merge kernels.
 
 Each wrapper owns its compiled kernels and config buffers and borrows the caller's
 tensors, which ONNX sessions bind. ``dispatch`` queues after earlier device work
@@ -16,8 +16,15 @@ from math import prod
 from typing import TYPE_CHECKING
 
 import numpy as np
-from ray_patch_inference.constants import RAY_LENGTH
-from ray_patch_inference.shader_contract import scalar_config, scalar_config_dtype
+from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH
+from ray_patch_inference.shader_contract import (
+    config_dtype,
+    config_record,
+    output_specs,
+    scalar_config,
+    scalar_config_dtype,
+)
+from ray_patch_inference.shaders import patch_shader
 
 from .constants import (
     ATLAS,
@@ -78,6 +85,47 @@ class _ConfiguredKernel[Buffer]:
         record = scalar_config(self._dtype, invocations=invocations, **values)
         self._device.upload(self._config, record)
         self._kernel.dispatch(invocations)
+        return record
+
+    def close(self) -> None:
+        self._resources.close()
+
+
+class RayChunkKernel[Buffer]:
+    """The shared patch-input kernel over one chunk of a patch's resident ``ray_geometry``.
+
+    Output row ``i`` holds geometry row ``ray_start + i``. The chunk at row 0 also
+    writes ``ct_patch``; later chunks leave it untouched.
+    """
+
+    def __init__(
+        self,
+        device: GpuDevice[Buffer],
+        buffers: Mapping[str, Buffer],
+        volume_shape: Sequence[int],
+        rays: int,
+    ) -> None:
+        self._device = device
+        depth, height, width = (int(size) for size in volume_shape)
+        self._volume_shape = depth, height, width
+        self._rays = rays
+        names = ("volume_zyx", "ray_geometry", *(spec.name for spec in output_specs(rays)))
+        with ExitStack() as resources:
+            self._config = device.empty((config_dtype().itemsize,), np.uint8)
+            resources.callback(device.release, self._config)
+            storage = {name: buffers[name] for name in names}
+            self._kernel = device.kernel(
+                patch_shader(device.shader_target), {**storage, "config": self._config}
+            )
+            resources.callback(self._kernel.close)
+            self._resources = resources.pop_all()
+
+    def dispatch(self, center_zyx: np.ndarray, h0: float, ray_start: int) -> np.ndarray:
+        """Build the chunk whose first row is geometry row ``ray_start`` for this patch."""
+        z, y, x = (int(value) for value in np.asarray(center_zyx) - PATCH_SIZE // 2)
+        record = config_record(self._volume_shape, self._rays, h0, (z, y, x), ray_start=ray_start)
+        self._device.upload(self._config, record)
+        self._kernel.dispatch(self._rays + (0 if ray_start else PATCH_SIZE**3))
         return record
 
     def close(self) -> None:

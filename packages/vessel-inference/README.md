@@ -6,7 +6,7 @@ request schema, CPU preparation and planning, the Slang patch-input kernel with 
 Dawn and CUDA builders, generic ONNX graph preparation, stitching and the request
 driver. `model_o_inference` adds the seven-input ModelO graph contract and its
 Dawn and CUDA pipelines. `model_p_inference` holds ModelP's CT-context rule, which
-training imports, and its device kernels and bundle contract. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
+training imports, its bundle contract, device kernels and Dawn and CUDA runtime. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
 [`vessel-gpu`](../vessel-gpu/README.md) (without its native extras), NumPy and SciPy and is
 tested on Python 3.12 and 3.14. Optional extras select `arg`, `model-o`, `schemas`,
 `dawn` or `cuda`. Native inference and the MONAI Label environment
@@ -73,6 +73,29 @@ mask, metadata = predict_model_o_image(
 `predict_model_o` owns file reading and mask writing around this same operation.
 Its timings include CT reading and total file processing; in-memory inference
 reports computation timings without a `ct_read` measurement.
+
+## ModelP inference
+
+A ModelP bundle is a directory holding `manifest.json` and three graphs whose
+SHA-256 digests it records: `context.onnx`, `rays.onnx` and `decoder.onnx`.
+`predict_model_p_image` and `predict_model_p` mirror the ModelO entry points with a
+frozen `ModelPExecution` policy: backend, native assets, queue depth, observer, the
+ray chunk size (`RAY_CHUNK_SIZE`, 4096) and the context tile core (`TILE_CORE`, 64).
+Both sizes are runtime choices that bound device memory, not model contracts.
+`model_p_inference.bundle.load_bundle` validates the manifest, hashes, graph names,
+dtypes, shapes and operators and fixes each session's static shapes before any
+device opens; a tile core must be a multiple of the manifest's grid alignment.
+
+Per request, on Dawn (`GpuSession` over caller-owned buffers) or CUDA (IO-bound
+`OrtValue`s on the host stream), the CT is uploaded once, the shared driver prepares
+rays and plans patches, and its request hook encodes every tile the rays touch:
+crop kernel, context session and store kernel into the resident atlas and slot grid.
+One pipeline then runs every patch, padded to whole chunks: one geometry upload, then
+per chunk the shared ray kernel at `rayStart`, the context sampling kernel, the rays
+session with its in-graph partial scatter and the merge kernel, and finally the
+decoder session and one logits readback. Pending readbacks are closed on errors and
+when the consumer stops. Results add the tile and chunk counts to ModelO's metadata.
+ModelP has no capacity groups.
 
 ## Build and test
 

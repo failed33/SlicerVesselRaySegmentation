@@ -7,11 +7,13 @@ from typing import Final
 from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH
 from vessel_rays.geometry import FIXED_POINT_SCALE
 
-# Rays per session run. A runtime constant: ray encoding is per ray and chunked
-# deposits merge exactly up to the order of float32 sums, so models do not bind it.
+# Default rays per session run (``ModelPExecution.ray_chunk_size``). Runtime policy:
+# ray encoding is per ray and chunked deposits merge exactly up to the order of
+# float32 sums, so models do not bind it.
 RAY_CHUNK_SIZE: Final[int] = 4096
-# Context tile core width in voxels. A runtime constant: every multiple of the
-# encoder's cumulative stride reproduces the training features.
+# Default context tile core width in voxels (``ModelPExecution.tile_core``). Runtime
+# policy: every multiple of the encoder's cumulative stride reproduces the training
+# features. Unmeasured; tune on large-memory hardware.
 TILE_CORE: Final[int] = 64
 VOXELS: Final[int] = PATCH_SIZE**3
 

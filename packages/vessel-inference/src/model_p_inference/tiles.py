@@ -20,11 +20,16 @@ from itertools import product
 from math import prod
 
 import numpy as np
+from ray_patch_inference.constants import RAY_LENGTH
+from vessel_rays.geometry import FIXED_POINT_SCALE
+from vessel_rays.sampling import physical_lengths
 
 from .context import Triple, ray_boxes
 
 # Signed 32-bit offsets address the slot grid and every atlas level on the device.
 _INDEX_LIMIT = 2**31
+# Rays per physical-prefix batch, bounding its int64 sample positions to about 3 MB.
+_PREFIX_BATCH = 1024
 
 
 def grid_strides(spatial_strides: Sequence[Sequence[int]]) -> tuple[Triple, ...]:
@@ -131,6 +136,36 @@ def plan_tiles(
         raise OverflowError("GPU context atlas requires fewer than 2**31 values per level")
     region_lower = _triple(lower * core)
     return TileLayout(core, halo, strides, channels, region_lower, _triple(shape), tiles)
+
+
+def request_tiles(
+    lattice_fp: np.ndarray,
+    volume_shape: Sequence[int],
+    *,
+    core: int,
+    halo: int,
+    spatial_strides: Sequence[Sequence[int]],
+    channels: int,
+) -> TileLayout:
+    """Plan the tiles of a request's Q16 rays, each valid up to its first volume exit."""
+    shape = _triple(volume_shape)
+    lengths = np.concatenate(
+        [
+            physical_lengths(
+                lattice_fp[start : start + _PREFIX_BATCH], shape, RAY_LENGTH, FIXED_POINT_SCALE
+            )
+            for start in range(0, len(lattice_fp), _PREFIX_BATCH)
+        ]
+    )
+    return plan_tiles(
+        lattice_fp[:, :3],
+        lattice_fp[:, 3:],
+        lengths,
+        core=core,
+        halo=halo,
+        spatial_strides=spatial_strides,
+        channels=channels,
+    )
 
 
 def _divide(shape: Sequence[int], stride: Sequence[int]) -> Triple:
