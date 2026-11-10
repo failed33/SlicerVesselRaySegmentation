@@ -40,9 +40,3 @@ test = ["onnxruntime==1.30.0", "onnx>=1.23,<2", "pytest>=8"]
 
 [tool.uv.sources]
 vessel-rays = { workspace = true }
-
-[tool.pyrefly]
-python-version = "3.12"
-python-interpreter-path = ".venv-typecheck/bin/python"
-search-path = ["src"]
-project-includes = ["src/**/*.py", "tests/**/*.py"]

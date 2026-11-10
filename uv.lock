@@ -1522,7 +1522,6 @@ dev = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pytest" },
-    { name = "ruff" },
     { name = "vessel-inference", extra = ["arg", "model-o"], marker = "extra == 'group-19-monai-label-service-dev' or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'extra-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-arg-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-arg-webgpu') or (extra == 'group-19-monai-label-service-arg-cuda' and extra == 'group-19-monai-label-service-model-o') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
 ]
 model-o = [
@@ -1609,7 +1608,6 @@ dev = [
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "pytest", specifier = ">=9.1.1" },
-    { name = "ruff", specifier = ">=0.15.6" },
     { name = "vessel-inference", extras = ["arg"], editable = "packages/vessel-inference" },
     { name = "vessel-inference", extras = ["model-o"], editable = "packages/vessel-inference" },
 ]

@@ -81,22 +81,6 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib"
 
-[tool.pyrefly]
-python-version = "3.12"
-python-interpreter-path = ".venv-typecheck/bin/python"
-search-path = [".", "../../packages/vessel-inference/src"]
-project-includes = ["monai_service/**/*.py", "label_app/**/*.py", "label_inference/**/*.py", "model_artifacts/**/*.py", "asgi.py", "vessel_deployment.py", "examples/**/*.py"]
-
-[tool.ruff]
-line-length = 100
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E401", "F401", "F541", "I"]
-
-[tool.ruff.lint.isort]
-known-first-party = ["monai_service", "label_app", "vessel_deployment"]
-
 [dependency-groups]
 worker-common = [
     "anyio==4.15.1",
@@ -133,7 +117,6 @@ dev = [
     "pytest>=9.1.1",
     "httpx>=0.28.1,<1",
     "httpx-sse>=0.4,<1",
-    "ruff>=0.15.6",
     "onnx==1.23.1",
     "kubernetes==36.0.3",
 ]

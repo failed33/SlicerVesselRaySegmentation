@@ -159,28 +159,29 @@ after selecting the extension revision it should use.
 ### Python quality
 
 `Python quality` runs required Pyrefly type checks separately from Ruff linting
-and formatting. The root virtual development project pins Pyrefly 0.55.0 and
-Ruff 0.15.6; it is not an installable extension or runtime dependency.
+and formatting. The root virtual development project is the uv workspace root.
+It pins Pyrefly 0.55.0 and Ruff 0.15.6 and holds their only configuration; it is
+not an installable extension or runtime dependency. `uv sync` installs only these
+tools. The workspace environment adds `vessel-rays`, `vessel-inference` and the
+MONAI service as editable installs from the one lockfile:
 
 ```sh
 uv sync --frozen
 uv run --frozen ruff check .
 uv run --frozen ruff format --check .
-UV_PROJECT_ENVIRONMENT="$PWD/packages/vessel-inference/.venv-typecheck" \
-  uv sync --project packages/vessel-inference --python 3.12 --frozen --all-extras --group test
-UV_PROJECT_ENVIRONMENT="$PWD/deployment/monai/.venv-typecheck" \
-  uv sync --project deployment/monai --python 3.12 --frozen --all-extras --group dev
-uv run --frozen pyrefly check --config pyproject.toml
-uv run --frozen pyrefly check --config packages/vessel-inference/pyproject.toml
-uv run --frozen pyrefly check --config deployment/monai/pyproject.toml
+uv sync --frozen --all-packages --all-extras --group native --group test
+uv run --frozen pyrefly check
+.venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-inference/tests
+.venv/bin/python -m pytest -q deployment/monai/tests
 ```
 
-The application configuration covers the Slicer module, packaging/publication
-tools and infrastructure/integration tests. It explicitly permits missing host
-modules supplied by Slicer, SlicerVMTK and Pyodide; real application tests still
-validate those APIs. Backend checks keep their package-specific environments so
-native and MONAI dependency profiles are not mixed. No type-error categories are
-disabled to pass these gates.
+The Pyrefly configuration covers the distributions, the Slicer module,
+packaging/publication tools and infrastructure/integration tests. It explicitly
+permits missing host modules supplied by Slicer, SlicerVMTK and Pyodide; real
+application tests still validate those APIs. The service's CUDA groups conflict
+with its CPU ONNX Runtime extras and groups, so they are excluded from this
+environment and selected only with `--package monai-label-service --group ...`.
+No type-error categories are disabled to pass these gates.
 
 Infrastructure tests:
 

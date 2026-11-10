@@ -132,6 +132,10 @@ def create_application(
     from fastapi import Request as HttpRequest
     from fastapi.middleware.cors import CORSMiddleware
     from model_o_inference.schemas import ModelOParameters
+    from monailabel.config import settings
+    from pydantic import AnyHttpUrl
+    from tests.fixtures import FixedArtifactSource, SmokeWorkflow
+
     from monai_service.adapters.execution import LocalProcessExecutor
     from monai_service.app import create_app
     from monai_service.config import ServiceSettings
@@ -145,9 +149,6 @@ def create_application(
     )
     from monai_service.schemas.base import NoParameters
     from monai_service.schemas.execution import ProcessConfig
-    from monailabel.config import settings
-    from pydantic import AnyHttpUrl
-    from tests.fixtures import FixedArtifactSource, SmokeWorkflow
 
     settings.MONAI_LABEL_AUTH_ENABLE = True
     settings.MONAI_LABEL_CORS_ORIGINS = [AnyHttpUrl(origin) for origin in origins]

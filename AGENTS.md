@@ -32,7 +32,9 @@ under `tests/integration/`, and infrastructure unit tests under
 Put downloads, extracted packages, virtual environments and reports under ignored
 `build/`. Do not add generated artifacts or one-off proof files to the root.
 
-The root `pyproject.toml` is a virtual development-tools project. Pyrefly checks
-types; Ruff checks lint and formatting. Both are required by `Python quality` CI.
-Use the package-specific typing environments documented in `docs/build-and-test.md`;
-the root tool environment intentionally has no application runtime dependencies.
+The root `pyproject.toml` is the uv workspace root: a virtual development-tools
+project that owns the single `uv.lock` and the only Ruff and Pyrefly configuration.
+Distributions live in `packages/` and `deployment/monai`. Pyrefly checks types;
+Ruff checks lint and formatting. Both are required by `Python quality` CI.
+`uv sync` installs only the tools; the workspace environment documented in
+`docs/build-and-test.md` adds every distribution for type checks and tests.

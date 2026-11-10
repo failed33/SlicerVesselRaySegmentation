@@ -19,7 +19,7 @@ members = ["packages/*", "deployment/monai"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["build"]
+extend-exclude = ["build", "node_modules"]
 
 [tool.ruff.lint]
 select = ["E401", "F401", "F541", "I"]
@@ -28,18 +28,31 @@ select = ["E401", "F401", "F541", "I"]
 "**/__init__.py" = ["F401"]
 "**/conftest.py" = ["F401"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["monai_service", "label_app", "vessel_deployment"]
+
+# One check over the workspace environment: `uv sync --all-packages --all-extras`.
 [tool.pyrefly]
 python-version = "3.12"
-python-interpreter-path = "deployment/monai/.venv-typecheck/bin/python"
+python-interpreter-path = ".venv/bin/python"
 search-path = [
-    "VesselRaySegmentation",
+    "packages/vessel-rays/src",
     "packages/vessel-inference/src",
     "deployment/monai",
+    "VesselRaySegmentation",
     "tests/integration/runtime",
     "tests/integration/slicer",
     ".",
 ]
 project-includes = [
+    "packages/*/src/**/*.py",
+    "packages/*/tests/**/*.py",
+    "deployment/monai/monai_service/**/*.py",
+    "deployment/monai/label_app/**/*.py",
+    "deployment/monai/label_inference/**/*.py",
+    "deployment/monai/model_artifacts/**/*.py",
+    "deployment/monai/asgi.py",
+    "deployment/monai/vessel_deployment.py",
     "VesselRaySegmentation/**/*.py",
     "tools/**/*.py",
     "tests/infrastructure/**/*.py",
