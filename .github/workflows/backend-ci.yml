@@ -7,6 +7,9 @@ name: Backend CI
     paths:
       - VesselRaySegmentation/**
       - deployment/**
+      - packages/**
+      - pyproject.toml
+      - uv.lock
       - tools/**
       - tests/integration/**
       - slicerweb-extension.json
