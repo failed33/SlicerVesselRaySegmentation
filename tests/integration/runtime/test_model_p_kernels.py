@@ -11,21 +11,31 @@ import os
 import unittest
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from cuda_ort import cuda_device_available
 from model_p_inference.accumulation import Deposits, merge_partials
+from model_p_inference.atlas import build_atlas, sample_atlas
 from model_p_inference.constants import (
+    ATLAS,
     CHUNK_OUTPUTS,
-    CONTEXT_INPUT,
-    CONTEXT_ORIGIN,
+    CONTEXT_FEATURES,
     DECODER_INPUTS,
+    LEVELS,
     MAX_WORKGROUPS,
+    TILE_SLOTS,
 )
 from model_p_inference.context import crop_context
-from model_p_inference.kernels import ContextCropKernel, MergeKernel
+from model_p_inference.kernels import (
+    AtlasStoreKernel,
+    ContextCropKernel,
+    ContextSampleKernel,
+    MergeKernel,
+)
+from model_p_inference.tiles import plan_tiles
 from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH
 from ray_patch_inference.inputs import pack_ray_geometry, reference_patch_inputs
 from ray_patch_inference.shader_contract import config_dtype, config_record, output_specs
@@ -91,28 +101,141 @@ class ModelPKernelParityTest(unittest.TestCase):
         for name in _DEVICES:
             with self._device(name) as (device, owned):
                 ct = self._upload(device, owned, volume)
-                outputs = {
-                    CONTEXT_INPUT: self._empty(device, owned, (1, 1, *shape), np.float32),
-                    CONTEXT_ORIGIN: self._empty(device, owned, (3,), np.float32),
-                }
+                context = self._empty(device, owned, (1, 1, *shape), np.float32)
                 for budget in _BUDGETS:
                     kernel = ContextCropKernel(
-                        device, ct, volume.shape, outputs, shape, max_workgroups=budget
+                        device, ct, volume.shape, context, shape, max_workgroups=budget
                     )
                     owned.callback(kernel.close)
                     # Both ends leave the CT; the second crop reuses the kernel.
-                    for lower, corner in (((-3, 2, -6), (1, 5, 2)), ((4, -5, 0), (-2, 0, 3))):
-                        # The record stays alive until the reads synchronize.
-                        record = kernel.dispatch(lower, corner)
-                        context = device.read(outputs[CONTEXT_INPUT], np.float32)
-                        origin = device.read(outputs[CONTEXT_ORIGIN], np.float32)
+                    for lower in ((-3, 2, -6), (4, -5, 0)):
+                        # The record stays alive until the read synchronizes.
+                        record = kernel.dispatch(lower)
+                        actual = device.read(context, np.float32)
                         expected = crop_context(volume, lower, shape).reshape(-1)
                         if name == "cuda":
-                            np.testing.assert_array_equal(context, expected)
+                            np.testing.assert_array_equal(actual, expected)
                         else:
-                            np.testing.assert_array_max_ulp(context, expected, _WGSL_DIVISION_ULPS)
-                        np.testing.assert_array_equal(
-                            origin, np.subtract(lower, corner).astype(np.float32)
+                            np.testing.assert_array_max_ulp(actual, expected, _WGSL_DIVISION_ULPS)
+                        self.assertLessEqual(int(record["invocations"][0]), budget * 64)
+
+    def test_atlas_store_equals_reference(self) -> None:
+        rng = np.random.default_rng(14)
+        lattice = np.array([[0, 0, 0, 0, 0, 3 * FIXED_POINT_SCALE // 2]], np.int64)
+        layout = plan_tiles(
+            lattice[:, :3],
+            lattice[:, 3:],
+            np.array([6]),
+            core=4,
+            halo=4,
+            spatial_strides=((1, 2, 2), (2, 2, 2)),
+            channels=3,
+        )
+        encoded = [
+            [
+                rng.standard_normal((1, 3, *shape)).astype(np.float32)
+                for shape in layout.level_shapes
+            ]
+            for _ in range(layout.slots)
+        ]
+        expected = build_atlas(layout, encoded)
+        for name in _DEVICES:
+            with self._device(name) as (device, owned):
+                buffers = {
+                    **{
+                        level: self._empty(device, owned, (1, 3, *shape), np.float32)
+                        for level, shape in zip(LEVELS, layout.level_shapes, strict=True)
+                    },
+                    **{
+                        atlas: self._empty(device, owned, layout.atlas_shape(index), np.float32)
+                        for index, atlas in enumerate(ATLAS)
+                    },
+                }
+                for budget in _BUDGETS:
+                    kernel = AtlasStoreKernel(device, buffers, layout, max_workgroups=budget)
+                    owned.callback(kernel.close)
+                    # Later slots first: each store touches its own slot only.
+                    for slot in reversed(range(layout.slots)):
+                        for level, values in zip(LEVELS, encoded[slot], strict=True):
+                            device.upload(buffers[level], values)
+                        records = kernel.dispatch(slot)
+                        device.synchronize()
+                        self.assertTrue(all(r["invocations"][0] <= budget * 64 for r in records))
+                    for index, atlas in enumerate(ATLAS):
+                        actual = device.read(buffers[atlas], np.float32)
+                        np.testing.assert_array_equal(actual, expected[index].reshape(-1))
+
+    def test_context_sampling_equals_reference(self) -> None:
+        rng = np.random.default_rng(15)
+        rays, chunk, channels = 150, 64, 2
+        origins = rng.integers(-3 * FIXED_POINT_SCALE, 14 * FIXED_POINT_SCALE, (rays, 3))
+        steps = rng.integers(-FIXED_POINT_SCALE // 4, FIXED_POINT_SCALE // 4, (rays, 3))
+        lattice = np.column_stack([origins, steps]).astype(np.int32)
+        lengths = rng.integers(0, RAY_LENGTH + 1, rays)
+        lengths[0] = RAY_LENGTH
+        planned = plan_tiles(
+            lattice[:, :3],
+            lattice[:, 3:],
+            lengths,
+            core=4,
+            halo=4,
+            spatial_strides=((1, 2, 2), (2, 2, 2)),
+            channels=channels,
+        )
+        # Dropping the tile holding most samples leaves corners without a tile in the region.
+        rows, samples = np.nonzero(np.arange(RAY_LENGTH) < lengths[:, None])
+        voxels = (lattice[rows, :3] + (samples[:, None] + 1) * lattice[rows, 3:]) >> 16
+        tiles, counts = np.unique(
+            (voxels - planned.region_lower) // planned.core, axis=0, return_counts=True
+        )
+        dropped = np.flatnonzero(np.all(planned.tiles == tiles[np.argmax(counts)], axis=1))
+        layout = replace(planned, tiles=np.delete(planned.tiles, dropped, axis=0))
+        atlas = tuple(
+            (rng.standard_normal(layout.atlas_shape(level)) * 3).astype(np.float32)
+            for level in range(len(ATLAS))
+        )
+        # The last chunk's padding rows are invalid everywhere.
+        padding = -rays % chunk
+        lattice = np.concatenate([lattice, np.zeros((padding, 6), np.int32)])
+        mask = np.arange(RAY_LENGTH) < np.concatenate([lengths, np.zeros(padding, int)])[:, None]
+        expected = sample_atlas(atlas, layout, lattice, mask)
+        # Trilinear sums of eight weighted values round within eight ulps of the atlas.
+        atol = 8 * np.spacing(max(np.abs(cells).max() for cells in atlas))
+        origin_hu = np.ones(len(lattice), np.float32)
+        for name in _DEVICES:
+            with self._device(name) as (device, owned):
+                buffers = {
+                    "ray_geometry": self._upload(
+                        device, owned, pack_ray_geometry(lattice, origin_hu)
+                    ),
+                    "ray_mask": self._empty(device, owned, (chunk, RAY_LENGTH), np.bool_),
+                    TILE_SLOTS: self._upload(device, owned, layout.slot_grid()),
+                    **{
+                        level: self._upload(device, owned, cells)
+                        for level, cells in zip(ATLAS, atlas, strict=True)
+                    },
+                    CONTEXT_FEATURES: self._empty(
+                        device, owned, (chunk, len(ATLAS) * channels, RAY_LENGTH), np.float32
+                    ),
+                }
+                for budget in _BUDGETS:
+                    kernel = ContextSampleKernel(
+                        device, buffers, layout, chunk, max_workgroups=budget
+                    )
+                    owned.callback(kernel.close)
+                    for start in range(0, len(lattice), chunk):
+                        rows = slice(start, start + chunk)
+                        chunk_mask = np.ascontiguousarray(mask[rows])
+                        device.upload(buffers["ray_mask"], chunk_mask)
+                        record = kernel.dispatch(start)
+                        actual = device.read(buffers[CONTEXT_FEATURES], np.float32).reshape(
+                            expected[rows].shape
+                        )
+                        message = f"{name} chunk at {start}, budget {budget}"
+                        masked = np.broadcast_to(~chunk_mask[:, None], actual.shape)
+                        np.testing.assert_array_equal(actual[masked], 0, err_msg=message)
+                        np.testing.assert_allclose(
+                            actual, expected[rows], rtol=0, atol=atol, err_msg=message
                         )
                         self.assertLessEqual(int(record["invocations"][0]), budget * 64)
 

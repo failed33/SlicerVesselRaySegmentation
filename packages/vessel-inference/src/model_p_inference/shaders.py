@@ -1,4 +1,4 @@
-"""Load ModelP's generated context-crop and merge kernels with their compile constants."""
+"""Load ModelP's generated kernels with their compile constants."""
 
 from __future__ import annotations
 
@@ -16,6 +16,18 @@ _SOURCES = Path(__file__).with_name("webgpu")
 def context_shader(target: ShaderTarget = "wgsl") -> Shader:
     """Return the verified kernel implementing ``context.crop_context`` on the resident CT."""
     return load_shader(_SOURCES, "context_crop", target, SHADER_CONSTANTS)
+
+
+@cache
+def store_shader(target: ShaderTarget = "wgsl") -> Shader:
+    """Return the verified kernel storing one level core as ``atlas.build_atlas`` does."""
+    return load_shader(_SOURCES, "store_core", target, SHADER_CONSTANTS)
+
+
+@cache
+def sample_shader(target: ShaderTarget = "wgsl") -> Shader:
+    """Return the verified kernel implementing ``atlas.sample_atlas``."""
+    return load_shader(_SOURCES, "sample_context", target, SHADER_CONSTANTS)
 
 
 @cache

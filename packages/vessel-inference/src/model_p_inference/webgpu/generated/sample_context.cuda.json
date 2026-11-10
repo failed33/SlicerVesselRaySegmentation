@@ -1,0 +1,589 @@
+{
+  "parameters": [
+    {
+      "name": "config",
+      "binding": {
+        "kind": "uniform",
+        "offset": 0,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "struct",
+          "name": "SampleConfig",
+          "fields": [
+            {
+              "name": "rayStart",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 0,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "rayCount",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 4,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "regionZ",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 8,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "regionY",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 12,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "regionX",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 16,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "tilesZ",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 20,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "tilesY",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 24,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "tilesX",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 28,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "tileCore",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 32,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "channels",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 36,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stride1Z",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 40,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stride1Y",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 44,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stride1X",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 48,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stride2Z",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 52,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stride2Y",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 56,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stride2X",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 60,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "invocations",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 64,
+                "size": 4,
+                "elementStride": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "ray_geometry",
+      "binding": {
+        "kind": "uniform",
+        "offset": 16,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "struct",
+          "name": "RayGeometry",
+          "fields": [
+            {
+              "name": "originHU",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "float32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 0,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "originZ",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 4,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "originY",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 8,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "originX",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 12,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stepZ",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 16,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stepY",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 20,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stepX",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 24,
+                "size": 4,
+                "elementStride": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "ray_mask",
+      "binding": {
+        "kind": "uniform",
+        "offset": 32,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "uint32"
+        }
+      }
+    },
+    {
+      "name": "tile_slots",
+      "binding": {
+        "kind": "uniform",
+        "offset": 48,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "int32"
+        }
+      }
+    },
+    {
+      "name": "atlas0",
+      "binding": {
+        "kind": "uniform",
+        "offset": 64,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "atlas1",
+      "binding": {
+        "kind": "uniform",
+        "offset": 80,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "atlas2",
+      "binding": {
+        "kind": "uniform",
+        "offset": 96,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "context_features",
+      "binding": {
+        "kind": "uniform",
+        "offset": 112,
+        "size": 16,
+        "elementStride": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "access": "readWrite",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    }
+  ],
+  "entryPoints": [
+    {
+      "name": "main_0",
+      "stage": "compute",
+      "parameters": [
+        {
+          "name": "id",
+          "semanticName": "SV_DISPATCHTHREADID",
+          "type": {
+            "kind": "vector",
+            "elementCount": 3,
+            "elementType": {
+              "kind": "scalar",
+              "scalarType": "uint32"
+            }
+          }
+        }
+      ],
+      "threadGroupSize": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "config",
+          "binding": {
+            "kind": "uniform",
+            "offset": 0,
+            "size": 16,
+            "elementStride": 0
+          }
+        },
+        {
+          "name": "ray_geometry",
+          "binding": {
+            "kind": "uniform",
+            "offset": 16,
+            "size": 16,
+            "elementStride": 0
+          }
+        },
+        {
+          "name": "ray_mask",
+          "binding": {
+            "kind": "uniform",
+            "offset": 32,
+            "size": 16,
+            "elementStride": 0
+          }
+        },
+        {
+          "name": "tile_slots",
+          "binding": {
+            "kind": "uniform",
+            "offset": 48,
+            "size": 16,
+            "elementStride": 0
+          }
+        },
+        {
+          "name": "atlas0",
+          "binding": {
+            "kind": "uniform",
+            "offset": 64,
+            "size": 16,
+            "elementStride": 0
+          }
+        },
+        {
+          "name": "atlas1",
+          "binding": {
+            "kind": "uniform",
+            "offset": 80,
+            "size": 16,
+            "elementStride": 0
+          }
+        },
+        {
+          "name": "atlas2",
+          "binding": {
+            "kind": "uniform",
+            "offset": 96,
+            "size": 16,
+            "elementStride": 0
+          }
+        },
+        {
+          "name": "context_features",
+          "binding": {
+            "kind": "uniform",
+            "offset": 112,
+            "size": 16,
+            "elementStride": 0
+          }
+        }
+      ]
+    }
+  ],
+  "bindlessSpaceIndex": 1,
+  "build": {
+    "compiler": "2026.12",
+    "flags": [
+      "-target",
+      "cuda",
+      "-entry",
+      "main",
+      "-stage",
+      "compute",
+      "-fp-mode",
+      "precise",
+      "-I",
+      "packages/vessel-rays/src/vessel_rays/webgpu",
+      "-DFIXED_POINT_SCALE=65536",
+      "-DRAY_LENGTH=120",
+      "-DWORKGROUP_SIZE=64"
+    ],
+    "constants": {
+      "FIXED_POINT_SCALE": 65536,
+      "RAY_LENGTH": 120,
+      "WORKGROUP_SIZE": 64
+    },
+    "source_sha256": "3a2cc86f37ac0c37d7a244e88ea5b8c713f8423787ba35b179328af047691862",
+    "include_sha256": {
+      "ray_lattice.slang": "9b4c16bc7f4a733a7c37079b996dac6ce408e81429cee3e3e177dc47eb4f95fa"
+    },
+    "cuda_sha256": "d5f679706c19dac8fd7d18c047c3fceb89ad38f0f69b9aa2cf8167159d7b88c0",
+    "dependencies": {
+      "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
+      "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"
+    }
+  }
+}

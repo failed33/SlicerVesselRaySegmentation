@@ -246,7 +246,7 @@ __device__ RayLattice_0 slang_ldg_1(RayLattice_0 * ptr_1)
 }
 
 
-#line 22 "packages/vessel-rays/src/vessel_rays/webgpu/rays.slang"
+#line 13 "packages/vessel-rays/src/vessel_rays/webgpu/rays.slang"
 __device__ int roundFixed_0(int value_0)
 {
 
@@ -256,158 +256,158 @@ __device__ int roundFixed_0(int value_0)
     if(remainder_0 < int(32768))
     {
 
-#line 28
+#line 19
         return quotient_0;
     }
 
-#line 29
+#line 20
     if(remainder_0 > int(32768))
     {
 
-#line 29
+#line 20
         return quotient_0 + int(1);
     }
 
-#line 29
+#line 20
     int _S14;
     if((quotient_0 & int(1)) == int(0))
     {
 
-#line 30
+#line 21
         _S14 = quotient_0;
 
-#line 30
+#line 21
     }
     else
     {
 
-#line 30
+#line 21
         _S14 = quotient_0 + int(1);
 
-#line 30
+#line 21
     }
 
-#line 30
+#line 21
     return _S14;
 }
 
 
-#line 32
+#line 23
 __device__ int3  roundVoxel_0(int3  v_0)
 {
 
-#line 32
+#line 23
     return make_int3 (roundFixed_0(v_0.x), roundFixed_0(v_0.y), roundFixed_0(v_0.z));
 }
 
 
-#line 17
+#line 8
 __device__ int3  dimensions_0()
 {
 
-#line 17
+#line 8
     RawConfig_0 _S15 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 17
+#line 8
     int _S16 = int(_S15.depth_0);
 
-#line 17
+#line 8
     RawConfig_0 _S17 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 17
+#line 8
     int _S18 = int(_S17.height_0);
 
-#line 17
+#line 8
     RawConfig_0 _S19 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 17
+#line 8
     return make_int3 (_S16, _S18, int(_S19.width_0));
 }
 
 
-#line 18
+#line 9
 __device__ bool inVolume_0(int3  v_1)
 {
 
-#line 18
+#line 9
     bool _S20;
 
-#line 18
+#line 9
     if(all_0(v_1 >= make_int3 (int(0))))
     {
 
-#line 18
+#line 9
         _S20 = all_0(v_1 < (dimensions_0()));
 
-#line 18
+#line 9
     }
     else
     {
 
-#line 18
+#line 9
         _S20 = false;
 
-#line 18
+#line 9
     }
 
-#line 18
+#line 9
     return _S20;
 }
 
 
-#line 19
+#line 10
 __device__ uint volumeIndex_0(int3  v_2)
 {
 
-#line 20
+#line 11
     uint _S21 = uint(v_2.x);
 
-#line 20
+#line 11
     RawConfig_0 _S22 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 20
+#line 11
     uint _S23 = _S21 * _S22.height_0;
 
-#line 20
+#line 11
     RawConfig_0 _S24 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 20
+#line 11
     uint _S25 = _S23 * _S24.width_0;
 
-#line 20
+#line 11
     uint _S26 = uint(v_2.y);
 
-#line 20
+#line 11
     RawConfig_0 _S27 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 20
+#line 11
     return _S25 + _S26 * _S27.width_0 + uint(v_2.z);
 }
 
 
-#line 33
+#line 24
 __device__ float loadClamped_0(int3  v_3)
 {
 
-#line 33
+#line 24
     float _S28 = __ldg((&(globalParams_0->volume_zyx_0)[volumeIndex_0(clamp_0(v_3, make_int3 (int(0)), dimensions_0() - make_int3 (int(1))))]));
 
-#line 33
+#line 24
     return _S28;
 }
 
 
-#line 35
+#line 26
 __device__ float sampleHU_0(int3  posFP_0)
 {
 
     int3  lo_0 = posFP_0 >> make_int3 (int(16));
     int3  _S29 = posFP_0 & make_int3 (int(65535));
 
-#line 39
+#line 30
     float3  _S30 = make_float3 ((float)_S29.x, (float)_S29.y, (float)_S29.z);
 
-#line 39
+#line 30
     float3  fraction_0 = _S30 / make_float3 (6.5536e+04f);
     float _S31 = fraction_0.z;
 
@@ -462,10 +462,10 @@ extern "C" __global__ void main_0()
             break;
         }
 
-#line 15 "packages/vessel-rays/src/vessel_rays/webgpu/rays.slang"
+#line 11 "packages/vessel-rays/src/vessel_rays/webgpu/ray_lattice.slang"
         uint _S38 = validCount_0 + 1U;
 
-#line 15
+#line 11
         int3  posFP_1 = _S35 + _S36 * make_int3 (int(_S38));
 
 #line 27 "packages/vessel-rays/src/vessel_rays/webgpu/raw_profiles.slang"

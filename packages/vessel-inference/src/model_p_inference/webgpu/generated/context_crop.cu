@@ -13,24 +13,20 @@ struct ContextConfig_0
     uint contextDepth_0;
     uint contextHeight_0;
     uint contextWidth_0;
-    int cornerZ_0;
-    int cornerY_0;
-    int cornerX_0;
     uint invocations_0;
 };
 
 
-#line 26
+#line 30
 struct GlobalParams_0
 {
     StructuredBuffer<ContextConfig_0> config_0;
     StructuredBuffer<float> volume_zyx_0;
     RWStructuredBuffer<float> ct_context_0;
-    RWStructuredBuffer<float> context_origin_zyx_0;
 };
 
 
-#line 26
+#line 30
 extern "C" __constant__ GlobalParams_0 SLANG_globalParams;
 #define globalParams_0 (&SLANG_globalParams)
 
@@ -153,151 +149,126 @@ __device__ ContextConfig_0 slang_ldg_0(ContextConfig_0 * ptr_0)
     uint _S9 = __ldg(&ptr_0->contextWidth_0);
 
 #line 9124
-    int _S10 = __ldg(&ptr_0->cornerZ_0);
+    uint _S10 = __ldg(&ptr_0->invocations_0);
 
 #line 9124
-    int _S11 = __ldg(&ptr_0->cornerY_0);
+    ContextConfig_0 _S11 = { _S1, _S2, _S3, _S4, _S5, _S6, _S7, _S8, _S9, _S10 };
 
 #line 9124
-    int _S12 = __ldg(&ptr_0->cornerX_0);
-
-#line 9124
-    uint _S13 = __ldg(&ptr_0->invocations_0);
-
-#line 9124
-    ContextConfig_0 _S14 = { _S1, _S2, _S3, _S4, _S5, _S6, _S7, _S8, _S9, _S10, _S11, _S12, _S13 };
-
-#line 9124
-    return _S14;
+    return _S11;
 }
 
 
-#line 17 "packages/vessel-rays/src/vessel_rays/webgpu/rays.slang"
+#line 8 "packages/vessel-rays/src/vessel_rays/webgpu/rays.slang"
 __device__ int3  dimensions_0()
 {
 
-#line 17
-    ContextConfig_0 _S15 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
+#line 8
+    ContextConfig_0 _S12 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 17
-    int _S16 = int(_S15.depth_0);
+#line 8
+    int _S13 = int(_S12.depth_0);
 
-#line 17
-    ContextConfig_0 _S17 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
+#line 8
+    ContextConfig_0 _S14 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 17
-    int _S18 = int(_S17.height_0);
+#line 8
+    int _S15 = int(_S14.height_0);
 
-#line 17
-    ContextConfig_0 _S19 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
+#line 8
+    ContextConfig_0 _S16 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 17
-    return make_int3 (_S16, _S18, int(_S19.width_0));
+#line 8
+    return make_int3 (_S13, _S15, int(_S16.width_0));
 }
 
 
-#line 19
+#line 10
 __device__ uint volumeIndex_0(int3  v_0)
 {
 
-#line 20
-    uint _S20 = uint(v_0.x);
+#line 11
+    uint _S17 = uint(v_0.x);
 
-#line 20
-    ContextConfig_0 _S21 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
+#line 11
+    ContextConfig_0 _S18 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 20
-    uint _S22 = _S20 * _S21.height_0;
+#line 11
+    uint _S19 = _S17 * _S18.height_0;
 
-#line 20
+#line 11
+    ContextConfig_0 _S20 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
+
+#line 11
+    uint _S21 = _S19 * _S20.width_0;
+
+#line 11
+    uint _S22 = uint(v_0.y);
+
+#line 11
     ContextConfig_0 _S23 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-#line 20
-    uint _S24 = _S22 * _S23.width_0;
-
-#line 20
-    uint _S25 = uint(v_0.y);
-
-#line 20
-    ContextConfig_0 _S26 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
-
-#line 20
-    return _S24 + _S25 * _S26.width_0 + uint(v_0.z);
+#line 11
+    return _S21 + _S22 * _S23.width_0 + uint(v_0.z);
 }
 
 
-#line 33
+#line 24
 __device__ float loadClamped_0(int3  v_1)
 {
 
-#line 33
-    float _S27 = __ldg((&(globalParams_0->volume_zyx_0)[volumeIndex_0(clamp_0(v_1, make_int3 (int(0)), dimensions_0() - make_int3 (int(1))))]));
+#line 24
+    float _S24 = __ldg((&(globalParams_0->volume_zyx_0)[volumeIndex_0(clamp_0(v_1, make_int3 (int(0)), dimensions_0() - make_int3 (int(1))))]));
 
-#line 33
-    return _S27;
+#line 24
+    return _S24;
 }
 
 
-#line 21 "packages/vessel-inference/src/model_p_inference/webgpu/context_crop.slang"
+#line 19 "packages/vessel-inference/src/model_p_inference/webgpu/context_crop.slang"
 extern "C" __global__ void main_0()
 {
 
-#line 21
-    uint3  _S28 = blockIdx * blockDim + threadIdx;
+#line 19
+    uint3  _S25 = blockIdx * blockDim + threadIdx;
 
-#line 21
-    ContextConfig_0 _S29 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
+#line 19
+    ContextConfig_0 _S26 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-    int3  lower_0 = make_int3 (_S29.lowerZ_0, _S29.lowerY_0, _S29.lowerX_0);
-    uint _S30 = _S28.x;
+    int3  _S27 = make_int3 (_S26.lowerZ_0, _S26.lowerY_0, _S26.lowerX_0);
+    uint plane_0 = _S26.contextHeight_0 * _S26.contextWidth_0;
+    uint _S28 = _S26.contextDepth_0 * plane_0;
 
-#line 24
-    if(_S30 == 0U)
-    {
-
-#line 25
-        int3  origin_0 = lower_0 - make_int3 (_S29.cornerZ_0, _S29.cornerY_0, _S29.cornerX_0);
-        *(&(globalParams_0->context_origin_zyx_0)[int(0)]) = float(origin_0.x);
-        *(&(globalParams_0->context_origin_zyx_0)[int(1)]) = float(origin_0.y);
-        *(&(globalParams_0->context_origin_zyx_0)[int(2)]) = float(origin_0.z);
-
-#line 24
-    }
-
-#line 30
-    uint plane_0 = _S29.contextHeight_0 * _S29.contextWidth_0;
-    uint _S31 = _S29.contextDepth_0 * plane_0;
-
-#line 31
-    uint index_0 = _S30;
+#line 23
+    uint index_0 = _S25.x;
     for(;;)
     {
 
-#line 32
-        if(index_0 < _S31)
+#line 24
+        if(index_0 < _S28)
         {
         }
         else
         {
 
-#line 32
+#line 24
             break;
         }
 
-#line 33
+#line 25
         uint z_0 = index_0 / plane_0;
         uint rem_0 = index_0 - z_0 * plane_0;
-        uint y_2 = rem_0 / _S29.contextWidth_0;
+        uint y_2 = rem_0 / _S26.contextWidth_0;
 
 
-        *(&(globalParams_0->ct_context_0)[index_0]) = loadClamped_0(lower_0 + make_int3 (int(z_0), int(y_2), int(rem_0 - y_2 * _S29.contextWidth_0))) / 1000.0f;
+        *(&(globalParams_0->ct_context_0)[index_0]) = loadClamped_0(_S27 + make_int3 (int(z_0), int(y_2), int(rem_0 - y_2 * _S26.contextWidth_0))) / 1000.0f;
 
-#line 32
-        index_0 = index_0 + _S29.invocations_0;
+#line 24
+        index_0 = index_0 + _S26.invocations_0;
 
-#line 32
+#line 24
     }
 
-#line 40
+#line 32
     return;
 }

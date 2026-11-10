@@ -35,4 +35,7 @@ def test_packed_records_and_final_onnx_tensor_types():
     assert specs[1].dtype == np.dtype(bool) and specs[1].nbytes == 65 * 120
     assert specs[4].dtype == np.dtype(np.int64) and specs[4].nbytes == 65 * 120 * 8
     assert shader.workgroups(65 + 48**3) == (65 + 48**3 + 63) // 64
-    assert patch_shader("cuda").metadata["build"]["include_sha256"].keys() == {"rays.slang"}
+    assert patch_shader("cuda").metadata["build"]["include_sha256"].keys() == {
+        "ray_lattice.slang",
+        "rays.slang",
+    }

@@ -1,38 +1,42 @@
 """ModelP's three-graph contract: tensor names, dtypes and the shapes each session fixes.
 
-Exports keep three kinds of named dynamic axes, which sessions fix before graph
-preparation: ``n_rays`` in rays.onnx (the runtime's ``RAY_CHUNK_SIZE``),
-``context_d/h/w`` in context.onnx (the request's static context box) and
-``level{i}_d/h/w`` on rays.onnx's level inputs (the context graph's outputs). Every
-other declared dimension is static.
+Exports keep two kinds of named dynamic axes, which sessions fix before graph
+preparation: ``n_rays`` in rays.onnx (the runtime's ``RAY_CHUNK_SIZE``) and
+``context_d/h/w`` in context.onnx (the runtime's tile input ``TILE_CORE + 2 *
+halo_voxels``, see ``tiles.TileLayout``). Every other declared dimension is static,
+so neither runtime constant is a model contract.
 
 The WebGPU provider lacks IsNaN, IsInf, Or, Sum and 5D GridSample at the shipped
 opset. Exports therefore test finiteness as ``LessOrEqual(Abs(x), float32 max)``:
 NaN fails every comparison and infinities exceed the bound, without NaN
 self-comparison or ``x - x``, which fast-math shader compilers may fold. Sums are
-chained ``Add`` and context sampling is Gather-based trilinear interpolation.
-Graph preparation lowers ConvTranspose.
+chained ``Add``. The sampling kernel, not rays.onnx, samples the context, and graph
+preparation lowers ConvTranspose.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import onnx
 from onnx import TensorProto
+from ray_patch_inference.constants import RAY_LENGTH
 from ray_patch_inference.shader_contract import output_specs
 
 from .constants import (
     CHUNK_OUTPUTS,
+    CONTEXT_FEATURES,
     CONTEXT_INPUT,
-    CONTEXT_ORIGIN,
     DECODER_INPUTS,
     LEVELS,
     RAY_CHUNK_SIZE,
     VOXELS,
 )
+
+if TYPE_CHECKING:
+    from .tiles import TileLayout
 
 UNSUPPORTED_OPERATORS: Final = frozenset({"GridSample", "IsNaN", "IsInf", "Or", "Sum"})
 LOGITS: Final[str] = "mask_logits"
@@ -41,7 +45,6 @@ RAY_AXIS: Final[str] = "n_rays"
 
 # A static size, a named dynamic axis or any dimension.
 Dimension = int | str | None
-Triple = tuple[int, int, int]
 
 
 @dataclass(frozen=True)
@@ -55,10 +58,6 @@ class TensorSpec:
 class GraphSpec:
     inputs: tuple[TensorSpec, ...]
     outputs: tuple[TensorSpec, ...]
-
-
-def _level_axes(level: int) -> tuple[str, str, str]:
-    return f"level{level}_d", f"level{level}_h", f"level{level}_w"
 
 
 def _tensor_type(dtype: object) -> int:
@@ -93,11 +92,11 @@ def graph_specs(projection_channels: int, hidden: int) -> Mapping[str, GraphSpec
         "rays.onnx": GraphSpec(
             (
                 *rays,
-                *(
-                    TensorSpec(name, float32, (1, projection_channels, *_level_axes(level)))
-                    for level, name in enumerate(LEVELS)
+                TensorSpec(
+                    CONTEXT_FEATURES,
+                    float32,
+                    (RAY_AXIS, len(LEVELS) * projection_channels, RAY_LENGTH),
                 ),
-                TensorSpec(CONTEXT_ORIGIN, float32, (3,)),
             ),
             tuple(
                 TensorSpec(name, float32, shape)
@@ -144,28 +143,14 @@ def validate_graph(model: onnx.ModelProto, spec: GraphSpec, label: str) -> None:
         raise ValueError(f"ModelP {label} uses operators the WebGPU provider lacks: {operators}")
 
 
-def level_shapes(context_shape: Sequence[int], strides: Sequence[Sequence[int]]) -> list[Triple]:
-    """Return each level's grid: stride-s convolutions with kernel 3 and padding 1 give ceil(n / s)."""
-    shapes, current = [], tuple(context_shape)
-    for stride in ((1, 1, 1), *strides):
-        current = tuple(-(-size // step) for size, step in zip(current, stride, strict=True))
-        shapes.append(current)
-    return [(z, y, x) for z, y, x in shapes]
+def context_dimensions(layout: TileLayout) -> dict[str, int]:
+    """Fix context.onnx to the layout's tile input."""
+    return dict(zip(CONTEXT_AXES, layout.input_shape, strict=True))
 
 
-def context_dimensions(context_shape: Sequence[int]) -> dict[str, int]:
-    """Fix context.onnx to one request's static context box."""
-    return dict(zip(CONTEXT_AXES, context_shape, strict=True))
-
-
-def rays_dimensions(
-    context_shape: Sequence[int], strides: Sequence[Sequence[int]]
-) -> dict[str, int]:
-    """Fix rays.onnx to the runtime chunk and one request's context levels."""
-    dimensions = {RAY_AXIS: RAY_CHUNK_SIZE}
-    for level, shape in enumerate(level_shapes(context_shape, strides)):
-        dimensions.update(zip(_level_axes(level), shape, strict=True))
-    return dimensions
+def rays_dimensions() -> dict[str, int]:
+    """Fix rays.onnx to the runtime chunk."""
+    return {RAY_AXIS: RAY_CHUNK_SIZE}
 
 
 def require_static(model: onnx.ModelProto, label: str) -> None:

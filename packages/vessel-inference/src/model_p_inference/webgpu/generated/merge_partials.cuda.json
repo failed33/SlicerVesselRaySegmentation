@@ -282,10 +282,12 @@
       "-I",
       "packages/vessel-rays/src/vessel_rays/webgpu",
       "-DFIXED_POINT_SCALE=65536",
+      "-DRAY_LENGTH=120",
       "-DWORKGROUP_SIZE=64"
     ],
     "constants": {
       "FIXED_POINT_SCALE": 65536,
+      "RAY_LENGTH": 120,
       "WORKGROUP_SIZE": 64
     },
     "source_sha256": "08abf316565f5789206e9d94af3ca51ecd6905785bb46e92cc25bac663ef308f",

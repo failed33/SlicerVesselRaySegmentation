@@ -131,45 +131,6 @@
               }
             },
             {
-              "name": "cornerZ",
-              "type": {
-                "kind": "scalar",
-                "scalarType": "int32"
-              },
-              "binding": {
-                "kind": "uniform",
-                "offset": 36,
-                "size": 4,
-                "elementStride": 0
-              }
-            },
-            {
-              "name": "cornerY",
-              "type": {
-                "kind": "scalar",
-                "scalarType": "int32"
-              },
-              "binding": {
-                "kind": "uniform",
-                "offset": 40,
-                "size": 4,
-                "elementStride": 0
-              }
-            },
-            {
-              "name": "cornerX",
-              "type": {
-                "kind": "scalar",
-                "scalarType": "int32"
-              },
-              "binding": {
-                "kind": "uniform",
-                "offset": 44,
-                "size": 4,
-                "elementStride": 0
-              }
-            },
-            {
               "name": "invocations",
               "type": {
                 "kind": "scalar",
@@ -177,7 +138,7 @@
               },
               "binding": {
                 "kind": "uniform",
-                "offset": 48,
+                "offset": 36,
                 "size": 4,
                 "elementStride": 0
               }
@@ -206,22 +167,6 @@
       "binding": {
         "kind": "descriptorTableSlot",
         "index": 2
-      },
-      "type": {
-        "kind": "resource",
-        "baseShape": "structuredBuffer",
-        "access": "readWrite",
-        "resultType": {
-          "kind": "scalar",
-          "scalarType": "float32"
-        }
-      }
-    },
-    {
-      "name": "context_origin_zyx",
-      "binding": {
-        "kind": "descriptorTableSlot",
-        "index": 3
       },
       "type": {
         "kind": "resource",
@@ -281,14 +226,6 @@
             "index": 2,
             "used": 1
           }
-        },
-        {
-          "name": "context_origin_zyx",
-          "binding": {
-            "kind": "descriptorTableSlot",
-            "index": 3,
-            "used": 1
-          }
         }
       ]
     }
@@ -308,16 +245,19 @@
       "-I",
       "packages/vessel-rays/src/vessel_rays/webgpu",
       "-DFIXED_POINT_SCALE=65536",
+      "-DRAY_LENGTH=120",
       "-DWORKGROUP_SIZE=64"
     ],
     "constants": {
       "FIXED_POINT_SCALE": 65536,
+      "RAY_LENGTH": 120,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "5e30e92c58fce1d097092b926560697c7de915afe0751e157234b36385219708",
+    "source_sha256": "533fd7eeb1283dd12f6b0eb0f49ae0b9ec989841965aa7959a1b754350c3e094",
     "include_sha256": {
-      "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
+      "ray_lattice.slang": "9b4c16bc7f4a733a7c37079b996dac6ce408e81429cee3e3e177dc47eb4f95fa",
+      "rays.slang": "252504593eaf2b492948417fdc7ed8bfefce4fbcb2e868e3c9e94d5d373f9ae3"
     },
-    "wgsl_sha256": "1a2ca626f505a903400eca3729cd71dca749dcd2c1ffbe1064a353653df1997e"
+    "wgsl_sha256": "538496369d0441abb11ef507042346bf9a80d0e573823103042293b55ab42235"
   }
 }

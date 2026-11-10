@@ -35,8 +35,10 @@ def shaders() -> dict[Path, dict[str, int]]:
     return {
         INCLUDE / "raw_profiles.slang": RAW_PROFILE_CONSTANTS,
         RAY_PATCH / "patch_inputs.slang": SHADER_CONSTANTS,
-        MODEL_P / "context_crop.slang": MODEL_P_CONSTANTS,
-        MODEL_P / "merge_partials.slang": MODEL_P_CONSTANTS,
+        **{
+            MODEL_P / f"{name}.slang": MODEL_P_CONSTANTS
+            for name in ("context_crop", "merge_partials", "store_core", "sample_context")
+        },
     }
 
 

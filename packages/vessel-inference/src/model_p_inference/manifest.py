@@ -25,9 +25,10 @@ class ModelPManifest(BaseModel):
 
     Literal fields admit only the variant the serving graphs implement; free strings
     record provenance. The v6 sampling and planner keys hold ``V6_METADATA``'s strings.
-    The exporter verifies the dataset allow-list. The halo must cover
-    ``required_context_halo`` and ``grid_alignment_zyx`` must equal the cumulative
-    strides, so serving's larger crop reproduces the training features.
+    The exporter verifies the dataset allow-list. ``grid_alignment_zyx`` must equal
+    the cumulative strides and the halo must cover ``required_context_halo`` and be
+    a multiple of the alignment, so serving's stride-aligned context tiles reproduce
+    the training features.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
@@ -77,6 +78,8 @@ class ModelPManifest(BaseModel):
         halo = max(required_context_halo(self.spatial_strides))
         if self.halo_voxels < halo:
             raise ValueError(f"ModelP halo_voxels must be at least {halo} for spatial_strides")
+        if any(self.halo_voxels % alignment for alignment in self.grid_alignment_zyx):
+            raise ValueError("ModelP halo_voxels must be a multiple of grid_alignment_zyx")
         return self
 
 

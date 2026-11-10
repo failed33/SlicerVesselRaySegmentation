@@ -133,45 +133,6 @@
               }
             },
             {
-              "name": "cornerZ",
-              "type": {
-                "kind": "scalar",
-                "scalarType": "int32"
-              },
-              "binding": {
-                "kind": "uniform",
-                "offset": 36,
-                "size": 4,
-                "elementStride": 0
-              }
-            },
-            {
-              "name": "cornerY",
-              "type": {
-                "kind": "scalar",
-                "scalarType": "int32"
-              },
-              "binding": {
-                "kind": "uniform",
-                "offset": 40,
-                "size": 4,
-                "elementStride": 0
-              }
-            },
-            {
-              "name": "cornerX",
-              "type": {
-                "kind": "scalar",
-                "scalarType": "int32"
-              },
-              "binding": {
-                "kind": "uniform",
-                "offset": 44,
-                "size": 4,
-                "elementStride": 0
-              }
-            },
-            {
               "name": "invocations",
               "type": {
                 "kind": "scalar",
@@ -179,7 +140,7 @@
               },
               "binding": {
                 "kind": "uniform",
-                "offset": 48,
+                "offset": 36,
                 "size": 4,
                 "elementStride": 0
               }
@@ -210,24 +171,6 @@
       "binding": {
         "kind": "uniform",
         "offset": 32,
-        "size": 16,
-        "elementStride": 0
-      },
-      "type": {
-        "kind": "resource",
-        "baseShape": "structuredBuffer",
-        "access": "readWrite",
-        "resultType": {
-          "kind": "scalar",
-          "scalarType": "float32"
-        }
-      }
-    },
-    {
-      "name": "context_origin_zyx",
-      "binding": {
-        "kind": "uniform",
-        "offset": 48,
         "size": 16,
         "elementStride": 0
       },
@@ -292,15 +235,6 @@
             "size": 16,
             "elementStride": 0
           }
-        },
-        {
-          "name": "context_origin_zyx",
-          "binding": {
-            "kind": "uniform",
-            "offset": 48,
-            "size": 16,
-            "elementStride": 0
-          }
         }
       ]
     }
@@ -320,17 +254,20 @@
       "-I",
       "packages/vessel-rays/src/vessel_rays/webgpu",
       "-DFIXED_POINT_SCALE=65536",
+      "-DRAY_LENGTH=120",
       "-DWORKGROUP_SIZE=64"
     ],
     "constants": {
       "FIXED_POINT_SCALE": 65536,
+      "RAY_LENGTH": 120,
       "WORKGROUP_SIZE": 64
     },
-    "source_sha256": "5e30e92c58fce1d097092b926560697c7de915afe0751e157234b36385219708",
+    "source_sha256": "533fd7eeb1283dd12f6b0eb0f49ae0b9ec989841965aa7959a1b754350c3e094",
     "include_sha256": {
-      "rays.slang": "da2945bfcdd843cfb2e5421e3df357a66aa42bd5160829fb37ca69591f872449"
+      "ray_lattice.slang": "9b4c16bc7f4a733a7c37079b996dac6ce408e81429cee3e3e177dc47eb4f95fa",
+      "rays.slang": "252504593eaf2b492948417fdc7ed8bfefce4fbcb2e868e3c9e94d5d373f9ae3"
     },
-    "cuda_sha256": "0475d2c0d8a84f18addcce30311b1fa884ad73d5dc175182671d0cc0a851c0e8",
+    "cuda_sha256": "066f2e2a53e8cfef32914d84d586dc60e757bf110efc91a6d8f02ebf6951b4cd",
     "dependencies": {
       "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
       "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"

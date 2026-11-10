@@ -10,19 +10,25 @@ from typing import Any
 import numpy as np
 import onnx
 import pytest
-from model_p_inference.constants import CHUNK_OUTPUTS, LEVELS, RAY_CHUNK_SIZE, VOXELS
+from model_p_inference.constants import (
+    CHUNK_OUTPUTS,
+    CONTEXT_FEATURES,
+    LEVELS,
+    RAY_CHUNK_SIZE,
+    VOXELS,
+)
 from model_p_inference.graphs import (
     GraphSpec,
     context_dimensions,
     graph_specs,
-    level_shapes,
     rays_dimensions,
     require_static,
     validate_graph,
 )
 from model_p_inference.manifest import GRAPHS, MANIFEST, load_manifest
+from model_p_inference.tiles import plan_tiles
 from onnx import TensorProto, helper, numpy_helper
-from ray_patch_inference.constants import FEATURE_CHANNELS
+from ray_patch_inference.constants import FEATURE_CHANNELS, RAY_LENGTH
 from ray_patch_inference.graph_preparation import OPSET, prepare_graph
 from ray_patch_inference.metadata import V6_METADATA
 
@@ -110,22 +116,28 @@ def test_tiny_exports_satisfy_the_specs_and_prepare_to_static_sessions():
     specs, graphs = graph_specs(PROJECTION, HIDDEN), _graphs()
     for name, model in graphs.items():
         validate_graph(model, specs[name], name)
-    context_shape = (17, 19, 21)
-    expected = level_shapes(context_shape, STRIDES)
-    assert expected == [(17, 19, 21), (17, 10, 11), (9, 5, 6)]
+    # One ray inside the first tile; core and halo are multiples of the strides (2, 4, 4).
+    layout = plan_tiles(
+        np.array([[65536, 65536, 65536]]),
+        np.array([[0, 0, 65536]]),
+        np.array([2]),
+        core=4,
+        halo=4,
+        spatial_strides=STRIDES,
+        channels=PROJECTION,
+    )
+    assert layout.level_shapes == ((12, 12, 12), (12, 6, 6), (6, 3, 3))
     context = onnx.load_from_string(
-        prepare_graph(graphs["context.onnx"], context_dimensions(context_shape))
+        prepare_graph(graphs["context.onnx"], context_dimensions(layout))
     )
     require_static(context, "context")
     produced = [[d.dim_value for d in v.type.tensor_type.shape.dim] for v in context.graph.output]
-    assert produced == [[1, PROJECTION, *shape] for shape in expected]
-    rays = onnx.load_from_string(
-        prepare_graph(graphs["rays.onnx"], rays_dimensions(context_shape, STRIDES))
-    )
+    assert produced == [[1, PROJECTION, *shape] for shape in layout.level_shapes]
+    rays = onnx.load_from_string(prepare_graph(graphs["rays.onnx"], rays_dimensions()))
     require_static(rays, "rays")
     shapes = {v.name: [d.dim_value for d in v.type.tensor_type.shape.dim] for v in rays.graph.input}
-    assert shapes["ray_features"] == [RAY_CHUNK_SIZE, 120, 2]
-    assert [shapes[name][2:] for name in LEVELS] == [list(shape) for shape in expected]
+    assert shapes["ray_features"] == [RAY_CHUNK_SIZE, RAY_LENGTH, 2]
+    assert shapes[CONTEXT_FEATURES] == [RAY_CHUNK_SIZE, len(LEVELS) * PROJECTION, RAY_LENGTH]
     with pytest.raises(ValueError, match="not static"):
         require_static(graphs["rays.onnx"], "rays")
 
@@ -137,13 +149,17 @@ def test_tiny_exports_satisfy_the_specs_and_prepare_to_static_sessions():
         ("mask_dtype", "ray_mask must be BOOL"),
         ("static_chunk", "ray_features must be"),
         ("hidden", "chunk_sum must be"),
-        ("level_axis", "level1 must be"),
+        ("context_channels", "context_features must be"),
+        ("context_samples", "context_features must be"),
+        ("context_origin", "inputs must be"),
         ("isnan", "IsNaN"),
+        ("grid_sample", "GridSample"),
     ],
 )
 def test_incompatible_rays_exports_fail_explicitly(change, message):
     model = _graphs()["rays.onnx"]
     inputs = {value.name: value for value in model.graph.input}
+    context = inputs[CONTEXT_FEATURES].type.tensor_type.shape.dim
     if change == "rename":
         inputs["ray_hu"].name = "hu"
     elif change == "mask_dtype":
@@ -152,12 +168,26 @@ def test_incompatible_rays_exports_fail_explicitly(change, message):
         inputs["ray_features"].type.tensor_type.shape.dim[0].dim_value = RAY_CHUNK_SIZE
     elif change == "hidden":
         model.graph.output[0].type.tensor_type.shape.dim[1].dim_value = HIDDEN + 1
-    elif change == "level_axis":
-        inputs["level1"].type.tensor_type.shape.dim[3].dim_param = "level0_h"
-    else:
+    elif change == "context_channels":
+        context[1].dim_value = len(LEVELS) * PROJECTION + 1
+    elif change == "context_samples":
+        context[2].dim_value = RAY_LENGTH // 2
+    elif change == "context_origin":
+        origin = helper.make_tensor_value_info("context_origin_zyx", TensorProto.FLOAT, [3])
+        model.graph.input.append(origin)
+    elif change == "isnan":
         model.graph.node.append(helper.make_node("IsNaN", ["ray_hu"], ["nan"]))
+    else:
+        model.graph.node.append(helper.make_node("GridSample", ["ray_hu", "ray_hu"], ["s"]))
     with pytest.raises(ValueError, match=message):
         validate_graph(model, graph_specs(PROJECTION, HIDDEN)["rays.onnx"], "rays")
+
+
+def test_context_exports_keep_the_tile_input_a_runtime_choice():
+    model = _graphs()["context.onnx"]
+    model.graph.input[0].type.tensor_type.shape.dim[2].dim_value = 40
+    with pytest.raises(ValueError, match="ct_context must be"):
+        validate_graph(model, graph_specs(PROJECTION, HIDDEN)["context.onnx"], "context")
 
 
 def _bundle(directory: Path) -> dict[str, Any]:
@@ -206,19 +236,25 @@ def test_manifest_rejects_other_contracts(tmp_path, key, value, message):
 
 
 @pytest.mark.parametrize(
-    ("change", "required"),
+    ("change", "halos"),
     [
-        ({}, 15),
-        ({"spatial_strides": [[2, 2, 2]] * 2, "grid_alignment_zyx": [4, 4, 4]}, 15),
-        ({"spatial_strides": [[1, 1, 1]] * 2, "grid_alignment_zyx": [1, 1, 1]}, 7),
+        ({}, ((1, "at least 15"), (14, "at least 15"), (15, "multiple"), (18, "multiple"))),
+        (
+            {"spatial_strides": [[2, 2, 2]] * 2, "grid_alignment_zyx": [4, 4, 4]},
+            ((17, "multiple"),),
+        ),
+        (
+            {"spatial_strides": [[1, 1, 1]] * 2, "grid_alignment_zyx": [1, 1, 1]},
+            ((6, "at least 7"), (7, None)),
+        ),
     ],
 )
-def test_manifest_requires_a_halo_covering_the_encoder_support(tmp_path, change, required):
+def test_manifest_requires_an_aligned_halo_covering_the_encoder_support(tmp_path, change, halos):
     manifest = {**_bundle(tmp_path), **change}
-    for halo, accepted in ((1, False), (required - 1, False), (required, True)):
+    for halo, message in ((16, None), *halos):
         (tmp_path / MANIFEST).write_text(json.dumps({**manifest, "halo_voxels": halo}))
-        if accepted:
-            assert load_manifest(tmp_path).halo_voxels == required
+        if message is None:
+            assert load_manifest(tmp_path).halo_voxels == halo
             continue
-        with pytest.raises(ValueError, match=f"halo_voxels must be at least {required}"):
+        with pytest.raises(ValueError, match=message):
             load_manifest(tmp_path)

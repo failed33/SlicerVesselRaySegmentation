@@ -1,18 +1,9 @@
 // Q16 ray lattice sampling; vessel_rays.sampling.CpuRawProfileSampler is the reference.
 // Kernels include this file textually, so their generated code equals inlined source.
 // The includer declares `StructuredBuffer<float> volume_zyx` and `config`, whose
-// element has uint depth, height and width fields.
-// FIXED_POINT_SCALE is vessel_rays.geometry's, passed by compile_shaders.py. Shifts
-// by 16 and masks of 65535, here and in including kernels, are its floor and
-// fraction; this guard is the one place that ties them to the scale.
-#if FIXED_POINT_SCALE != 65536
-#error Ray sampling requires the Q16 lattice.
-#endif
-
-// Sample k lies k + 1 steps beyond the unsampled origin. A ray is valid up to its
-// first sample whose rounded voxel leaves the volume, even if later samples re-enter.
-// A macro keeps the including kernels' generated code identical to an inlined loop.
-#define RAY_SAMPLE_FP(originFP, stepFP, k) ((originFP) + (stepFP) * int((k) + 1))
+// element has uint depth, height and width fields. A ray is valid up to its first
+// sample whose rounded voxel leaves the volume, even if later samples re-enter.
+#include "ray_lattice.slang"
 
 int3 dimensions() { return int3(config[0].depth, config[0].height, config[0].width); }
 bool inVolume(int3 v) { return all(v >= 0) && all(v < dimensions()); }
