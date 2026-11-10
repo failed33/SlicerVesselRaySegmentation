@@ -1,0 +1,23 @@
+# Developer and CI tools. mise.lock records every platform's download URL and
+# checksum; docs/build-and-test.md lists what stays with apt, CMake and uv.
+min_version = "2026.11.4"
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64"]
+
+[tools]
+ccache = "4.14.2"
+cmake = "4.4.5"
+ninja = "1.13.2"
+node = "24.21.0"
+shellcheck = "0.11.0"
+uv = "0.12.23"
+
+# compile_shaders.py reads include/ and LICENSE beside bin/slangc.
+[tools."github:shader-slang/slang"]
+version = "2026.12"
+bin_path = "bin"
+platforms.linux-x64.asset_pattern = "slang-{{ version }}-linux-x86_64.zip"
+platforms.linux-arm64.asset_pattern = "slang-{{ version }}-linux-aarch64.zip"
+platforms.macos-arm64.asset_pattern = "slang-{{ version }}-macos-aarch64.zip"
