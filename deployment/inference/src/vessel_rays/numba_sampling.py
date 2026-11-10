@@ -9,6 +9,7 @@ from threading import Lock
 import numba
 import numpy as np
 from numba import njit, prange
+from numba.np.ufunc.parallel import NUM_THREADS
 
 from .lattice import validate_scale
 from .sampling import SampledProfiles, SamplerInfo, _validate_lattice, _validate_volume
@@ -45,7 +46,7 @@ def _linear_hu(volume: np.ndarray, z: float, y: float, x: float) -> np.float32:
             for ix in range(2):
                 xi = min(max(x_base + ix, 0), volume.shape[2] - 1)
                 wx = wx0 if ix == 0 else wx1
-                coefficient = np.float64(volume[zi, yi, xi])
+                coefficient = float(volume[zi, yi, xi])
                 coefficient *= wz
                 coefficient *= wy
                 coefficient *= wx
@@ -60,7 +61,6 @@ def _sample_rows(
     hu = np.zeros((len(lattice), length), np.float32)
     indices = np.full((len(lattice), length), -1, np.int64)
     lengths = np.zeros(len(lattice), np.int64)
-    scale_float = np.float64(scale)
     for row in prange(len(lattice)):
         oz, oy, ox = (
             np.int64(lattice[row, 0]),
@@ -88,9 +88,9 @@ def _sample_rows(
             indices[row, sample] = (vz * volume.shape[1] + vy) * volume.shape[2] + vx
             hu[row, sample] = _linear_hu(
                 volume,
-                np.float64(qz) / scale_float,
-                np.float64(qy) / scale_float,
-                np.float64(qx) / scale_float,
+                float(qz) / scale,
+                float(qy) / scale,
+                float(qx) / scale,
             )
             valid_length += 1
         lengths[row] = valid_length
@@ -135,9 +135,9 @@ class NumbaRawProfileSampler:
             raise ValueError("Numba sampler workers must be a positive integer")
         self._volume: np.ndarray | None = volume
         self._capacity, self._scale = max_rays, scale
-        # Numba populates its public configuration attributes dynamically.
-        maximum = numba.config.NUMBA_NUM_THREADS  # pyrefly: ignore[missing-attribute]
-        self._workers = min(workers, maximum)
+        # The launched thread count, i.e. numba.config.NUMBA_NUM_THREADS, which
+        # Numba's configuration module only populates at runtime.
+        self._workers = min(workers, NUM_THREADS)
         self.info = SamplerInfo("numba", 0, "cpu", "CPU", "explicit_numba_cpu_no_fallback")
 
     def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles:

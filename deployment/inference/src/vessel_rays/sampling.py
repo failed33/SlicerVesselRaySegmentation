@@ -124,7 +124,7 @@ def _sample_cpu(
     indices = np.full(valid.shape, -1, dtype=np.int64)
     indices[valid] = np.ravel_multi_index(tuple(voxels[valid].T), volume.shape)
     hu = np.zeros(valid.shape, dtype=np.float32)
-    hu[valid] = ndimage.map_coordinates(  # pyrefly: ignore[missing-attribute]
+    hu[valid] = ndimage.map_coordinates(
         volume,
         (positions[valid].astype(np.float64) / scale).T,
         output=np.float32,

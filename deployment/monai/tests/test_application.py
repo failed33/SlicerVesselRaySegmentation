@@ -52,6 +52,9 @@ class DocumentWorkflow:
 
 
 class DocumentExecutor:
+    supports_progress = False
+    supports_cancellation = False
+
     def run(self, invocation):
         (invocation.bindings[0].path / "result.txt").write_text(invocation.arguments[0])
         return ExecutionResult("test", "document-writer")
@@ -99,6 +102,9 @@ def test_application_passes_parsed_parameters_to_workflow(tmp_path):
 
 def test_execution_failure_removes_partial_output(tmp_path):
     class FailingExecutor:
+        supports_progress = False
+        supports_cancellation = False
+
         def run(self, invocation):
             (invocation.bindings[0].path / "partial.txt").write_text("partial")
             raise ExecutionError("Worker failed")

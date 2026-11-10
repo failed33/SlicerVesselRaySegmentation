@@ -1,13 +1,7 @@
-"""Optional observation of worker-owned cumulative ModelO segmentation."""
-
-from __future__ import annotations
+"""Typed patch progress, independent of image previews and hosting."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
-
-if TYPE_CHECKING:
-    import SimpleITK as sitk
 
 
 @dataclass(frozen=True)
@@ -16,16 +10,15 @@ class PatchProgress:
 
     completed: int
     total: int
-    elapsed_seconds: float
+    elapsed_seconds: float = 0.0
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.completed) is not int
+            or type(self.total) is not int
+            or not 0 <= self.completed <= self.total
+        ):
+            raise ValueError("Invalid patch progress counts")
 
 
-class PreviewObserver(Protocol):
-    """Observe each merge without allocating a mask until a preview is wanted.
-
-    ``snapshot`` returns an independent uint8 cumulative binary image in the
-    submitted CT's physical grid. Call it synchronously inside ``on_progress``;
-    retain the returned image if needed, rather than the snapshot callable.
-    Observers own preview cadence. Exceptions propagate and release GPU resources.
-    """
-
-    def on_progress(self, progress: PatchProgress, snapshot: Callable[[], sitk.Image]) -> None: ...
+ProgressObserver = Callable[[PatchProgress], None]

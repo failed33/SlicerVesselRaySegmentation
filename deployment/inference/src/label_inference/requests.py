@@ -1,9 +1,13 @@
-"""Native Label request fields and public Pydantic errors."""
+"""Label's inference request envelope and the caller's parameters inside it.
+
+Upstream merges the caller's ``params`` into the request it builds around them, so
+every field it sets is listed here once.
+"""
 
 from collections.abc import Mapping
 from typing import Any, get_args
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from pydantic_core import ErrorType
 
 _PUBLIC_ERROR_MESSAGES = frozenset(get_args(ErrorType)) - {
@@ -11,19 +15,14 @@ _PUBLIC_ERROR_MESSAGES = frozenset(get_args(ErrorType)) - {
     "assertion_error",
     "union_tag_invalid",
 }
-_LABEL_REQUEST_FIELDS = frozenset(
-    {
-        "model",
-        "image",
-        "session",
-        "description",
-        "save_label",
-        "label_tag",
-        "label",
-        "logging",
-        "timeout",
-    }
+# Set by the route or by Label. ``save_label`` writes to the datastore, which needs
+# the annotator role that inference does not require.
+_RESERVED_FIELDS = frozenset(
+    {"model", "image", "session", "session_id", "label", "description", "save_label"}
 )
+# Native Label options a caller may pass alongside application parameters.
+_LABEL_OPTIONS = frozenset({"label_tag", "logging", "timeout"})
+_PARAMETERS = TypeAdapter(dict[str, object])
 
 
 def parameter_errors(error: ValidationError) -> list[dict[str, object]]:
@@ -38,9 +37,22 @@ def parameter_errors(error: ValidationError) -> list[dict[str, object]]:
     return [dict(detail) for detail in errors]
 
 
+def envelope_errors(raw_params: str) -> list[dict[str, object]]:
+    """Errors of params that are not a JSON object or that set reserved fields."""
+    try:
+        params = _PARAMETERS.validate_json(raw_params or "{}")
+    except ValidationError as error:
+        return parameter_errors(error)
+    return [
+        {"type": "reserved_field", "loc": ("body", "params", key), "msg": "Set by the request"}
+        for key in sorted(params.keys() & _RESERVED_FIELDS)
+    ]
+
+
 def request_parameters(request: Mapping[str, Any]) -> dict[str, Any]:
-    """Remove native Label fields before validating application parameters."""
-    return {key: value for key, value in request.items() if key not in _LABEL_REQUEST_FIELDS}
+    """Remove Label's envelope fields before validating application parameters."""
+    envelope = _RESERVED_FIELDS | _LABEL_OPTIONS
+    return {key: value for key, value in request.items() if key not in envelope}
 
 
 class NoParameters(BaseModel):

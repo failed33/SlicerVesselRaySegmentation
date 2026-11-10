@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Generic
 
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
 from label_inference.requests import parameter_errors, request_parameters
 from monailabel.interfaces.tasks.infer_v2 import InferTask
 from pydantic import ValidationError
@@ -30,6 +31,8 @@ class LabelInferTask(InferTask, Generic[Parameters]):
             description=descriptor.description,
             config={
                 "input_profile": descriptor.input_profile,
+                "progress": descriptor.progress,
+                "cancellable": descriptor.cancellable,
             },
         )
         self.service = service
@@ -46,9 +49,10 @@ class LabelInferTask(InferTask, Generic[Parameters]):
             parsed_parameters = self.service.deployment.parse_parameters(parameters)
             result = self.service.infer(InferenceRequest(Path(request["image"]), parsed_parameters))
         except ValidationError as error:
-            raise HTTPException(status_code=422, detail=parameter_errors(error)) from error
+            raise RequestValidationError(parameter_errors(error)) from error
         except InvalidRequest as error:
-            raise HTTPException(status_code=422, detail=str(error)) from error
+            rejected = {"type": "invalid_parameters", "loc": ("body", "params"), "msg": str(error)}
+            raise RequestValidationError([rejected]) from error
         except ExecutionTimeout as error:
             raise HTTPException(status_code=504, detail=str(error)) from error
         except (ArtifactUnavailable, ExecutionError) as error:

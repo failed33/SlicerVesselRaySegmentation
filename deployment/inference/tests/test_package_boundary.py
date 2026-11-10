@@ -54,12 +54,12 @@ def test_numerical_modules_import_only_standard_library_numpy_and_scipy():
 
 def test_ray_library_does_not_import_model_or_service_packages():
     allowed = sys.stdlib_module_names | {"numpy", "scipy", "vessel_rays"}
+    optional_backends = {"torch_sampling": {"torch"}, "numba_sampling": {"numba"}}
     violations = [
         (path.name, name)
         for path in (_SOURCE / "vessel_rays").glob("*.py")
         for name in _absolute_imports(path)
-        if name.split(".")[0]
-        not in allowed | ({"torch"} if path.stem == "torch_sampling" else set())
+        if name.split(".")[0] not in allowed | optional_backends.get(path.stem, set())
     ]
     assert not violations, violations
 

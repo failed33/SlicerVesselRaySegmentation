@@ -8,11 +8,16 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import BinaryIO
+
+from label_inference.control import check_cancelled, current_progress
 
 from monai_service.adapters.bindings import (
     binding_destination,
@@ -27,8 +32,10 @@ from monai_service.contracts import (
     Invocation,
 )
 from monai_service.schemas.execution import ContainerConfig, ProcessConfig
+from monai_service.worker_io import read_worker_progress
 
 STDERR_TAIL_BYTES = 8192
+CANCELLATION_POLL_SECONDS = 0.2
 logger = logging.getLogger(__name__)
 type ProcessCleanup = Callable[[], None]
 
@@ -93,12 +100,16 @@ def _log_failure(stderr_log: BinaryIO) -> None:
 
 
 def _start_process(
-    command: list[str], environment: Mapping[str, str] | None, stderr_log: BinaryIO
+    command: list[str],
+    environment: Mapping[str, str] | None,
+    stderr_log: BinaryIO,
+    *,
+    progress: bool = False,
 ) -> subprocess.Popen[bytes]:
     try:
         return subprocess.Popen(
             command,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if progress else subprocess.DEVNULL,
             stderr=stderr_log,
             start_new_session=os.name == "posix",
             env={**os.environ, **(environment or {})},
@@ -108,10 +119,12 @@ def _start_process(
 
 
 def _wait_for_exit(process: subprocess.Popen[bytes], timeout: float) -> int:
-    try:
-        return process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as error:
-        raise ExecutionTimeout("Inference process exceeded its execution deadline") from error
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        check_cancelled()
+        with suppress(subprocess.TimeoutExpired):
+            return process.wait(timeout=min(CANCELLATION_POLL_SECONDS, remaining))
+    raise ExecutionTimeout("Inference process exceeded its execution deadline")
 
 
 def _finish_process(
@@ -137,14 +150,31 @@ def _run_process(
     environment: Mapping[str, str] | None,
     cleanup: ProcessCleanup | None = None,
 ) -> None:
+    check_cancelled()
+    sink = current_progress.get()
     # Spool stderr to disk; only the bounded tail is read on failure.
     with tempfile.TemporaryFile() as stderr_log:
-        process = _start_process(command, environment, stderr_log)
+        process = _start_process(command, environment, stderr_log, progress=sink is not None)
         exit_code: int | None = None
+        reader: threading.Thread | None = None
         try:
+            if sink is not None:
+                assert process.stdout is not None
+                reader = threading.Thread(
+                    target=read_worker_progress,
+                    args=(process.stdout, sink.publish),
+                    daemon=True,
+                )
+                reader.start()
             exit_code = _wait_for_exit(process, timeout)
         finally:
-            _finish_process(process, exit_code, stderr_log, cleanup)
+            try:
+                _finish_process(process, exit_code, stderr_log, cleanup)
+            finally:
+                if reader is not None:
+                    reader.join(timeout=5)
+                if (reader is None or not reader.is_alive()) and process.stdout is not None:
+                    process.stdout.close()
         if exit_code != 0:
             raise ExecutionError(f"Inference process exited unsuccessfully with status {exit_code}")
 
@@ -166,6 +196,9 @@ def _container_bindings(
 
 @dataclass(frozen=True)
 class LocalProcessExecutor:
+    supports_progress = True
+    supports_cancellation = True
+
     config: ProcessConfig
 
     def run(self, invocation: Invocation) -> ExecutionResult:
@@ -180,6 +213,9 @@ class LocalProcessExecutor:
 
 @dataclass(frozen=True)
 class DockerExecutor:
+    supports_progress = True
+    supports_cancellation = True
+
     config: ContainerConfig
 
     def _command(self, invocation: Invocation, name: str) -> list[str]:

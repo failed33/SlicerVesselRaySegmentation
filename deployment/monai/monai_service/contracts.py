@@ -38,6 +38,8 @@ class ModelDescriptor:
     dimension: int
     input_profile: str = "image"
     task_type: str = "segmentation"
+    progress: bool = False
+    cancellable: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,12 @@ class ArtifactSource(Protocol):
 
 
 class Executor(Protocol):
+    @property
+    def supports_progress(self) -> bool: ...
+
+    @property
+    def supports_cancellation(self) -> bool: ...
+
     def run(self, invocation: Invocation) -> ExecutionResult:
         """Execute, retrieve writable outputs, and finish execution cleanup."""
         ...

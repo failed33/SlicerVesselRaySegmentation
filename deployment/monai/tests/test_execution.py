@@ -7,7 +7,11 @@ import math
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -15,8 +19,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import SimpleITK as sitk
+from label_inference.control import current_progress
 from pydantic import ValidationError
 
+from monai_service import application
 from monai_service.adapters import execution
 from monai_service.adapters.execution import DockerExecutor, LocalProcessExecutor
 from monai_service.application import InferenceService
@@ -36,7 +42,12 @@ from monai_service.models.model_o import ModelOParameters, ModelOSettings, Model
 from monai_service.schemas.base import NoParameters
 from monai_service.schemas.execution import ContainerConfig, DeviceMapping, ProcessConfig
 from monai_service.worker_io import prepare_worker_files, read_worker_result
-from tests.fixtures import FixedArtifactSource, smoke_deployment
+from tests.fixtures import (
+    FixedArtifactSource,
+    NativeRequestHarness,
+    RecordingProgress,
+    smoke_deployment,
+)
 
 
 @pytest.fixture
@@ -555,3 +566,143 @@ def test_arg_model_file_cannot_escape_artifact(model_file: str) -> None:
     with pytest.raises(ValidationError) as failure:
         ArgPolicy(model_file=model_file)
     assert failure.value.errors()[0]["loc"] == ("model_file",)
+
+
+@contextmanager
+def _observed_progress(on_publish):
+    progress = RecordingProgress(on_publish)
+    token = current_progress.set(progress)
+    try:
+        yield progress
+    finally:
+        current_progress.reset(token)
+
+
+def test_process_progress_arrives_before_completion_and_ignores_unstructured_output(tmp_path):
+    release = tmp_path / "release"
+    observed = threading.Event()
+    executor = _script_executor(
+        tmp_path,
+        "import json,time\nfrom pathlib import Path\n"
+        "print('unstructured output', flush=True)\n"
+        "print(json.dumps({'completed':3,'total':2}), flush=True)\n"
+        "print(json.dumps({'completed':True,'total':2}), flush=True)\n"
+        "print(json.dumps({'completed':1,'total':2}), flush=True)\n"
+        f"while not Path({str(release)!r}).exists(): time.sleep(0.01)\n"
+        "print(json.dumps({'completed':2,'total':2}), flush=True)\n",
+    )
+    with (
+        _observed_progress(lambda *_counts: observed.set()) as progress,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        future = pool.submit(copy_context().run, executor.run, Invocation((), ()))
+        try:
+            assert observed.wait(5), "Counts were buffered until process completion"
+            assert not future.done()
+        finally:
+            release.touch()
+        assert future.result(timeout=5).runtime == "process"
+    assert progress.counts == [(1, 2), (2, 2)]
+
+
+def test_progress_consumer_failure_keeps_draining_process_output(tmp_path):
+    def unavailable(*_counts):
+        raise ValueError("observer unavailable")
+
+    executor = _script_executor(
+        tmp_path,
+        "import json\n"
+        "for count in range(5000): print(json.dumps({'completed':count,'total':5000}), flush=True)\n",
+    )
+    with _observed_progress(unavailable) as progress:
+        assert executor.run(Invocation((), ())).runtime == "process"
+    assert len(progress.counts) == 1
+
+
+def test_cancellation_stops_real_process_and_removes_request_files(input_path, tmp_path):
+    pid_file = tmp_path / "worker-pid"
+    executor = _script_executor(
+        tmp_path,
+        "import os,json,time\nfrom pathlib import Path\n"
+        f"Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+        "print(json.dumps({'completed':1,'total':2}), flush=True)\n"
+        "time.sleep(60)\n",
+    )
+    service = _smoke_service(tmp_path, executor)
+    request = NativeRequestHarness(RecordingProgress(lambda *_counts: request.cancel()))
+    started = time.monotonic()
+    assert request.run(lambda: service.infer(InferenceRequest(input_path, NoParameters()))) is None
+    assert request.cancelled
+    assert time.monotonic() - started < 10
+    assert not list(service.work_dir.iterdir())
+    if os.name == "posix":
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
+
+
+def test_cancelled_request_does_not_start_a_process(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        execution.subprocess, "Popen", lambda *_a, **_kw: pytest.fail("Started cancelled work")
+    )
+    request = NativeRequestHarness()
+
+    def cancel_then_run():
+        request.cancel()
+        return _script_executor(tmp_path, "pass").run(Invocation((), ()))
+
+    assert request.run(cancel_then_run) is None
+    assert request.cancelled
+
+
+def test_request_workspace_cleanup_failure_is_raised_after_cancellation(
+    input_path, tmp_path, monkeypatch
+):
+    original = application.tempfile.TemporaryDirectory
+    directories = []
+    request = NativeRequestHarness()
+
+    class FailedCleanup(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            directories.append(self)
+
+        def cleanup(self):
+            request.cancel()
+            raise OSError("Workspace cleanup failed")
+
+    monkeypatch.setattr(application.tempfile, "TemporaryDirectory", FailedCleanup)
+    service = _smoke_service(tmp_path)
+    try:
+        with pytest.raises(OSError, match="Workspace cleanup failed"):
+            request.run(lambda: service.infer(InferenceRequest(input_path, NoParameters())))
+        assert not list(service.work_dir.glob("inference-result-*"))
+    finally:
+        for directory in directories:
+            original.cleanup(directory)
+
+
+def test_cancelled_retained_result_cleanup_failure_is_visible(input_path, tmp_path, monkeypatch):
+    transfer = InferenceService._transfer_result
+    unlink = Path.unlink
+    retained = []
+    request = NativeRequestHarness()
+
+    def retain_then_cancel(service, source, workspace):
+        result = transfer(service, source, workspace)
+        retained.append(result)
+        request.cancel()
+        return result
+
+    def cannot_remove_result(path, *args, **kwargs):
+        if path in retained:
+            raise PermissionError("Retained result cleanup failed")
+        return unlink(path, *args, **kwargs)
+
+    service = _smoke_service(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(InferenceService, "_transfer_result", retain_then_cancel)
+        patch.setattr(Path, "unlink", cannot_remove_result)
+        with pytest.raises(PermissionError, match="Retained result cleanup failed"):
+            request.run(lambda: service.infer(InferenceRequest(input_path, NoParameters())))
+    assert retained and retained[0].is_file()
+    retained[0].unlink()

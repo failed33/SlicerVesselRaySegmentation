@@ -14,7 +14,7 @@
    <item>
     <widget class="ctkCollapsibleButton" name="setupCollapsibleButton">
      <property name="text">
-      <string>1. Setup</string>
+      <string>Setup</string>
      </property>
      <layout class="QFormLayout" name="setupFormLayout">
       <item row="0" column="0">

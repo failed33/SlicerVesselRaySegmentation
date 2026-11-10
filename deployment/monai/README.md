@@ -104,11 +104,35 @@ Label's native response and background-task cleanup. Request workspaces use
 [MONAIAuto3DSeg's remote server](https://github.com/lassoan/SlicerMONAIAuto3DSeg/blob/main/MONAIAuto3DSeg/MONAIAuto3DSegServer/main.py)
 uses the same response-owned cleanup pattern.
 
-The UI shows measured upload progress where the transport exposes it, followed
-by pending-request activity. This endpoint does not expose worker liveness or
-inference percentages. A timeout or lost connection leaves the request outcome
-unknown. Discarding prevents a late result from being imported; it does not
-cancel remote work.
+ModelO publishes completed and total patch counts through a task-scoped SSE
+subscription. Clients connect `GET /infer/requests/{request_id}/events` and pass
+the same UUID in `X-Inference-Request-ID` on the native POST. Explicit cancellation
+uses `DELETE /infer/requests/{request_id}`, which requests cancellation and returns
+202. As for long-running operations, the POST's response reports the outcome: 409
+once execution and request cleanup have stopped, or the cleanup error. These
+routes use native Label authentication and isolate requests by owner.
+
+Model discovery advertises `progress` and `cancellable` capabilities. Direct and
+process/container ModelO execution support counts; Kubernetes execution supports
+cancellation through its existing Job lifecycle. Models without counts retain
+request activity feedback. Scene closure discards the result locally. A lost
+native response leaves the outcome unknown.
+
+Request contexts live in the API process. Route SSE, inference and cancellation
+to that same process; the supplied launcher runs one API process. See the
+[progress design](../../docs/model-o-inference-progress-prd.md) for call traces.
+
+Errors use FastAPI's `{"detail": ...}` body, which MONAI Label clients read.
+Validation failures are 422 with a list of `{type, loc, msg}` entries, such as
+`loc: ["body", "params", "polylines_zyx"]`. Other statuses carry a message:
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Malformed multipart body or a part above `MONAI_LABEL_INFER_MAX_PART_SIZE` (Starlette) |
+| 404 | Unknown model, session, datastore image or request ID |
+| 409 | Inference cancelled, or request ID already used |
+| 501 | Deferred feature: training, scoring, DICOM SEG output, label uploads |
+| 502 / 504 | The model registry or worker executor failed / exceeded its deadline |
 
 ## Containers
 

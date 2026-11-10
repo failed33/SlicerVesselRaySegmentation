@@ -1,7 +1,7 @@
 """Exercise Job lifecycle and PVC exchange without connecting to a cluster."""
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from pathlib import PurePosixPath
 from types import SimpleNamespace
@@ -20,6 +20,7 @@ from monai_service.contracts import (
     Invocation,
 )
 from monai_service.schemas.execution import KubernetesConfig
+from tests.fixtures import NativeRequestHarness
 
 
 class ApiError(Exception):
@@ -679,3 +680,38 @@ def test_official_client_serializes_job_and_deserializes_terminal_condition(
     assert requests[0][2]["body"]["spec"]["activeDeadlineSeconds"] == 3
     assert requests[2][2]["body"] == {"propagationPolicy": "Foreground", "gracePeriodSeconds": 0}
     assert (tmp_path / "output" / "mask.nii.gz").read_bytes() == b"mask"
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_cancellation_during_creation_stops_job_and_keeps_failed_cleanup_visible(
+    harness, tmp_path, cleanup_fails
+):
+    request = NativeRequestHarness()
+    harness.batch.create_namespaced_job.side_effect = lambda *_a, **_kw: request.cancel()
+    harness.batch.read_namespaced_job.side_effect = ApiError(404)
+    if cleanup_fails:
+        harness.batch.delete_namespaced_job.side_effect = ApiError(403)
+    outcome = pytest.raises(adapter.JobCleanupError) if cleanup_fails else nullcontext()
+    with outcome:
+        request.run(lambda: adapter.KubernetesExecutor(harness.config).run(_invocation(tmp_path)))
+    assert request.cancelled is not cleanup_fails
+    assert harness.batch.delete_namespaced_job.called
+    assert bool(list(harness.shared.glob("job-*"))) is cleanup_fails
+    assert not (tmp_path / "output" / "mask.nii.gz").exists()
+
+
+def test_cancelled_job_reports_failed_staging_cleanup(harness, tmp_path, monkeypatch):
+    request = NativeRequestHarness()
+
+    def cancelled(*_args):
+        request.cancel()
+        adapter.check_cancelled()
+
+    def failed_cleanup(_staged):
+        raise PermissionError("PVC staging remains")
+
+    monkeypatch.setattr(adapter.KubernetesExecutor, "_run_job", cancelled)
+    monkeypatch.setattr(adapter.StagedInvocation, "cleanup", failed_cleanup)
+    with pytest.raises(PermissionError, match="PVC staging remains"):
+        request.run(lambda: adapter.KubernetesExecutor(harness.config).run(_invocation(tmp_path)))
+    assert list(harness.shared.glob("job-*"))

@@ -24,6 +24,7 @@ class RegisteredInferenceApp(MONAILabelApp):
         from label_inference.routes import configure_routes
         from monailabel.app import app
 
+        # FIXME: Argument `FastAPI` is not assignable to parameter `app` with type `FastAPI` in function `label_inference.routes.configure_routes`
         configure_routes(app)
         service_settings = cast(ServiceSettings, conf["service_settings"])
         if not settings.MONAI_LABEL_SESSION_PATH:
@@ -37,6 +38,7 @@ class RegisteredInferenceApp(MONAILabelApp):
             version="0.1.0",
         )
 
+    # FIXME: Class member `RegisteredInferenceApp._load_sessions` overrides parent class `MONAILabelApp` in an inconsistent manner `RegisteredInferenceApp._load_sessions` has type `(load: bool = False) -> SynchronizedSessions | None`, which is not assignable to `(load: bool | Unknown = False) -> Sessions | None`, the type of `MONAILabelApp._load_sessions` Signature mismatch: expected: def _load_sessions(self: RegisteredInferenceApp, load: bool | Unknown = False) -> Sessions | None: ...;
     def _load_sessions(self, load: bool = False) -> SynchronizedSessions | None:
         if not load:
             return None

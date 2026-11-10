@@ -3,12 +3,76 @@
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 import pytest
 import SimpleITK as sitk
+from httpx_sse import connect_sse
 from requests_toolbelt.multipart.decoder import MultipartDecoder
+
+
+@pytest.mark.parametrize("outcome", ["success", "cancel", "failure"])
+def test_task_sse_observes_existing_process_and_closes(
+    tmp_path: Path, live_service, outcome: str
+) -> None:
+    input_path = tmp_path / "ct.nrrd"
+    sitk.WriteImage(sitk.GetImageFromArray(np.ones((3, 4, 5), np.int16)), str(input_path))
+    identity = str(uuid4())
+    environment = {
+        "MONAI_TEST_PROGRESS_DIRECTORY": str(tmp_path),
+        "MONAI_TEST_PROGRESS_FAILURE": "1" if outcome == "failure" else "",
+    }
+    with live_service(environment, app="tests.asgi:app") as http, ThreadPoolExecutor(1) as pool:
+        path = f"/infer/requests/{identity}/events"
+        with connect_sse(http, "GET", path, timeout=10) as events:
+            updates = events.iter_sse()
+            inference = pool.submit(
+                http.post,
+                "/infer/smoke-test",
+                headers={"X-Inference-Request-ID": identity},
+                files={"file": ("ct.nrrd", input_path.read_bytes())},
+            )
+            try:
+                assert next(updates).json() == {"completed": 1, "total": 2}
+                assert not inference.done()
+                pid = int((tmp_path / "worker.pid").read_text())
+                duplicate = http.post(
+                    "/infer/smoke-test",
+                    headers={"X-Inference-Request-ID": identity},
+                    files={"file": ("ct.nrrd", input_path.read_bytes())},
+                )
+                assert duplicate.status_code == 409
+                assert not inference.done()
+                if outcome == "cancel":
+                    cancelled = http.delete(f"/infer/requests/{identity}")
+                    assert cancelled.status_code == 202, cancelled.text
+                    assert inference.result(timeout=10).status_code == 409
+                    with pytest.raises(ProcessLookupError):
+                        os.kill(pid, 0)
+                    assert list(updates) == []
+                elif outcome == "failure":
+                    (tmp_path / "release").touch()
+                    assert inference.result(timeout=10).status_code == 502
+                    assert list(updates) == []
+            except BaseException:
+                (tmp_path / "release").touch()
+                raise
+            finally:
+                if outcome != "success":
+                    (tmp_path / "release").touch()
+        if outcome == "success":
+            # Closing observation must leave this same process running.
+            assert not inference.done()
+            with connect_sse(http, "GET", path, timeout=10) as reconnected:
+                updates = reconnected.iter_sse()
+                assert next(updates).json() == {"completed": 1, "total": 2}
+                (tmp_path / "release").touch()
+                assert inference.result(timeout=10).status_code == 200
+                assert [event.json() for event in updates] == [{"completed": 2, "total": 2}]
+        assert not list((tmp_path / "service" / "requests").iterdir())
 
 
 @pytest.mark.parametrize(

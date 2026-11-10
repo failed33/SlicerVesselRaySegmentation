@@ -1,7 +1,5 @@
 # ModelO progress and cancellation
 
-Draft. The call traces distinguish the current code from the proposed changes.
-
 Show completed and total ModelO patches in Slicer and SlicerWeb as inference runs. Keep the existing execution backend and native MONAI Label final response. Cancellation is required.
 
 ## Requirements
@@ -9,7 +7,7 @@ Show completed and total ModelO patches in Slicer and SlicerWeb as inference run
 | Requirement | Behavior |
 | --- | --- |
 | Progress | Push the existing patch counter through SSE after each partition completes. Display counts such as "37 / 120". |
-| Phases | Show preparation, patch processing, finalization and import. Mark completion after importing the segmentation. |
+| Phases | Show input preparation, patch processing, receiving and import. Mark completion after importing the segmentation. |
 | Cancellation | Stop the current execution, finish cleanup and confirm cancellation. Prevent result import once the user requests cancellation. |
 | Access | Associate inference, SSE and cancellation with the same authenticated request. Isolate concurrent requests. |
 | Result handling | Preserve session reuse, geometry checks, provenance, native response cleanup and import of the final result once. |
@@ -19,7 +17,7 @@ Show completed and total ModelO patches in Slicer and SlicerWeb as inference run
 
 No additional worker backend, queue or job service is needed. Segmentation previews and polling are outside this design.
 
-## Current call trace
+## Inference call trace
 
 The desktop client uses `run_inference` and `MonaiClient.infer`. SlicerWeb uses `BrowserSession.infer` and `BrowserClient.infer`. Both reach the same native inference route.
 
@@ -36,18 +34,16 @@ flowchart TB
     S --> I["Direct: ModelOWorkflow.infer"]
     M --> R["predict_model_o"]
     I --> R
-    R --> N["_PatchRun.merge"]
+    R --> N["_ProgressReporter.advance"]
 ```
 
-[`_PatchRun.merge`](../deployment/inference/src/model_o_inference/runtime.py) already increments the counter and creates [`PatchProgress`](../deployment/inference/src/model_o_inference/preview.py). Neither ModelO entry point currently attaches its observer. The process executor discards stdout. The client already has a progress callback and UI dispatch path, but its progress type carries only transfer measurements.
+[`_ProgressReporter.advance`](../deployment/inference/src/model_o_inference/runtime.py) increments the counter and creates [`PatchProgress`](../deployment/inference/src/model_o_inference/preview.py). Direct execution uses its callback. Service-launched processes emit count records on stdout; the existing executor forwards them while it waits for execution.
 
-The current `TaskController.cancel` suppresses result delivery. Server-side cancellation still needs to be connected to execution.
-
-## Proposed task lifecycle
+## Task lifecycle
 
 One task owns a temporary request context containing its latest count and cancellation control. A request identity connects the native inference call, SSE subscription and cancellation action. Image sessions continue to identify uploaded CTs.
 
-Register the progress channel at task start, connect SSE and start inference. Close SSE and release the context when execution and cleanup finish. The native response supplies the final result or error.
+Connecting SSE registers the request context. Start native inference with the same request identity. Close SSE and release the context when execution and cleanup finish. The native response supplies the final result or error.
 
 ```mermaid
 sequenceDiagram
@@ -97,15 +93,25 @@ sequenceDiagram
     A-->>C: Close SSE
 ```
 
-Show "Cancelling" until execution and cleanup finish. Report cancellation failure if stopping cannot be confirmed. Direct execution checks cancellation at patch boundaries; process execution uses the existing stop-and-wait path. Existing container adapters must stop their workloads through their own lifecycle controls.
+Show "Cancelling" until execution and cleanup finish. Report cancellation failure if stopping cannot be confirmed. Inference runs in an AnyIO worker thread inside the request's cancel scope. Direct execution checks cancellation at patch boundaries; process, Docker and Kubernetes execution check it while polling for completion, then stop the workload through their existing cleanup paths.
 
 ## Setup and maintained code
+
+| Responsibility | Owner |
+| --- | --- |
+| Controls and feedback | `WorkflowPanel` and `RequestFeedback` |
+| Scene capture, source validation and import | `VesselRaySegmentationLogic` |
+| Request delivery, cancellation and upload-session lifetime | `TaskController` |
+| Shared request/response data and wire decoding | `monai/contracts.py` |
+| Native HTTP and SSE operations | `MonaiClient` and `BrowserClient` |
+| Authenticated registration and response lifetime | FastAPI dependencies and the native route adapter |
+| Execution cancellation and counts | AnyIO cancel scopes, `label_inference.control` and the existing executors |
 
 | Location | Change |
 | --- | --- |
 | `model_o_inference/runtime.py` and `preview.py` | Reuse the counter and expose a count-only callback. Remove the unused segmentation-preview argument. |
 | `monai_service/models/model_o.py` | Attach the callback in direct execution. Enable structured progress output for service-launched processes. |
-| `monai_service/adapters/execution.py` | Read progress from the existing subprocess stdout within the executor. Direct execution uses the callback without this bridge. Connect cancellation to the current stop and cleanup functions. |
+| `monai_service/adapters/execution.py` | Read progress from the existing subprocess stdout within the executor. Direct execution uses the callback without this bridge. Poll for cancellation while waiting and stop through the current cleanup functions. |
 | `monai_service/application.py` and the API adapter | Own the temporary request context, authenticated SSE subscription and cancellation action. Preserve native result handling. |
 | `monai/client.py` and `browser.py` | Consume SSE concurrently with inference and close the subscription when the request settles. Send cancellation explicitly. |
 | `monai/progress.py`, `tasks.py` and `ui/feedback.py` | Add patch counts to typed progress and render them through the existing UI dispatch path. |
@@ -117,16 +123,16 @@ Use these libraries for the transport boundaries:
 | Existing process stdout | [jsonlines](https://jsonlines.readthedocs.io/en/latest/) for reading and writing count records, with existing Pydantic validation. Keep diagnostics on stderr and final metadata in its existing file. |
 | SSE response | [FastAPI EventSourceResponse](https://fastapi.tiangolo.com/tutorial/server-sent-events/) for serialization and keep-alives. |
 | Desktop SSE transport | [HTTPX-SSE](https://github.com/florimondmanca/httpx-sse) within the existing desktop client. |
-| SlicerWeb SSE transport | A streaming method on the existing `BrowserClient`, using Fetch and [eventsource-parser](https://github.com/rexxars/eventsource-parser). |
-
-Browsers provide native [EventSource](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-eventsource-interface), including SSE parsing and reconnection. Its constructor does not accept custom headers. The current browser client uses a bearer Authorization header, so this design uses Fetch for the authenticated stream.
+| SlicerWeb SSE transport | [EventSource](https://github.com/EventSource/eventsource), bundled with its licenses and loaded by `BrowserClient`. Its custom Fetch hook supplies bearer authentication. |
 
 The application maintains the callback adapter, request lifetime, cancellation wiring and UI count handling. The libraries handle JSON Lines and SSE framing. Progress consumers retain the latest count. Final results keep their current ownership and cleanup.
 
-## Implementation and acceptance
+The request context lives in one API process. SSE, inference and cancellation for a request must reach that process. The supplied launcher uses one process. Model discovery advertises progress and cancellation independently; Kubernetes supports cancellation without patch counts.
 
-1. Connect the callback through the existing process boundary. Test exact counts, delivery before process completion and unchanged inference output.
-2. Add task-scoped SSE and cancellation. Use a held inference to verify start, updates, disconnect, reconnection and close. Check authorization, concurrent request isolation, actual workload termination, cleanup and cancellation racing with completion.
-3. Connect both clients to the existing feedback view. Verify counts, responsive controls, cancellation, result import and discarded results in packaged stable Slicer, nightly Slicer and SlicerWeb. Use Playwright for browser interactions.
+## Acceptance
 
-Use explicit test events to establish ordering. Include the deployment proxy in SSE acceptance. Run the full client/session suite and affected service checks when implementing these changes.
+1. Verify exact counts, delivery before process completion and unchanged inference output at the callback and executor boundaries.
+2. Hold inference to verify SSE start, updates, disconnect, reconnection and close. Check authorization, request isolation, actual workload termination, cleanup and cancellation racing with completion.
+3. Verify counts, responsive controls, cancellation, result import and discarded results in packaged stable Slicer, nightly Slicer and SlicerWeb. Use Playwright for browser interactions.
+
+Use explicit test events to establish ordering. Run the full client/session suite and affected service checks. Deployed acceptance must also cover the deployment proxy.
