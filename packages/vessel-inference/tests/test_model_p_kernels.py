@@ -68,7 +68,7 @@ def test_reflected_buffers_and_config_records(target):
 
 
 def test_grid_stride_invocations_respect_the_workgroup_budget():
-    shader = merge_shader()
+    shader = merge_shader("wgsl")
     assert stride_invocations(shader, 1, MAX_WORKGROUPS) == 64
     assert stride_invocations(shader, 65, MAX_WORKGROUPS) == 128
     assert stride_invocations(shader, 48**3 * 16, MAX_WORKGROUPS) == 48**3 * 16
@@ -77,7 +77,7 @@ def test_grid_stride_invocations_respect_the_workgroup_budget():
 
 
 def test_grid_stride_loops_reject_wrapping_indices():
-    shader = merge_shader()
+    shader = merge_shader("wgsl")
     invocations = MAX_WORKGROUPS * 64
     assert stride_invocations(shader, 2**32 - invocations, MAX_WORKGROUPS) == invocations
     with pytest.raises(OverflowError, match=r"elements \+ invocations <= 2\*\*32"):

@@ -53,7 +53,7 @@ class DawnPatchInputs:
                 buffer = host.empty(spec.shape, spec.dtype)
                 resources.callback(buffer.close)
                 self.storage[spec.name] = buffer
-            self.kernel = host.kernel(patch_shader(), self.storage)
+            self.kernel = host.kernel(patch_shader("wgsl"), self.storage)
             resources.callback(self.kernel.close)
             if initialize:
                 self.write_geometry(case.packed_geometry)

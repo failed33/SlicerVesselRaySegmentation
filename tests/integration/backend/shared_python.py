@@ -63,7 +63,7 @@ def check_numerical_profile(application: Path) -> dict[str, object]:
         raise AssertionError(f"Numerical preparation imported unrelated packages: {unexpected}")
     patch_shader = importlib.import_module("ray_patch_inference.shaders").patch_shader
     raw_profile_shader = importlib.import_module("vessel_rays.shaders").raw_profile_shader
-    if not (patch_shader().code and raw_profile_shader("wgsl").code):
+    if not (patch_shader("wgsl").code and raw_profile_shader("wgsl").code):
         raise AssertionError("The installed wheels omitted generated WGSL")
     return {
         "status": "passed",

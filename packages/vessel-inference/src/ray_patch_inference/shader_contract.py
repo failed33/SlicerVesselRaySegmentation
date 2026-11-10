@@ -25,7 +25,7 @@ class OutputSpec:
 
 @cache
 def config_dtype() -> np.dtype:
-    return scalar_config_dtype(patch_shader())
+    return scalar_config_dtype(patch_shader("wgsl"))
 
 
 def scalar_config_dtype(shader: Shader) -> np.dtype:

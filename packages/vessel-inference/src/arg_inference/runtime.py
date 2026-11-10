@@ -235,7 +235,6 @@ def create_session(
     options.inter_op_num_threads = 1
     session = create_provider_session(str(model), device=device, options=options)
     _validate_session(session, plan)
-    _model_precision(session)
     return session
 
 
@@ -257,6 +256,7 @@ def predict_file(
     if not np.isfinite(data).all():
         raise ValueError("ARG input contains non-finite intensities")
     session = create_session(model, plan, device=device)
+    precision = _model_precision(session)
     prepared = preprocess(data, tuple(oriented.GetSpacing()[::-1]), plan)
     mask = sitk.GetImageFromArray(
         restore(sliding_logits(prepared.data, plan, session), prepared, plan)
@@ -293,7 +293,7 @@ def predict_file(
             for ep in ort.get_ep_devices()
         ],
         "device_preference": device,
-        "model_precision": _model_precision(session),
+        "model_precision": precision,
         "model_sha256": _sha256(model),
         "plans_sha256": plan.sha256,
     }

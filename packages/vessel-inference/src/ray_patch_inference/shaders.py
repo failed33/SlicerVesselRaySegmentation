@@ -11,6 +11,6 @@ from .constants import SHADER_CONSTANTS
 
 
 @cache
-def patch_shader(target: ShaderTarget = "wgsl") -> Shader:
+def patch_shader(target: ShaderTarget) -> Shader:
     """Return the verified kernel that builds the seven patch input tensors."""
     return load_shader(Path(__file__).with_name("webgpu"), "patch_inputs", target, SHADER_CONSTANTS)

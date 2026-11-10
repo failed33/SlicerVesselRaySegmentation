@@ -34,17 +34,25 @@ def generate_fibonacci_sphere(n: int) -> np.ndarray:
     return np.column_stack([z, y, x])
 
 
-def select_top_by_tangent_weight(
+def weight_directions_by_tangent(
     directions: np.ndarray,
     tangent: np.ndarray,
     num_rays: int,
     min_weight: float = MIN_TANGENT_WEIGHT,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Select top num_rays directions weighted by sin(angle_to_tangent).
+) -> np.ndarray:
+    """Weight directions by sin(angle_to_tangent) and select top num_rays.
+
+    Directions below ``min_weight`` follow the accepted ones only when too few
+    are accepted. A zero tangent keeps the first ``num_rays`` directions.
+
+    Args:
+        directions: (M, 3) unit vectors (pre-generated oversampled set).
+        tangent: (3,) vessel tangent vector.
+        num_rays: Number of effective rays to return.
+        min_weight: Minimum weight threshold for rejection.
 
     Returns:
-        (indices, directions) -- indices into the input array, and the
-        corresponding direction vectors.
+        (num_rays, 3) unit vectors sorted by descending weight.
     """
     if type(num_rays) is not int or not 0 <= num_rays <= len(directions):
         raise ValueError("num_rays must be an integer within the supplied direction count")
@@ -56,8 +64,7 @@ def select_top_by_tangent_weight(
         raise ValueError("min_weight must lie in [0, 1]")
     tangent_norm = np.linalg.norm(tangent)
     if tangent_norm < _NEAR_ZERO:
-        idx = np.arange(min(num_rays, len(directions)))
-        return idx, directions[:num_rays].copy()
+        return directions[:num_rays].copy()
 
     tangent_unit = tangent / tangent_norm
     cos_angles = directions @ tangent_unit
@@ -72,30 +79,7 @@ def select_top_by_tangent_weight(
         rejected_weights = weights[~valid]
         order = np.argsort(-rejected_weights)
         extra_needed = num_rays - len(valid_idx)
-        combined_idx = np.concatenate([valid_idx, rejected_idx[order[:extra_needed]]])
-        return combined_idx, directions[combined_idx]
+        return directions[np.concatenate([valid_idx, rejected_idx[order[:extra_needed]]])]
 
     order = np.argsort(-valid_weights)
-    selected_idx = valid_idx[order[:num_rays]]
-    return selected_idx, directions[selected_idx]
-
-
-def weight_directions_by_tangent(
-    directions: np.ndarray,
-    tangent: np.ndarray,
-    num_rays: int,
-    min_weight: float = MIN_TANGENT_WEIGHT,
-) -> np.ndarray:
-    """Weight directions by sin(angle_to_tangent) and select top num_rays.
-
-    Args:
-        directions: (M, 3) unit vectors (pre-generated oversampled set).
-        tangent: (3,) vessel tangent vector.
-        num_rays: Number of effective rays to return.
-        min_weight: Minimum weight threshold for rejection.
-
-    Returns:
-        (num_rays, 3) unit vectors sorted by descending weight.
-    """
-    _, selected = select_top_by_tangent_weight(directions, tangent, num_rays, min_weight)
-    return selected
+    return directions[valid_idx[order[:num_rays]]]

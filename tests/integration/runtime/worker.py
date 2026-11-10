@@ -21,7 +21,7 @@ async def run_runtime(
     from ray_patch_inference.shaders import patch_shader
 
     options: dict[str, Any] = dict(runtime_options)
-    shader = patch_shader()
+    shader = patch_shader("wgsl")
     options["model_o_shaders"] = {
         "patch_inputs": {"code": shader.code, "metadata": shader.metadata}
     }

@@ -9,7 +9,7 @@ from ray_patch_inference.shaders import patch_shader
 
 
 def test_packed_records_and_final_onnx_tensor_types():
-    shader = patch_shader()
+    shader = patch_shader("wgsl")
     parameters = {p["name"]: p for p in shader.metadata["parameters"]}
     for name, words in (("ray_geometry", 7), ("origin_zyx_norm", 3), ("direction_zyx_norm", 3)):
         fields = parameters[name]["type"]["resultType"]["fields"]
