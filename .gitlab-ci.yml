@@ -42,7 +42,7 @@ workflow:
   before_script:
     - curl --fail --silent --show-error --location https://github.com/jdx/mise/releases/download/v2026.11.4/install.sh -o /tmp/mise-install.sh
     - echo '958e0e92361940d2b7e6cde94f10bcd703b73b9c5b3cb0259f4777c406618cf9  /tmp/mise-install.sh' | sha256sum --check
-    - MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh
+    - MISE_VERSION=2026.11.4 MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh
     - mise install --locked $MISE_TOOLS
     - eval "$(mise env --shell bash)"
   cache:
