@@ -6,6 +6,7 @@ from typing import Final
 
 from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH
 from vessel_rays.geometry import FIXED_POINT_SCALE
+from vessel_rays.shaders import WORKGROUP_SIZE
 
 # Default rays per session run (``ModelPExecution.ray_chunk_size``). Runtime policy:
 # ray encoding is per ray and chunked deposits merge exactly up to the order of
@@ -35,5 +36,5 @@ MAX_WORKGROUPS: Final[int] = 65535
 SHADER_CONSTANTS: Final[dict[str, int]] = {
     "FIXED_POINT_SCALE": FIXED_POINT_SCALE,
     "RAY_LENGTH": RAY_LENGTH,
-    "WORKGROUP_SIZE": 64,
+    "WORKGROUP_SIZE": WORKGROUP_SIZE,
 }

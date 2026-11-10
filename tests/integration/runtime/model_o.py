@@ -12,7 +12,7 @@ import numpy as np
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.inputs import reference_patch_inputs
 from ray_patch_inference.shader_contract import config_record, output_specs
-from vessel_rays.lattice import FIXED_POINT_SCALE
+from vessel_rays.geometry import FIXED_POINT_SCALE
 
 
 def make_tensor_bridge(output: Path, rays: int) -> None:

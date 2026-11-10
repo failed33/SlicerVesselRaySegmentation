@@ -14,12 +14,23 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from pathlib import Path
 from types import MappingProxyType
+from typing import Final
 
 import onnxruntime as ort
 
 from ._ort import create_session, run
 from .host import DawnHost
 from .tensors import DeviceTensor
+
+# WebGPU provider options of every session on a Dawn host.
+DAWN_PROVIDER_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "preferredLayout": "NCHW",
+        "enableInt64": "1",
+        # Ray intermediates exceed the bucket cache's 160 MiB limit.
+        "storageBufferCacheMode": "simple",
+    }
+)
 
 
 class GpuSession:

@@ -12,7 +12,7 @@ import onnxruntime as ort
 from dawn_ort import DawnHost, DeviceTensor, GpuSession
 from dawn_ort.host import Buffer
 from dawn_ort.platforms import platform_config
-from ray_patch_inference.constants import DAWN_PROVIDER_OPTIONS
+from dawn_ort.session import DAWN_PROVIDER_OPTIONS
 from ray_patch_inference.inputs import PackedRayCase
 from ray_patch_inference.patch_execution import PatchBackend
 

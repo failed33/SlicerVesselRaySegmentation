@@ -17,7 +17,7 @@ from itertools import chain, islice
 import numpy as np
 import SimpleITK as sitk
 from numpy.typing import NDArray
-from vessel_rays.lattice import FIXED_POINT_SCALE
+from vessel_rays.geometry import FIXED_POINT_SCALE
 
 from .constants import LOGIT_THRESHOLD, PATCH_SIZE, SAMPLE_SPACING_MM, V6_RAY_GEOMETRY
 from .inputs import PackedRayCase, pack_ray_geometry

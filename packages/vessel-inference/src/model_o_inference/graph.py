@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import onnx
 from onnx import TensorProto
-from ray_patch_inference.constants import DAWN_PROVIDER_OPTIONS, FEATURE_CHANNELS, PATCH_SIZE
+from ray_patch_inference.constants import FEATURE_CHANNELS, PATCH_SIZE
 from ray_patch_inference.graph_preparation import prepare_graph
 from ray_patch_inference.metadata import require_v6_metadata
 from ray_patch_inference.shader_contract import output_specs
@@ -73,5 +73,6 @@ def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
 
 def create_model_o_session(host: DawnHost, path: str, n_rays: int) -> GpuSession:
     from dawn_ort import GpuSession
+    from dawn_ort.session import DAWN_PROVIDER_OPTIONS
 
     return GpuSession(host, prepare_model_o(path, n_rays), provider_options=DAWN_PROVIDER_OPTIONS)

@@ -7,11 +7,10 @@ training and serving share one definition.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Final
 
 from vessel_rays.geometry import FIXED_POINT_SCALE, MIN_TANGENT_WEIGHT
+from vessel_rays.shaders import WORKGROUP_SIZE
 
 from .geometry import RayGeometryConfig
 
@@ -35,7 +34,7 @@ SHADER_CONSTANTS: Final[dict[str, int]] = {
     "RAY_LENGTH": RAY_LENGTH,
     "FEATURE_COUNT": FEATURE_COUNT,
     "FIXED_POINT_SCALE": FIXED_POINT_SCALE,
-    "WORKGROUP_SIZE": 64,
+    "WORKGROUP_SIZE": WORKGROUP_SIZE,
 }
 SAMPLE_SPACING_MM: Final[float] = 1.0
 NUM_RAYS: Final[int] = 1024
@@ -54,14 +53,4 @@ V6_RAY_GEOMETRY: Final = RayGeometryConfig(
     sample_spacing_mm=float(SAMPLE_SPACING_MM),
     step_size_mm=float(STEP_SIZE_MM),
     max_travel_mm=float(MAX_TRAVEL_MM),
-)
-
-# ONNX Runtime WebGPU provider options of every ray-patch session on Dawn.
-DAWN_PROVIDER_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "preferredLayout": "NCHW",
-        "enableInt64": "1",
-        # Ray intermediates exceed the bucket cache's 160 MiB limit.
-        "storageBufferCacheMode": "simple",
-    }
 )

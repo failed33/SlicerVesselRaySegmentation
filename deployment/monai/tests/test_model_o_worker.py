@@ -351,7 +351,7 @@ def test_capacity_groups_bound_session_count_and_cap_at_actual_maximum(counts, e
 
 
 def test_smaller_capacity_keeps_real_ray_geometry_and_invalid_padding() -> None:
-    from vessel_rays.lattice import FIXED_POINT_SCALE
+    from vessel_rays.geometry import FIXED_POINT_SCALE
 
     context = SimpleNamespace(
         ray_lattice_fp=np.array([[3, 6, 5, 1, 2, 3], [4, 6, 5, 2, 3, 4]]) * FIXED_POINT_SCALE,

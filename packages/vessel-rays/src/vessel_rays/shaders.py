@@ -21,9 +21,11 @@ type ShaderTarget = Literal["wgsl", "cuda"]
 
 # Shared sources that kernels include, and vessel_rays' own kernels.
 _SOURCES = Path(__file__).with_name("webgpu")
+# Invocations per one-dimensional workgroup of every generated kernel.
+WORKGROUP_SIZE: Final[int] = 64
 RAW_PROFILE_CONSTANTS: Final[dict[str, int]] = {
     "FIXED_POINT_SCALE": FIXED_POINT_SCALE,
-    "WORKGROUP_SIZE": 64,
+    "WORKGROUP_SIZE": WORKGROUP_SIZE,
 }
 
 

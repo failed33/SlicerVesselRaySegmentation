@@ -28,9 +28,9 @@ from cuda_ort.session import create_cuda_session
 from dawn_ort import DawnHost, DeviceTensor, GpuSession
 from dawn_ort.host import Buffer
 from dawn_ort.platforms import platform_config
+from dawn_ort.session import DAWN_PROVIDER_OPTIONS
 from numpy.typing import ArrayLike
 from onnx import TensorProto, helper, numpy_helper
-from ray_patch_inference.constants import DAWN_PROVIDER_OPTIONS
 from ray_patch_inference.graph_preparation import OPSET, prepare_graph
 
 _ASSETS = os.environ.get("DAWN_ORT_NATIVE_ASSETS")

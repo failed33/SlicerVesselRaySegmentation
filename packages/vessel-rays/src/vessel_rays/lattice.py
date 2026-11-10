@@ -151,17 +151,3 @@ def patch_voxel_indices(
     flat = local[..., 0] * patch_size**2 + local[..., 1] * patch_size + local[..., 2]
     inside = np.all((local >= 0) & (local < patch_size), axis=-1)
     return np.where(valid & inside, flat, -1)
-
-
-__all__ = [
-    "FIXED_POINT_SCALE",
-    "fixed_to_float",
-    "inside_volume",
-    "patch_voxel_indices",
-    "quantize_to_fixed",
-    "ray_lattice",
-    "ray_positions_fixed",
-    "ray_positions_from_lattice",
-    "ray_voxels_from_lattice",
-    "round_fixed_to_voxel",
-]
