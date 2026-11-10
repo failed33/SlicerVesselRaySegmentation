@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 
 import numpy as np
 import pytest
@@ -71,14 +72,26 @@ class _Device:
         raise AssertionError("The sampler borrows its device")
 
 
+class _StreamKernel(_Kernel):
+    def __init__(self, stream: list[Callable[[], None]], buffers: Mapping[str, np.ndarray]) -> None:
+        super().__init__(buffers)
+        self.stream = stream
+
+    def dispatch(self, elements: int) -> None:
+        self.stream.append(partial(super().dispatch, elements))
+
+
 class _CudaDevice:
-    """Free tensors with their last reference, as ORT does on CUDA; ``release`` is a no-op."""
+    """Model CUDA: stream work, including each upload's read of its source, runs on
+    synchronisation, and tensors are freed with their last reference (``release`` is a no-op).
+    """
 
     shader_target: ShaderTarget = "cuda"
 
     def __init__(self) -> None:
         self.tensors: list[weakref.ref[np.ndarray]] = []
         self.peak = 0
+        self.stream: list[Callable[[], None]] = []
 
     def live(self) -> int:
         return sum(tensor() is not None for tensor in self.tensors)
@@ -90,17 +103,27 @@ class _CudaDevice:
         return tensor
 
     def upload(self, target: np.ndarray, values: np.ndarray) -> None:
-        target[...] = values.reshape(target.shape)
+        source = weakref.ref(values)
 
-    def kernel(self, shader: Shader, buffers: Mapping[str, np.ndarray]) -> _Kernel:
-        return _Kernel(buffers)
+        def copy() -> None:
+            data = source()
+            assert data is not None, "Upload source was freed before synchronisation"
+            target[...] = data.reshape(target.shape)
+
+        self.stream.append(copy)
+
+    def kernel(self, shader: Shader, buffers: Mapping[str, np.ndarray]) -> _StreamKernel:
+        return _StreamKernel(self.stream, buffers)
 
     def read(self, source: np.ndarray, dtype: DTypeLike) -> np.ndarray:
+        self.synchronize()
         return source.view(dtype).reshape(-1).copy()
 
     def release(self, buffer: np.ndarray) -> None: ...
 
-    def synchronize(self) -> None: ...
+    def synchronize(self) -> None:
+        while self.stream:
+            self.stream.pop(0)()
 
     def close(self) -> None:
         raise AssertionError("The sampler borrows its device")
@@ -144,6 +167,18 @@ def test_unbinding_drops_tensors_before_rebinding_and_on_close():
     assert device.peak == 6
     sampler.close()
     assert device.live() == 0
+
+
+def test_upload_sources_outlive_their_queued_copies():
+    rng = np.random.default_rng(5)
+    # float64 makes the sampler upload a float32 conversion that only it owns.
+    volume = rng.normal(40, 300, (6, 9, 11))
+    sampler = GpuRawProfileSampler(_CudaDevice(), volume, 8, scale=FIXED_POINT_SCALE)
+    reference = CpuRawProfileSampler(volume.astype(np.float32), 8, scale=FIXED_POINT_SCALE)
+    lattice = _lattice(5, rng)
+    actual, expected = sampler.sample(lattice, 12), reference.sample(lattice, 12)
+    np.testing.assert_array_equal(actual.hu, expected.hu)
+    sampler.close()
 
 
 def test_rejects_other_scales_and_int32_trajectory_overflow():

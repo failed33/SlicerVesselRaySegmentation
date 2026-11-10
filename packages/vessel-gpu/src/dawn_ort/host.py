@@ -212,7 +212,11 @@ class DawnHost:
         return buf
 
     def upload(self, buf: Buffer, values: np.ndarray) -> None:
-        """Queue a copy of values, whose byte size equals the buffer's; values may be reused."""
+        """Queue a copy of C-contiguous values, whose byte size equals the buffer's.
+
+        As on every ``GpuDevice``, keep values alive and unmodified until the next
+        ``synchronize`` or ``read``.
+        """
         data = np.ascontiguousarray(values)
         if data.nbytes != buf.size:
             raise ValueError("Write size must equal the buffer size")

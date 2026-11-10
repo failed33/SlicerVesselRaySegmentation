@@ -60,13 +60,18 @@ class CudaHost:
         return ort.OrtValue.ortvalue_from_shape_and_type(shape, np.dtype(dtype), "cuda", 0)
 
     def upload(self, target: ort.OrtValue, source: np.ndarray) -> None:
-        """Queue a copy of source, whose byte size equals the tensor's; source may be reused."""
-        data = np.ascontiguousarray(source)
-        if data.nbytes != target.tensor_size_in_bytes():
+        """Queue a copy of C-contiguous source, whose byte size equals the tensor's.
+
+        The copy reads source in place: keep it alive and unmodified until the next
+        ``synchronize`` or ``read``.
+        """
+        if not source.flags.c_contiguous:
+            raise ValueError("Upload source must be C-contiguous")
+        if source.nbytes != target.tensor_size_in_bytes():
             raise ValueError("Upload size must equal the tensor size")
         checked(
             self.driver.cuMemcpyHtoDAsync(
-                target.data_ptr(), data.ctypes.data, data.nbytes, self.stream
+                target.data_ptr(), source.ctypes.data, source.nbytes, self.stream
             )
         )
 

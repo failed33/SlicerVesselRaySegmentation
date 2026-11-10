@@ -35,8 +35,9 @@ class GpuKernel(Protocol):
 class GpuDevice[Buffer](Protocol):
     """A GPU device that runs generated kernels in submission order.
 
-    ``upload`` copies an array whose byte size equals the buffer's; the caller
-    may reuse it on return. ``read`` waits for submitted work and returns the
+    ``upload`` queues a copy of a C-contiguous array whose byte size equals the
+    buffer's; the caller keeps the array alive and unmodified until the next
+    ``synchronize`` or ``read``. ``read`` waits for submitted work and returns the
     buffer's bytes as a flat array. ``release`` frees one allocated buffer.
     """
 
@@ -84,7 +85,10 @@ class GpuRawProfileSampler[Buffer]:
         self._device, self._shape, self._capacity = device, volume.shape, max_rays
         self._shader = raw_profile_shader(device.shader_target)
         self._volume: Buffer | None = device.empty(volume.shape, np.float32)
-        device.upload(self._volume, np.ascontiguousarray(volume, np.float32))
+        values = np.ascontiguousarray(volume, np.float32)
+        device.upload(self._volume, values)
+        # The upload may read a conversion only this constructor owns.
+        device.synchronize()
         # Ray-length-sized outputs and the kernel binding them, rebuilt per length.
         self._length = 0
         self._binding: tuple[GpuKernel, dict[str, Buffer]] | None = None
@@ -103,10 +107,12 @@ class GpuRawProfileSampler[Buffer]:
         started = time.perf_counter()
         device, rays = self._device, len(lattice)
         kernel, buffers = self._bind(length, volume)
+        # Uploaded arrays stay referenced until the reads below synchronise.
         rows = np.zeros((self._capacity, 6), np.int32)
         rows[:rays] = lattice
+        config = np.array([*self._shape, rays, length], np.uint32)
         device.upload(buffers["lattice"], rows)
-        device.upload(buffers["config"], np.array([*self._shape, rays, length], np.uint32))
+        device.upload(buffers["config"], config)
         if rays:
             kernel.dispatch(rays)
         hu = device.read(buffers["hu"], np.float32).reshape(-1, length)[:rays]
