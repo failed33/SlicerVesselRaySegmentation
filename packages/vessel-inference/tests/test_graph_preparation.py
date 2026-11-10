@@ -84,14 +84,59 @@ def test_lowered_conv_transpose_equals_cpu_conv_transpose(data_shape, kernel, dt
         np.testing.assert_allclose(actual, expected, rtol=0, atol=tolerance)
 
 
-def test_shared_weights_remain_for_their_other_users():
-    rng = np.random.default_rng(3)
-    weight = rng.standard_normal((4, 4, 2, 2, 2)).astype(np.float32)
+def read_by_node(graph: onnx.GraphProto, weight: onnx.ValueInfoProto) -> None:
+    graph.node.append(helper.make_node("Identity", ["weight"], ["weight_copy"]))
+    graph.output.append(helper.make_value_info("weight_copy", weight.type))
+
+
+def read_as_graph_output(graph: onnx.GraphProto, weight: onnx.ValueInfoProto) -> None:
+    graph.output.append(weight)
+
+
+def read_by_subgraph(graph: onnx.GraphProto, weight: onnx.ValueInfoProto) -> None:
+    def branch(name: str) -> onnx.GraphProto:
+        identity = helper.make_node("Identity", ["weight"], [name])
+        return helper.make_graph([identity], name, [], [helper.make_value_info(name, weight.type)])
+
+    graph.input.append(helper.make_tensor_value_info("condition", onnx.TensorProto.BOOL, []))
+    graph.node.append(
+        helper.make_node(
+            "If",
+            ["condition"],
+            ["weight_copy"],
+            then_branch=branch("then"),
+            else_branch=branch("else"),
+        )
+    )
+    graph.output.append(helper.make_value_info("weight_copy", weight.type))
+
+
+@pytest.mark.parametrize("read", [read_by_node, read_as_graph_output, read_by_subgraph])
+def test_shared_weights_remain_for_their_other_users(read):
+    weight = np.arange(4 * 4 * 8, dtype=np.float32).reshape(4, 4, 2, 2, 2)
     model = conv_transpose_model((1, 4, 2, 3, 2), weight, None, strides=[2, 2, 2])
-    model.graph.output.append(helper.make_value_info("weight_copy", onnx.TypeProto()))
-    model.graph.node.append(helper.make_node("Identity", ["weight"], ["weight_copy"]))
+    read(model.graph, helper.make_tensor_value_info("weight", onnx.TensorProto.FLOAT, weight.shape))
     lowered = onnx.load_from_string(prepare_graph(model, {}))
     assert "weight" in {tensor.name for tensor in lowered.graph.initializer}
+    session = ort.InferenceSession(lowered.SerializeToString(), providers=["CPUExecutionProvider"])
+    inputs = {"x": np.zeros((1, 4, 2, 3, 2), np.float32), "condition": np.array(True)}
+    names = {value.name for value in session.get_inputs()}
+    _, shared = session.run(None, {name: inputs[name] for name in names})
+    assert isinstance(shared, np.ndarray)
+    np.testing.assert_array_equal(shared, weight)
+
+
+@pytest.mark.parametrize("parameter", ["weight", "bias"])
+def test_overridable_conv_transpose_parameters_fail_explicitly(parameter):
+    # A graph input of the same name lets the caller override the initializer.
+    weight = np.ones((4, 2, 2, 2, 2), np.float32)
+    model = conv_transpose_model((1, 4, 2, 3, 4), weight, np.ones(2, np.float32), strides=[2] * 3)
+    initializer = next(tensor for tensor in model.graph.initializer if tensor.name == parameter)
+    model.graph.input.append(
+        helper.make_tensor_value_info(parameter, initializer.data_type, initializer.dims)
+    )
+    with pytest.raises(ValueError, match="not graph inputs"):
+        prepare_graph(model, {})
 
 
 @pytest.mark.parametrize(

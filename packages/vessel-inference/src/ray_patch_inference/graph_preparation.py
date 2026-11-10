@@ -127,13 +127,16 @@ def _unique_prefix(names: Set[str], prefix: str) -> str:
 
 
 def _conv_transpose_nodes(
-    node: onnx.NodeProto, initializers: Mapping[str, onnx.TensorProto], prefix: str
+    node: onnx.NodeProto, constants: Mapping[str, onnx.TensorProto], prefix: str
 ) -> tuple[list[onnx.NodeProto], list[onnx.TensorProto]]:
     attributes = {value.name: helper.get_attribute_value(value) for value in node.attribute}
     parameters = [name for name in node.input[1:] if name]
-    if any(name not in initializers for name in parameters):
-        raise ValueError(f"ConvTranspose {node.name!r} requires initializer weights and bias")
-    weight, *bias = (numpy_helper.to_array(initializers[name]) for name in parameters)
+    if any(name not in constants for name in parameters):
+        raise ValueError(
+            f"ConvTranspose {node.name!r} requires initializer weights and bias "
+            "that are not graph inputs"
+        )
+    weight, *bias = (numpy_helper.to_array(constants[name]) for name in parameters)
     kernel = list(weight.shape[2:])
     rank = len(kernel)
     if (
@@ -192,8 +195,13 @@ def _lower_conv_transpose(model: onnx.ModelProto) -> None:
     ``y[n, o, s*i + k] = b[o] + sum_c x[n, c, i] * w[c, o, k]``. A 1x1 Conv to
     ``C_out * prod(stride)`` channels computes these sums; Reshape and Transpose place
     the taps. ORT's WebGPU provider registers ConvTranspose only before opset 22.
+    Initializers that are also graph inputs may be overridden at run time, so
+    their values are not constants.
     """
-    initializers = {tensor.name: tensor for tensor in model.graph.initializer}
+    overridable = {value.name for value in model.graph.input}
+    constants = {
+        tensor.name: tensor for tensor in model.graph.initializer if tensor.name not in overridable
+    }
     names = _tensor_names(model)
     nodes, replaced = [], set()
     for index, node in enumerate(model.graph.node):
@@ -201,13 +209,23 @@ def _lower_conv_transpose(model: onnx.ModelProto) -> None:
             nodes.append(node)
             continue
         prefix = _unique_prefix(names, f"_conv_transpose_{index}/")
-        replacement, tensors = _conv_transpose_nodes(node, initializers, prefix)
+        replacement, tensors = _conv_transpose_nodes(node, constants, prefix)
         nodes.extend(replacement)
         model.graph.initializer.extend(tensors)
         replaced.update(name for name in node.input[1:] if name)
     del model.graph.node[:]
     model.graph.node.extend(nodes)
-    # The rearranged copies replace the original weights unless other nodes share them.
-    used = {name for node in nodes for name in node.input}
-    for name in replaced - used:
-        model.graph.initializer.remove(initializers[name])
+    # The rearranged copies replace the original weights unless the graph still reads them.
+    for name in replaced - _referenced_names(model.graph):
+        model.graph.initializer.remove(constants[name])
+
+
+def _referenced_names(graph: onnx.GraphProto) -> set[str]:
+    """Return the names a graph's outputs and nodes read, including in nested subgraphs."""
+    names = {value.name for value in graph.output}
+    for node in graph.node:
+        names.update(node.input)
+        for attribute in node.attribute:
+            for subgraph in [attribute.g] if attribute.HasField("g") else attribute.graphs:
+                names |= _referenced_names(subgraph)
+    return names
