@@ -18,8 +18,13 @@ with closing(CpuRawProfileSampler(volume_zyx, scale=65536)) as sampler:
 Lattice rows are int32 `(origin_z, origin_y, origin_x, step_z, step_y, step_x)`.
 Positions use int64 arithmetic and start one step beyond the origin. Results
 contain raw HU, voxel indices and valid lengths; invalid suffixes use HU zero
-and index -1. Callers supply scale, sample count and polyline placement policy.
-Models and datasets retain ownership of normalization, labels and sample limits.
+and index -1. Callers supply scale and sample count. Polyline origins lie at most
+the given spacing apart in physical arclength, including both endpoints.
+`lattice.ray_lattice` builds every origin's Q16 rows, `lattice.inside_volume` is the
+origin admission test on rounded voxels, `geometry.MIN_RAY_SAMPLES` is the shortest
+kept ray and `lattice.patch_voxel_indices` maps samples into a patch with -1 when
+they do not scatter. Datasets and serving share these definitions. Models and
+datasets retain ownership of normalization and labels.
 
 Install the optional `numba` extra and explicitly select `backend="numba"`
 in `make_sampler` for fused CPU sampling. It borrows the CT, stops at the first

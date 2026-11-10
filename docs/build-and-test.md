@@ -477,17 +477,23 @@ anisotropic volumes and coordinates above voxel 256: voxel indices and valid len
 are exact, and HU stays within eight float32 ulps of the largest volume magnitude,
 the bound of three rounded float32 lerps against SciPy's float64 interpolation. On
 a CUDA device it repeats on `CudaHost`. `tests/integration/runtime/test_patch_parity.py`
-requires ModelO's mask, patch indices and HU on the acceptance fixtures to equal
-the raw kernel truncated at the first patch exit, bit for bit.
+requires ModelO's mask and HU on the acceptance fixtures to equal the raw kernel's
+physical prefix, and its patch indices to equal the raw voxel indices mapped into
+the patch with -1 off the patch or beyond the prefix, bit for bit. Capacity padding
+rays stay all-invalid with index -1.
 
 `tests/integration/runtime/fixtures.py` generates the existing shared ORT cases
-and `model_o/` fixtures from an independent NumPy sampling oracle.
+and `model_o/` fixtures from `model_o_inference.inputs.reference_patch_inputs`,
+the NumPy specification of the kernel. It reuses the SciPy raw sampler and the
+lattice's patch-index rule, and its float32 operations follow the training batch
+adapter.
 The native runner executes the installed Python package. SlicerWeb's Python job
 worker loads its installed shader resources and supplies them to the browser
 adapter, which runs the same fixtures on the same device as ORT.
 
 The four production cases exercise 65-ray workgroup tails, negative Q16 ties,
-zero-valid rays, patch and volume exits, patch padding, constant and varying CT volumes,
+zero-valid rays, physical samples beyond the patch, volume exits, capacity padding
+rays, patch padding, constant and varying CT volumes,
 zero patch normalization, all seven ONNX input layouts, and repeated buffer
 reuse across changed configurations. A synthetic seven-input ONNX graph casts
 and reduces each actual shader output on the shared device, verifying ORT's
@@ -509,15 +515,20 @@ before exposing the session; repeated inference does not add caller completion
 waits. Counters measure submissions separately from initialization. The provider's
 internal cause and the performance cost of bypassing prepacking remain open.
 
-The ray tensor contains only normalized HU and position. The position denominator
-uses the number of samples before the first patch or volume exit, matching the
-training adapter. Invalid HU/features are zero; invalid scatter indices are zero
-and always masked. Gradient, prefix/suffix statistics, Fisher score and running-max
+The ray tensor contains only normalized HU and position. Rays keep their full
+physical prefix up to the first volume exit, also beyond the patch, and the position
+denominator is that physical length, matching v6 training. HU and features beyond
+the prefix are zero. Samples beyond the prefix or outside the patch carry voxel
+index -1 and never scatter. Gradient, prefix/suffix statistics, Fisher score and running-max
 drop are removed, so there is no flat-profile CPU-parity exception.
 
 `graph.py` requires exactly the seven named inputs, a two-channel feature tensor,
 matching tensor dtypes and `mask_logits` output, plus ONNX metadata
-`feature_channels='["hu_normalized", "position"]'`. Two channels alone cannot
+`feature_channels='["hu_normalized", "position"]'` and every v6 sampling and
+planner key in `graph.MODEL_METADATA`: `ray_context_policy=full_physical`,
+`origin_sampling_policy=max_spacing`, `origin_hu_policy=trilinear`,
+`source_grid=native`, `patch_overlap=0.5`, `context_margin_voxels=12` and
+`gather_margin_voxels=1`. Missing keys are rejected. Two channels alone cannot
 identify the feature semantics. Legacy seven-channel and unnamed exports fail
 explicitly instead of reaching a GPU shape error.
 

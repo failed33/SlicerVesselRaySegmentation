@@ -14,21 +14,31 @@ Models and patient data are supplied separately.
 
 ModelO uses exactly two ordered ray-feature channels, `hu_normalized` and
 `position`, within its seven input tensors. Exports must declare that ordered
-list as JSON in ONNX `feature_channels` metadata. The runtime validates names,
-shapes and dtypes before session creation. Rays stop at their first patch or
-volume exit, matching training. Output logits are checked for finite values,
+list as JSON in ONNX `feature_channels` metadata, and must declare the v6 sampling
+and planner contract listed in `model_o_inference.graph.MODEL_METADATA`. The runtime
+validates names, shapes, dtypes and that metadata before session creation.
+
+Preparation implements the v6 training contract. Origins are placed at most 1 mm
+apart along each polyline, including both endpoints, and quantized to Q16. Origins
+outside the CT, rays with fewer than two samples before their first volume exit and
+origins left without rays are dropped before planning. Polyline vertices outside
+the CT are rejected. Rays keep their full physical length; samples outside the patch
+carry voxel index -1 and do not scatter. `inputs.reference_patch_inputs` is the
+NumPy specification of the seven tensors the Slang kernel builds. Output logits are checked for finite values,
 thresholded strictly above zero and combined by boolean union. No final sigmoid,
 probability accumulator, smoothing or morphological closing is required.
 
-The shared numerical `build_patch_plans` keeps center placement, origin gathering
-and output crop size separate. Numeric `overlap` sets the nominal voxel-arclength
-stride `patch_size * (1 - overlap)`. `context_margin_voxels` reserves an inner
-core for sparse center coverage, while `gather_margin_voxels` widens the same-branch
-origin gather without expanding the output crop. Both default to zero. `overlap=None`
-keeps one patch per origin and ignores the context margin; an explicit gather
-margin also applies to that dense schedule. Core coverage may add existing centers
-beyond the nominal stride, and fails if sampled origins cannot cover an endpoint.
-These library controls do not change the hosted request or deployed model contract.
+The shared numerical `build_patch_plans` takes explicit `PatchSettings` and keeps
+center placement, origin gathering and output crop size separate. Numeric `overlap`
+sets the nominal voxel-arclength stride `patch_size * (1 - overlap)`.
+`context_margin_voxels` reserves an inner core for sparse center coverage, while
+`gather_margin_voxels` widens the same-branch origin gather without expanding the
+output crop. `overlap=None` keeps one patch per origin and ignores the context
+margin; the gather margin also applies to that dense schedule. Core coverage may
+add existing centers beyond the nominal stride, and fails if sampled origins cannot
+cover an endpoint. `V6_PATCH_SETTINGS` holds the training values 0.5, 12 and 1;
+the hosted request may choose `overlap` (default 0.5, `null` for dense), while the
+margins stay fixed. Dataset generation imports these same settings.
 
 Numerical modules import independently of native execution and server packages.
 `arg_inference.plans` is standard-library-only; importing ARG no longer imports

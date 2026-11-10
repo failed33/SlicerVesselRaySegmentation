@@ -123,7 +123,9 @@ to that same process; the supplied launcher runs one API process. See the
 
 Errors use FastAPI's `{"detail": ...}` body, which MONAI Label clients read.
 Validation failures are 422 with a list of `{type, loc, msg}` entries, such as
-`loc: ["body", "params", "polylines_zyx"]`. Other statuses carry a message:
+`loc: ["body", "params", "polylines_zyx"]`. ModelO polylines with a vertex outside
+the submitted CT are 422 `invalid_parameters` before any worker starts. Other
+statuses carry a message:
 
 | Status | Meaning |
 | --- | --- |
