@@ -1,21 +1,17 @@
-"""Regenerate packaged WGSL, CUDA and reflection with the pinned Slang compiler."""
+"""Regenerate packaged WGSL, CUDA and reflection with the Slang compiler pinned by mise."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import platform
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
-import urllib.request
-import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,47 +22,7 @@ INCLUDE = ROOT / "packages/vessel-rays/src/vessel_rays/webgpu"
 RAY_PATCH = ROOT / "packages/vessel-inference/src/ray_patch_inference/webgpu"
 MODEL_P = ROOT / "packages/vessel-inference/src/model_p_inference/webgpu"
 VERSION = "2026.12"
-ASSETS = {
-    ("Darwin", "arm64"): (
-        "macos-aarch64",
-        "e77cf4168b9c225cfed7fe9054b8360d8b6a30dc8c2dba209c82b9cb1fd69646",
-    ),
-    ("Linux", "x86_64"): (
-        "linux-x86_64",
-        "495682d2fd145dcc93cf762ab92e9fec1803f0c578dd0594c5d767954c46fb7b",
-    ),
-}
 FLAGS = ["-entry", "main", "-stage", "compute", "-fp-mode", "precise"]
-
-
-def download_compiler(cache: Path) -> Path:
-    target, digest = ASSETS[(platform.system(), platform.machine())]
-    filename = f"slang-{VERSION}-{target}.zip"
-    archive = cache / filename
-    cache.mkdir(parents=True, exist_ok=True)
-    if not archive.exists():
-        url = f"https://github.com/shader-slang/slang/releases/download/v{VERSION}/{filename}"
-        with urllib.request.urlopen(url, timeout=60) as response:
-            with archive.with_suffix(".partial").open("wb") as output:
-                while chunk := response.read(1024 * 1024):
-                    output.write(chunk)
-        archive.with_suffix(".partial").replace(archive)
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
-        raise ValueError(f"Slang compiler checksum mismatch: {archive}")
-    destination = cache / target
-    with zipfile.ZipFile(archive) as package:
-        for member in package.infolist():
-            relative = PurePosixPath(member.filename)
-            if relative.is_absolute() or ".." in relative.parts:
-                raise ValueError(f"Invalid compiler archive path: {relative}")
-            path = destination.joinpath(*relative.parts)
-            if member.is_dir():
-                path.mkdir(parents=True, exist_ok=True)
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(package.read(member))
-            path.chmod(stat.S_IMODE(member.external_attr >> 16) or 0o644)
-    return destination / "bin/slangc"
 
 
 def shaders() -> dict[Path, dict[str, int]]:
@@ -175,11 +131,12 @@ def package_cuda(compiler: Path, code: Path, metadata: dict[str, Any]) -> dict[s
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compiler", type=Path)
-    parser.add_argument("--cache", type=Path, default=ROOT / "build/slang")
+    parser.add_argument("--compiler", type=Path, default=shutil.which("slangc"))
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    compiler = args.compiler.resolve() if args.compiler else download_compiler(args.cache.resolve())
+    if args.compiler is None:
+        parser.error("slangc is not on PATH; run `mise install` and use `mise exec --`")
+    compiler = args.compiler.resolve()
     check_version(compiler)
     for source, values in shaders().items():
         generated = source.parent / "generated"
