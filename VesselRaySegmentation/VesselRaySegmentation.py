@@ -80,11 +80,10 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
             self.initializeParameterNode()
 
     def initializeParameterNode(self) -> None:
-        self.setParameterNode(self.logic.getParameterNode())
-        if not self._parameterNode.ctVolume:
-            self._parameterNode.ctVolume = slicer.mrmlScene.GetFirstNodeByClass(
-                "vtkMRMLScalarVolumeNode"
-            )
+        parameterNode = self.logic.getParameterNode()
+        self.setParameterNode(parameterNode)
+        if not parameterNode.ctVolume:
+            parameterNode.ctVolume = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLScalarVolumeNode")
 
     def setParameterNode(self, parameterNode) -> None:
         if self._parameterNode:

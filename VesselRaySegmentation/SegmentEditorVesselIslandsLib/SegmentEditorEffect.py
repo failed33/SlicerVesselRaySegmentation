@@ -1,6 +1,7 @@
 """Segment Editor effect that previews and removes small vessel islands."""
 
 import os
+from dataclasses import dataclass
 
 import ctk
 import numpy as np
@@ -9,11 +10,35 @@ import slicer
 import vtk
 from SegmentEditorEffects import AbstractScriptedSegmentEditorEffect
 from VesselRaySegmentationLib.scene import ISLANDS_EFFECT
-from VesselRaySegmentationLib.vessels.islands import find_islands
+from VesselRaySegmentationLib.vessels.islands import Islands, find_islands
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
 SLIDER_STEPS = 1000
 HISTOGRAM_BINS = 48
+
+
+@dataclass
+class _SelectedSegment:
+    """Islands read from the selected segment's labelmap and whether a preview replaced it."""
+
+    selection: tuple[str, str]  # (segmentation node ID, segment ID)
+    labelmapTime: int  # labelmap MTime after the last read or write; others trigger a re-read
+    islands: Islands
+    imageToWorld: vtk.vtkMatrix4x4
+    extentOrigin: tuple[int, int, int]
+    previewed: bool = False
+
+    def boxImage(self, mask):
+        """Place a bounding-box mask at its voxels in the segment's labelmap."""
+        z, y, x = self.islands.box
+        i, j, k = self.extentOrigin
+        image = slicer.vtkOrientedImageData()
+        image.SetExtent(
+            i + x.start, i + x.stop - 1, j + y.start, j + y.stop - 1, k + z.start, k + z.stop - 1
+        )
+        image.SetImageToWorldMatrix(self.imageToWorld)
+        image.GetPointData().SetScalars(numpy_to_vtk(mask.astype(np.uint8).ravel(), deep=True))
+        return image
 
 
 class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
@@ -27,11 +52,7 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
     def __init__(self, scriptedEffect):
         scriptedEffect.name = ISLANDS_EFFECT
         AbstractScriptedSegmentEditorEffect.__init__(self, scriptedEffect)
-        self.islands = None
-        self.imageToWorld = vtk.vtkMatrix4x4()
-        self.extentOrigin = (0, 0, 0)
-        self.source = None  # (segmentation node ID, segment ID, labelmap MTime) of self.islands
-        self.previewed = False
+        self.segment: _SelectedSegment | None = None  # None until a selected segment is read
         self.logMaximum = 1.0
 
     def clone(self):
@@ -93,27 +114,27 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
         self.scriptedEffect.setParameterDefault("MinimumSize", 1)
 
     def activate(self):
-        self.source, self.previewed = None, False
+        self.segment = None
         self.updateGUIFromMRML()
 
     def deactivate(self):
         self._discardPreview()
-        self.islands = None
 
     def updateGUIFromMRML(self):
-        if self.previewed and self._selection() != self.source[:2]:
+        segment = self.segment
+        if segment is not None and segment.previewed and self._selection() != segment.selection:
             self._discardPreview()
-        enabled = self._readSelectedSegment()
+        segment = self._readSelectedSegment()
         minimumSize = self.scriptedEffect.integerParameter("MinimumSize")
         for widget in (self.minimumSizeSlider, self.minimumSizeSpinBox):
             wasBlocked = widget.blockSignals(True)
-            widget.enabled = enabled
+            widget.enabled = segment is not None
             if widget is self.minimumSizeSpinBox:
                 widget.value = minimumSize
             else:
                 widget.value = self._sliderPosition(minimumSize)
             widget.blockSignals(wasBlocked)
-        self.applyButton.enabled = self.previewed
+        self.applyButton.enabled = segment is not None and segment.previewed
         self._drawCutoff(minimumSize)
 
     def updateMRMLFromGUI(self):
@@ -123,42 +144,47 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
         self.minimumSizeSpinBox.value = round(10 ** (position / SLIDER_STEPS * self.logMaximum))
 
     def onMinimumSizeChanged(self, minimumSize):
-        if self._readSelectedSegment() and self.islands.labels.size:
-            self._write(self.islands.keep(minimumSize))
-            self.previewed = True
-        self.applyButton.enabled = self.previewed
+        segment = self._readSelectedSegment()
+        if segment is not None and segment.islands.labels.size:
+            self._write(segment, segment.islands.keep(minimumSize))
+            segment.previewed = True
+        self.applyButton.enabled = segment is not None and segment.previewed
         self._drawCutoff(minimumSize)
         self.updateMRMLFromGUI()
 
     def onApply(self):
         """Store the unfiltered segment for Undo, then keep the previewed islands."""
-        if not self.previewed:
+        segment = self.segment
+        if segment is None or not segment.previewed:
             return
         minimumSize = self.minimumSizeSpinBox.value
-        self._write(self.islands.keep(1))
+        self._write(segment, segment.islands.keep(1))
         self.scriptedEffect.saveStateForUndo()
-        self._write(self.islands.keep(minimumSize))
-        self.source, self.previewed = None, False
+        self._write(segment, segment.islands.keep(minimumSize))
+        self.segment = None
         self.updateGUIFromMRML()
 
     def _discardPreview(self):
-        if self.previewed:
-            self._write(self.islands.keep(1))
-        self.source, self.previewed = None, False
+        segment = self.segment
+        if segment is not None and segment.previewed:
+            self._write(segment, segment.islands.keep(1))
+        self.segment = None
 
-    def _write(self, mask):
+    def _write(self, segment, mask):
         """Replace the previewed segment directly; masking must not block a restore."""
-        nodeID, segmentID, _ = self.source
+        nodeID, segmentID = segment.selection
         node = slicer.mrmlScene.GetNodeByID(nodeID)
         slicer.vtkSlicerSegmentationsModuleLogic.SetBinaryLabelmapToSegment(
-            self._boxImage(mask), node, segmentID
+            segment.boxImage(mask), node, segmentID
         )
-        self.source = (nodeID, segmentID, self._labelmapTime(node, segmentID))
+        segment.labelmapTime = self._labelmapTime(node, segmentID)
 
     def _selection(self):
         parameters = self.scriptedEffect.parameterSetNode()
         node = parameters.GetSegmentationNode() if parameters else None
-        segmentID = parameters.GetSelectedSegmentID() if node else None
+        if not node:
+            return None
+        segmentID = parameters.GetSelectedSegmentID()
         if not segmentID or node.GetSegmentation().GetSegment(segmentID) is None:
             return None
         return node.GetID(), segmentID
@@ -173,13 +199,13 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
         """Label islands again only after the segment changed elsewhere, such as by Undo."""
         selection = self._selection()
         if selection is None:
-            self.islands = self.source = None
-            self.previewed = False
-            return False
+            self.segment = None
+            return None
         node = slicer.mrmlScene.GetNodeByID(selection[0])
-        source = (*selection, self._labelmapTime(node, selection[1]))
-        if source == self.source:
-            return True
+        source = (selection, self._labelmapTime(node, selection[1]))
+        segment = self.segment
+        if segment is not None and (segment.selection, segment.labelmapTime) == source:
+            return segment
         image = slicer.vtkOrientedImageData()
         node.GetBinaryLabelmapRepresentation(selection[1], image)
         scalars = image.GetPointData().GetScalars()
@@ -188,15 +214,16 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
             if scalars is not None and not image.IsEmpty()
             else np.zeros((0, 0, 0), bool)
         )
-        image.GetImageToWorldMatrix(self.imageToWorld)
-        self.extentOrigin = image.GetExtent()[::2]
-        self.islands = find_islands(mask)
-        self.source, self.previewed = source, False
-        self._drawHistogram()
-        return True
+        imageToWorld = vtk.vtkMatrix4x4()
+        image.GetImageToWorldMatrix(imageToWorld)
+        self.segment = _SelectedSegment(
+            *source, find_islands(mask), imageToWorld, image.GetExtent()[::2]
+        )
+        self._drawHistogram(self.segment.islands)
+        return self.segment
 
-    def _drawHistogram(self):
-        sizes = self.islands.sizes[1:]
+    def _drawHistogram(self, islands):
+        sizes = islands.sizes[1:]
         largest = int(sizes.max(initial=1))
         self.logMaximum = float(np.log10(max(largest, 2)))
         wasBlocked = self.minimumSizeSpinBox.blockSignals(True)
@@ -222,15 +249,3 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
     def _sliderPosition(self, minimumSize):
         fraction = np.log10(max(minimumSize, 1)) / self.logMaximum
         return int(round(min(fraction, 1.0) * SLIDER_STEPS))
-
-    def _boxImage(self, mask):
-        """Place a bounding-box mask at its voxels in the segment's labelmap."""
-        z, y, x = self.islands.box
-        i, j, k = self.extentOrigin
-        image = slicer.vtkOrientedImageData()
-        image.SetExtent(
-            i + x.start, i + x.stop - 1, j + y.start, j + y.stop - 1, k + z.start, k + z.stop - 1
-        )
-        image.SetImageToWorldMatrix(self.imageToWorld)
-        image.GetPointData().SetScalars(numpy_to_vtk(mask.astype(np.uint8).ravel(), deep=True))
-        return image

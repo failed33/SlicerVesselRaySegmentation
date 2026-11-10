@@ -32,7 +32,8 @@ def find_islands(mask: np.ndarray) -> Islands:
 
     found = ndimage.find_objects(mask.astype(np.uint8))
     box = found[0] if found else (slice(0, 0), slice(0, 0), slice(0, 0))
-    labels, _ = ndimage.label(mask[box], ndimage.generate_binary_structure(3, 3))
+    labels = np.zeros(mask[box].shape, np.int32)  # ndimage.label's default output type
+    ndimage.label(mask[box], ndimage.generate_binary_structure(3, 3), output=labels)
     sizes = np.bincount(labels.ravel(), minlength=1)
     sizes[0] = 0
     return Islands(box, labels, sizes)
