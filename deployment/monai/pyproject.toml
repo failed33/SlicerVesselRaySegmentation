@@ -16,6 +16,7 @@ dependencies = [
     "pydicom==2.4.4",
     "mlflow-skinny==3.16.1",
     "filelock==4.0.7",
+    "jsonlines>=4,<5",
     "pydantic==2.13.5",
     "pydantic-settings==2.15.0",
     "fastapi==0.142.2",
@@ -68,7 +69,7 @@ conflicts = [
 # Label needs Torch. Our ONNX inference does not use it; select CPU Torch on
 # Linux and choose the inference backend through a separate dependency group.
 [tool.uv.sources]
-vessel-inference = { path = "../inference" }
+vessel-inference = { path = "../inference", editable = true }
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
@@ -79,7 +80,7 @@ explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "../inference/src"]
+pythonpath = ["."]
 addopts = "--import-mode=importlib"
 
 [tool.pyrefly]
@@ -100,6 +101,7 @@ known-first-party = ["monai_service", "label_app", "vessel_deployment"]
 
 [dependency-groups]
 worker-common = [
+    "jsonlines>=4,<5",
     "pydantic==2.13.5",
     "pydantic-settings==2.15.0",
 ]
@@ -132,6 +134,7 @@ dev = [
     {include-group = "model-o"},
     "pytest>=9.1.1",
     "httpx>=0.28.1,<1",
+    "httpx-sse>=0.4,<1",
     "ruff>=0.15.6",
     "onnx==1.23.1",
     "kubernetes==36.0.3",
