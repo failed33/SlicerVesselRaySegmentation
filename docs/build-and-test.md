@@ -244,13 +244,13 @@ explicit release barrier instead of asserting response timing.
 Run them with the installed Label test environment to include real HTTP tests:
 
 ```sh
-uv sync --project deployment/monai --frozen --group dev
-VRS_TEST_ENDPOINT_PYTHON="$PWD/deployment/monai/.venv/bin/python" \
-  deployment/monai/.venv/bin/python -m pytest -q VesselRaySegmentation/Testing/Python
+uv sync --frozen --all-packages --all-extras
+VRS_TEST_ENDPOINT_PYTHON="$PWD/.venv/bin/python" \
+  .venv/bin/python -m pytest -q VesselRaySegmentation/Testing/Python
 ```
 
 Set the same `VRS_TEST_ENDPOINT_PYTHON` for the desktop command above. For browser
-acceptance, add `--endpoint-python "$PWD/deployment/monai/.venv/bin/python"` to
+acceptance, add `--endpoint-python "$PWD/.venv/bin/python"` to
 `slicerweb.mjs`. Reports distinguish MRML tests, automatic VMTK availability,
 synthetic endpoint workflow and compiled inference runtime acceptance.
 
@@ -272,7 +272,7 @@ release gates. Scripted packaging does not establish a catalog-ready SDK build.
 
 `backend-ci.yml` runs independently from the stable/nightly/SlicerWeb application checks.
 It builds wheel and source distributions for both production packages using uv
-0.12.23. A fresh dependency environment comes from the existing lockfile; built
+0.12.23. A fresh dependency environment comes from the workspace lockfile; built
 wheels replace source-built packages before acceptance. `python -I` and package
 origin assertions reject accidental source imports. Tests start the installed
 `asgi:app`, use a temporary MLflow registry and execute an input-dependent ONNX
@@ -347,7 +347,7 @@ node tests/integration/slicer/slicerweb.mjs build/web-runtime/SlicerWeb build/we
 ```
 
 The separate shared-Python matrix accepts installed wheels on Python 3.12 and
-3.14 with only NumPy/SciPy. Native/Label lockfiles remain scoped to Python 3.12
+3.14 with only NumPy/SciPy. The workspace lockfile remains scoped to Python 3.12
 because the Label dependency set requires NumPy below 2, while newer Python
 versions need newer numerical wheels. Generated WGSL/reflection resources are packaged from the typed Slang sources;
 the compiler and SlangPy are not runtime dependencies.

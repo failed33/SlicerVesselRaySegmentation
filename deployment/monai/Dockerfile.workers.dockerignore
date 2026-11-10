@@ -1,8 +1,9 @@
 **
+!pyproject.toml
+!uv.lock
 !deployment/
 !deployment/monai/
 !deployment/monai/pyproject.toml
-!deployment/monai/uv.lock
 !deployment/monai/README.md
 !deployment/monai/LICENSE.txt
 !deployment/monai/asgi.py

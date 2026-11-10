@@ -18,7 +18,7 @@
     - uv cache prune --ci
   cache:
     key:
-      files: [packages/vessel-inference/uv.lock, deployment/monai/uv.lock]
+      files: [uv.lock]
       prefix: acceptance-ubuntu2404-amd64-$CI_JOB_NAME_SLUG-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
     paths: [build/cache/uv/]
   rules:
@@ -31,6 +31,7 @@
         - CMakeLists.txt
         - VesselRaySegmentation/**/*
         - deployment/**/*
+        - packages/**/*
         - tools/**/*
         - tests/**/*
         - pyproject.toml
@@ -130,7 +131,7 @@ acceptance:native:
     RUNNER_AFTER_SCRIPT_TIMEOUT: 10m
   cache:
     - key:
-        files: [packages/vessel-inference/uv.lock]
+        files: [uv.lock]
         prefix: native-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key:
@@ -159,7 +160,7 @@ acceptance:wasm:
     RUNNER_AFTER_SCRIPT_TIMEOUT: 10m
   cache:
     - key:
-        files: [packages/vessel-inference/uv.lock]
+        files: [uv.lock]
         prefix: wasm-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key:
@@ -209,7 +210,7 @@ acceptance:web:
       artifacts: true
   cache:
     - key:
-        files: [packages/vessel-inference/uv.lock, deployment/monai/uv.lock]
+        files: [uv.lock]
         prefix: web-python312-ubuntu2404-amd64-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
       paths: [build/cache/uv/]
     - key: web-npm-node24-amd64-v1-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED

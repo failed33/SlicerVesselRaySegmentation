@@ -36,27 +36,16 @@ jobs:
       - run: uv run --frozen ruff format --check .
 
   pyrefly:
-    name: Pyrefly types / ${{ matrix.scope }}
+    name: Pyrefly types
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {scope: inference, project: packages/vessel-inference, group: test, config: packages/vessel-inference/pyproject.toml}
-          - {scope: monai, project: deployment/monai, group: dev, config: deployment/monai/pyproject.toml}
-          - {scope: application, project: deployment/monai, group: dev, config: pyproject.toml}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
       - run: python -m pip install uv==0.12.23
-      - name: Install the pinned development tools
-        run: uv sync --frozen
-      - name: Install the package-specific typing environment
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/${{ matrix.project }}/.venv-typecheck
-        run: uv sync --project "${{ matrix.project }}" --python 3.12 --frozen --all-extras --group "${{ matrix.group }}"
+      - name: Install the workspace typing environment
+        run: uv sync --frozen --all-packages --all-extras --group test
       - name: Check types with Pyrefly
-        run: uv run --frozen pyrefly check --config "${{ matrix.config }}" --output-format github
+        run: uv run --frozen pyrefly check --output-format github

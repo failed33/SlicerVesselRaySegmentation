@@ -11,8 +11,7 @@ this repository.
 From the repository root:
 
 ```sh
-uv build packages/vessel-inference --out-dir build/backend/dist
-uv build deployment/monai --out-dir build/backend/dist
+uv build --all-packages --out-dir build/backend/dist
 uv venv --python 3.12 build/backend/installed
 uv pip install --python build/backend/installed/bin/python \
   --find-links build/backend/dist 'monai-label-service[arg]'
@@ -49,10 +48,10 @@ The CUDA environment supports both ARG and ModelO, including NVIDIA MIG devices.
 It needs a CUDA 13 compatible driver, Python 3.12 and uv 0.10.7 or newer:
 
 ```sh
-uv sync --project deployment/monai --python 3.12 --frozen --no-dev --group model-o-cuda
+uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group model-o-cuda
 export MONAI_SERVICE_ARG_DEVICE=gpu
 export MONAI_SERVICE_MODEL_O_BACKEND=cuda
-uv run --project deployment/monai --no-sync python -m uvicorn \
+uv run --no-sync python -m uvicorn \
   asgi:app --app-dir deployment/monai --host 127.0.0.1 --port 8000
 ```
 
@@ -74,7 +73,7 @@ the installed application entry point configures both process workers and starts
 the service on localhost:
 
 ```sh
-deployment/monai/.venv/bin/slicerray-serve --root /absolute/deployment-directory
+.venv/bin/slicerray-serve --root /absolute/deployment-directory
 ```
 
 It uses `runtime` beneath that directory for work and native sessions. The
@@ -136,7 +135,7 @@ Validation failures are 422 with a list of `{type, loc, msg}` entries, such as
 
 ## Containers
 
-The build context is this repository, including both deployment packages:
+The build context is the repository root, which holds the uv workspace:
 
 ```sh
 docker build -f deployment/monai/Dockerfile.workers --target arg -t vessel-arg:local .

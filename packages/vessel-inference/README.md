@@ -107,7 +107,7 @@ From the repository root, with uv 0.10.7 or newer:
 
 ```sh
 uv build packages/vessel-inference --out-dir build/backend/dist
-uv run --project packages/vessel-inference --frozen --group test pytest packages/vessel-inference/tests
+uv run --frozen --package vessel-inference --group test pytest packages/vessel-inference/tests
 ```
 
 The default `uv build` builds the wheel from the source distribution. Package
@@ -120,10 +120,10 @@ The Python wheel contains no native libraries. Build the separate matched asset
 set using CMake 3.28+, Ninja and a C++20 compiler:
 
 ```sh
-uv sync --project packages/vessel-inference --frozen --group native --group test
+uv sync --frozen --package vessel-inference --group native --group test
 cmake -S packages/vessel-inference/native -B build/native -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DPython3_EXECUTABLE="$PWD/packages/vessel-inference/.venv/bin/python" \
+  -DPython3_EXECUTABLE="$PWD/.venv/bin/python" \
   -DCMAKE_INSTALL_PREFIX="$PWD/build/native/assets"
 cmake --build build/native --parallel 2
 cmake --install build/native

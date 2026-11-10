@@ -23,7 +23,7 @@ def run(command: list[str]) -> str:
 
 def bundle(native: Path, wheel: Path, output: Path, uv: str) -> Path:
     native, wheel, output = native.resolve(), wheel.resolve(), output.resolve()
-    source = Path(__file__).resolve().parents[2] / "packages/vessel-inference"
+    workspace = Path(__file__).resolve().parents[2]
     if run([uv, "--version"]).split()[1] != UV_VERSION:
         raise ValueError(f"Desktop packaging requires uv {UV_VERSION}")
     output.mkdir(parents=True, exist_ok=True)
@@ -33,7 +33,9 @@ def bundle(native: Path, wheel: Path, output: Path, uv: str) -> Path:
             uv,
             "export",
             "--project",
-            str(source),
+            str(workspace),
+            "--package",
+            "vessel-inference",
             "--frozen",
             "--extra",
             "arg",
@@ -144,7 +146,7 @@ print(json.dumps({'python': sys.version.split()[0], 'onnxruntime': onnxruntime._
         "uv": UV_VERSION,
         "python_executable": executable.relative_to(staging).as_posix(),
         "inference_wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
-        "lock_sha256": hashlib.sha256((source / "uv.lock").read_bytes()).hexdigest(),
+        "lock_sha256": hashlib.sha256((workspace / "uv.lock").read_bytes()).hexdigest(),
         "native_manifest": native_manifest,
         **metadata,
         "files": {

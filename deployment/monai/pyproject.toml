@@ -10,7 +10,6 @@ dependencies = [
     "vessel-inference[registry,label]",
     "monailabel==0.8.5",
     "monai==1.6.1",
-    "numpy==1.26.4",
     "simpleitk==2.5.6",
     # pydicom-seg still imports APIs removed in pydicom 3.
     "pydicom==2.4.4",
@@ -49,8 +48,6 @@ packages = ["monai_service", "label_app"]
 include = ["/monai_service", "/label_app", "/asgi.py", "/vessel_deployment.py", "/pyproject.toml", "/README.md", "/LICENSE.txt"]
 
 [tool.uv]
-required-version = ">=0.10.7"
-constraint-dependencies = ["scipy==1.13.1", "scikit-image==0.26.0"]
 conflicts = [
     [{ group = "arg-cuda" }, { extra = "arg" }],
     [{ group = "arg-cuda" }, { extra = "model-o" }],
@@ -69,7 +66,7 @@ conflicts = [
 # Label needs Torch. Our ONNX inference does not use it; select CPU Torch on
 # Linux and choose the inference backend through a separate dependency group.
 [tool.uv.sources]
-vessel-inference = { path = "../../packages/vessel-inference", editable = true }
+vessel-inference = { workspace = true }
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
