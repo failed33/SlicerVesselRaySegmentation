@@ -124,13 +124,13 @@ COPY --from=label-arg-dependencies /opt/monai/.venv /opt/monai/.venv
 FROM worker AS model_o
 RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgomp1 libvulkan1 libxext6 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/*
 COPY --from=model-o-dependencies /opt/monai/.venv /opt/monai/.venv
-COPY deployment/monai/monai_service/models/model_o.py /opt/worker/monai_service/models/model_o.py
+COPY deployment/monai/monai_service/models/model_o.py deployment/monai/monai_service/models/ray_patch.py /opt/worker/monai_service/models/
 ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.model_o"]
 
 # Native CUDA needs neither Vulkan nor the separately compiled Dawn bundle.
 FROM worker AS model_o_cuda
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY --from=model-o-cuda-dependencies /opt/monai/.venv /opt/monai/.venv
-COPY deployment/monai/monai_service/models/model_o.py /opt/worker/monai_service/models/model_o.py
+COPY deployment/monai/monai_service/models/model_o.py deployment/monai/monai_service/models/ray_patch.py /opt/worker/monai_service/models/
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.model_o", "--backend", "cuda"]
