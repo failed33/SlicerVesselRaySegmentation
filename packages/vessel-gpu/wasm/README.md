@@ -7,7 +7,8 @@ and ConvTranspose3D/WGSL patches as the native runtime:
 python tools/packaging/build_wasm.py --output build/wasm --jobs 2
 ```
 
-Use Python 3.12+, Git, CMake 3.28+, Ninja and Node 24. The builder installs the
+Use Python 3.12+, Git and the CMake, Ninja and Node from `mise.toml`
+(`mise install`). The builder installs the
 Emscripten version in `toolchain.json` using ORT's pinned emsdk submodule. Sources,
 downloaded dependencies, compiler output, npm caches and the build log stay under
 the selected ignored `build/` directory. `--source-cache /path/to/onnxruntime`

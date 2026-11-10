@@ -90,7 +90,10 @@ when checking a different executor. It can start independently of the automatic
 pipeline's prerequisites. Set the runner-tag variable when creating a web/API
 pipeline; variables supplied when playing a manual job do not reselect its runner.
 
-GitLab caches uv dependencies by lockfile and job role, and compiler results by
+Every job installs the pinned mise and only the tools it needs from `mise.lock`
+with `mise install --locked` (see [Tools](#tools)); GitLab caches those installs by
+`mise.toml` and `mise.lock`, and GitHub's `jdx/mise-action` caches them by the same
+files. GitLab caches uv dependencies by lockfile and job role, and compiler results by
 platform and pinned runtime/toolchain. Native and WASM compiler caches are
 separate and bounded to 2 GiB each. Emscripten system libraries and npm downloads
 are cached alongside the corresponding build. No virtual environment, application
@@ -156,6 +159,37 @@ after selecting the extension revision it should use.
 
 ## Run locally
 
+### Tools
+
+`mise.toml` pins the standalone developer and CI tools. `mise.lock` records the
+download URL and SHA-256 checksum of each for Linux x86-64, Linux ARM64 and macOS
+ARM64 (`lockfile_platforms`); `mise install` verifies every download against it.
+Install mise 2026.11.4 or newer, because older releases cannot read this lockfile
+format. Then, once per checkout:
+
+```sh
+mise trust
+mise install --locked
+```
+
+Run the commands below in a shell where `mise activate` is loaded, or prefix them
+with `mise exec --`. Shader generation needs the real compiler directory on `PATH`,
+which both provide; mise shims do not.
+
+| Tool | Owner | Reason |
+| --- | --- | --- |
+| uv, CMake, Ninja, ccache, Node.js, ShellCheck, Slang compiler | `mise.toml` | Standalone release binaries that must match locally, in CI and on clusters |
+| Python interpreters | uv (`requires-python`, `uv python`) | The workspace selects its interpreter; mise pins only the `uv` binary |
+| Ruff, Pyrefly, Import Linter, pytest and other Python tools | `uv.lock` | Resolved with the workspace |
+| Dawn, ONNX Runtime, their patches and the Emscripten SDK | `packages/vessel-gpu/native/pins.cmake`, `packages/vessel-gpu/wasm/toolchain.json` | Fetched or built from pinned commits |
+| Compilers, Make, Git, Vulkan/Mesa, Xvfb, GUI libraries, Docker | apt (`tools/ci/bootstrap.sh`, workflow steps) | System packages tied to the OS image |
+| uv and CMake inside images | `deployment/monai/Dockerfile.workers` | Container builds pin their own build tools |
+
+To change a tool, edit its version in `mise.toml`, run `mise lock` to record all
+three platforms, run `mise install --locked` and commit both files. A Slang update
+also changes `VERSION` in `tools/packaging/compile_shaders.py` and regenerates the
+shaders.
+
 ### Python quality
 
 `Python quality` runs required Pyrefly type checks separately from Ruff linting
@@ -219,7 +253,7 @@ launcher. If that launcher is unavailable, install them into an isolated directo
 on Slicer's Python path and set `VRS_TEST_PREINSTALLED_REQUIREMENTS=1`. The harness
 validates their installed versions and records this setup in the report.
 
-Browser tests need Python 3.12+, CMake, Make, Git, Node 22+ and Chrome:
+Browser tests need Python 3.12+, Make, Git, Chrome and the mise tools:
 
 ```sh
 python3 tools/runtimes/prepare_slicerweb.py --output build/web-runtime
@@ -280,9 +314,9 @@ release gates. Scripted packaging does not establish a catalog-ready SDK build.
 ## Backend validation
 
 `backend-ci.yml` runs independently from the stable/nightly/SlicerWeb application checks.
-It builds wheel and source distributions for all workspace distributions using uv
-0.12.23. A fresh dependency environment comes from the workspace lockfile; built
-wheels replace source-built packages before acceptance. `python -I` and package
+It builds wheel and source distributions for all workspace distributions using the
+uv pinned in `mise.toml`. A fresh dependency environment comes from the workspace
+lockfile; built wheels replace source-built packages before acceptance. `python -I` and package
 origin assertions reject accidental source imports. Tests start the installed
 `asgi:app`, use a temporary MLflow registry and execute an input-dependent ONNX
 fixture in both direct and process modes through real HTTP. Container acceptance
@@ -429,13 +463,15 @@ generates WGSL, CUDA and reflection resources in each kernel's
 Regenerate every kernel after editing a shader or the shared constants:
 
 ```sh
-python tools/packaging/compile_shaders.py
-python tools/packaging/compile_shaders.py --check
+mise exec -- python tools/packaging/compile_shaders.py
+mise exec -- python tools/packaging/compile_shaders.py --check
 ```
 
-The tool downloads an official compiler archive pinned by platform and SHA-256
-into ignored `build/slang/`. Linux x86-64 and macOS ARM64 are supported build
-hosts. `--compiler /path/to/slangc` uses an existing 2026.12 compiler. Generation
+The tool runs the `slangc` on `PATH`, which is the official 2026.12 release that
+mise installs; `--compiler /path/to/slangc` selects another 2026.12 compiler. mise
+keeps the whole release archive, because generation copies
+`include/slang-cuda-prelude.h` and `LICENSE` from beside the compiler's `bin/`.
+`--check` compiles into a temporary directory and writes nothing. Generation
 uses precise floating-point mode and records source, included-source and
 generated-code digests, compiler flags and the Python constants in the
 reflection JSON; `vessel_rays.shaders.load_shader` verifies them at load time. CI regenerates on Linux

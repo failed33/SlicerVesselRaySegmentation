@@ -76,7 +76,7 @@ reports computation timings without a `ct_read` measurement.
 
 ## Build and test
 
-From the repository root, with uv 0.10.7 or newer:
+From the repository root, with the uv pinned in `mise.toml` (`mise install`):
 
 ```sh
 uv build packages/vessel-inference --out-dir build/backend/dist

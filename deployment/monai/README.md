@@ -45,7 +45,8 @@ location. Model weights are supplied separately.
 ## CUDA execution
 
 The CUDA environment supports both ARG and ModelO, including NVIDIA MIG devices.
-It needs a CUDA 13 compatible driver, Python 3.12 and uv 0.10.7 or newer:
+It needs a CUDA 13 compatible driver, Python 3.12 and the uv pinned in `mise.toml`
+(`mise install`):
 
 ```sh
 uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group model-o-cuda
