@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pytest
 import SimpleITK as sitk
+from model_p_inference import runtime
 from model_p_inference.bundle import ModelPBundle
 from model_p_inference.manifest import ModelPManifest
 from model_p_inference.request import ModelPRequest
@@ -145,7 +146,11 @@ class FakeSessions:
 
 def _bundle() -> ModelPBundle:
     manifest = ModelPManifest.model_construct(
-        spatial_projection_channels=2, deepsets_hidden=4, halo_voxels=HALO, spatial_strides=STRIDES
+        spatial_projection_channels=2,
+        deepsets_hidden=4,
+        halo_voxels=HALO,
+        spatial_strides=STRIDES,
+        graphs={"rays.onnx": "0" * 64},
     )
     return ModelPBundle(manifest, b"context", b"rays", b"decoder", CHUNK, CORE)
 
@@ -247,3 +252,53 @@ def test_abandoned_consumer_closes_pending_readbacks(queue_depth, error):
     # Both patches were in flight; the first completed and the observer stopped the request.
     assert len(sessions.staged) == 2 and sessions.runs["decoder"] == 2
     _assert_released(device, sessions)
+
+
+@pytest.mark.parametrize(
+    ("execution", "message"),
+    [
+        ({"backend": "dawn"}, "requires native assets"),
+        ({"backend": "rocm"}, "Unknown ModelP backend"),
+        ({"backend": "cuda", "queue_depth": 3}, "queue depth"),
+        ({"backend": "cuda", "ray_chunk_size": 0}, "ray_chunk_size"),
+        ({"backend": "cuda", "tile_core": 8.0}, "tile_core"),
+    ],
+)
+def test_execution_rejects_invalid_policy(execution, message):
+    with pytest.raises(ValueError, match=message):
+        runtime.ModelPExecution(**execution)
+
+
+@pytest.mark.parametrize("backend", ["dawn", "cuda"])
+def test_image_inference_opens_the_selected_backend_with_the_prepared_bundle(
+    monkeypatch, tmp_path, backend
+):
+    bundle = _bundle()
+    image = sitk.GetImageFromArray(np.arange(16**3, dtype=np.int16).reshape((16,) * 3))
+    image.SetSpacing((0.8, 1.1, 1.4))
+    image.SetOrigin((20, -30, 40))
+    image.SetDirection((0, -1, 0, 1, 0, 0, 0, 0, 1))
+
+    def load_bundle(directory, *, ray_chunk, tile_core):
+        assert (directory, ray_chunk, tile_core) == (tmp_path, CHUNK, CORE)
+        return bundle
+
+    @contextmanager
+    def open_backend(*args):
+        *_assets, prepared, volume = args
+        assert prepared is bundle and volume.dtype == np.float32 and volume.shape == (16,) * 3
+        device = FakeDevice()
+        with _backend(device, FakeSessions(device), volume) as patch_backend:
+            yield patch_backend
+
+    monkeypatch.setattr(runtime, "load_bundle", load_bundle)
+    monkeypatch.setattr(f"model_p_inference.{backend}_runtime.open_{backend}", open_backend)
+    execution = runtime.ModelPExecution(
+        backend=backend, assets=tmp_path, ray_chunk_size=CHUNK, tile_core=CORE
+    )
+    mask, metadata = runtime.predict_model_p_image(image, tmp_path, POLYLINES, execution)
+    assert metadata["worker"] == "model_p" and metadata["backend"] == "Fake"
+    assert metadata["ray_chunk_size"] == CHUNK and metadata["graphs"] == {"rays.onnx": "0" * 64}
+    for getter in ("GetSize", "GetSpacing", "GetOrigin", "GetDirection"):
+        assert getattr(mask, getter)() == getattr(image, getter)()
+    assert sitk.GetArrayFromImage(mask).all()
