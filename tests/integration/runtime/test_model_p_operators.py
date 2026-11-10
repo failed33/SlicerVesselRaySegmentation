@@ -8,7 +8,6 @@ production session policy, disable CPU fallback and require every node on the de
 
 from __future__ import annotations
 
-import itertools
 import os
 import re
 import sys
@@ -17,7 +16,7 @@ import unittest
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
-from functools import partial, reduce
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -46,8 +45,8 @@ _RTOL, _ATOL = 1e-4, 1e-5
 # with fallback names the nodes. Observed on Metal; the provider registers no kernel
 # for them ("webgpu kernel not found in registries"): GridSample only as 4D before
 # opset 20, ConvTranspose only before opset 22, IsNaN, IsInf and Or not at all.
-# Production ships the Gather trilinear form, the comparison finite guard and the
-# ConvTranspose lowering of graph preparation instead.
+# Production samples the context with a Slang kernel outside the graphs and ships
+# the comparison finite guard and the ConvTranspose lowering of graph preparation.
 KNOWN_UNSUPPORTED: Mapping[str, Mapping[str, str]] = {
     _WEBGPU: {
         "grid_sample": "[('CPUExecutionProvider', 'GridSample')]",
@@ -129,48 +128,6 @@ def grid_sample() -> Pattern:
         "GridSample", "features", "grid", mode="linear", align_corners=0, padding_mode="zeros"
     )
     return Pattern(g.model(sampled), g.inputs)
-
-
-def gather_trilinear() -> Pattern:
-    """GridSample's sampling as eight Gather corner lookups with trilinear weights."""
-    inputs = _grid_inputs()
-    _, channels, *spatial = inputs["features"].shape
-    g = _Graph(**inputs)
-    # Grid components are x, y, z over W, H, D; align_corners=0 maps ±1 to voxel edges.
-    size = np.array(spatial[::-1])
-    points = g("Reshape", "grid", g.constant([-1, 3]))
-    shifted = g("Add", points, g.constant(np.float32(1)))
-    voxel = g(
-        "Sub",
-        g("Mul", shifted, g.constant(size.astype(np.float32) / 2)),
-        g.constant(np.float32(0.5)),
-    )
-    lower = g("Floor", voxel)
-    upper_weight = g("Sub", voxel, lower)
-    lower_weight = g("Sub", g.constant(np.float32(1)), upper_weight)
-    lower_index = g("Cast", lower, to=TensorProto.INT64)
-    strides = g.constant(np.array([1, spatial[2], spatial[1] * spatial[2]]))
-    flat = g("Reshape", "features", g.constant([1, channels, -1]))
-    corners = []
-    for corner in itertools.product((0, 1), repeat=3):
-        index = g("Add", lower_index, g.constant(np.array(corner)))
-        inside = g(
-            "And",
-            g("GreaterOrEqual", index, g.constant(0)),
-            g("Less", index, g.constant(size)),
-        )
-        axis_weights = g("Where", g.constant(np.array(corner, bool)), upper_weight, lower_weight)
-        # Corners outside the volume contribute zero, as GridSample's zero padding.
-        weights = g("Mul", axis_weights, g("Cast", inside, to=TensorProto.FLOAT))
-        weight = g("ReduceProd", weights, g.constant([1]), keepdims=0)
-        offsets = g("Mul", g("Where", inside, index, g.constant(0)), strides)
-        offset = g("ReduceSum", offsets, g.constant([1]), keepdims=0)
-        corners.append(g("Mul", g("Gather", flat, offset, axis=2), weight))
-    # Chained Add, as torch exports a sum of terms; WebGPU has no Sum kernel.
-    sampled = reduce(partial(g, "Add"), corners)
-    sampled_shape = g.constant([1, channels, *inputs["grid"].shape[1:-1]])
-    output = g("Reshape", sampled, sampled_shape)
-    return Pattern(g.model(output), inputs, reference=grid_sample().model)
 
 
 def channel_layer_norm() -> Pattern:
@@ -320,7 +277,6 @@ def casts() -> Pattern:
 
 PATTERNS: Mapping[str, Callable[[], Pattern]] = {
     "grid_sample": grid_sample,
-    "gather_trilinear": gather_trilinear,
     "channel_layer_norm": channel_layer_norm,
     "conv3d_stride2": partial(
         convolution, "Conv", (1, 8, 7, 6, 5), (16, 8, 3, 3, 3), strides=[2] * 3, pads=[1] * 6
@@ -492,7 +448,7 @@ def assert_matches(actual: Arrays, expected: Arrays) -> None:
 
 class ModelPOperatorTest(unittest.TestCase):
     def test_replacements_equal_their_reference_on_cpu(self) -> None:
-        # Gather trilinear, the comparison finite guard and the lowered ConvTranspose.
+        # The comparison finite guard and the lowered ConvTranspose.
         for name, build in PATTERNS.items():
             pattern = build()
             if pattern.reference is None:
