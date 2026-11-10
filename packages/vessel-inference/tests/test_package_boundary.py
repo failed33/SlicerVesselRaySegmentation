@@ -20,6 +20,8 @@ _NUMERICAL_MODULES = (
     "shader_contract",
     "shaders",
 )
+# Training workers import these without native or serving dependencies.
+_MODEL_P_NUMERICAL = ("context",)
 
 
 def _absolute_imports(path: Path) -> list[str]:
@@ -34,11 +36,13 @@ def _absolute_imports(path: Path) -> list[str]:
 
 
 def test_numerical_modules_import_only_standard_library_numpy_and_scipy():
-    allowed = sys.stdlib_module_names | {"numpy", "scipy", "vessel_rays"}
+    allowed = sys.stdlib_module_names | {"numpy", "scipy", "vessel_rays", "ray_patch_inference"}
+    modules = [_SOURCE / "ray_patch_inference" / f"{module}.py" for module in _NUMERICAL_MODULES]
+    modules += [_SOURCE / "model_p_inference" / f"{module}.py" for module in _MODEL_P_NUMERICAL]
     violations = [
-        (module, name)
-        for module in _NUMERICAL_MODULES
-        for name in _absolute_imports(_SOURCE / "ray_patch_inference" / f"{module}.py")
+        (module.name, name)
+        for module in modules
+        for name in _absolute_imports(module)
         if name.split(".")[0] not in allowed
     ]
     assert not violations, violations
@@ -107,7 +111,12 @@ def test_model_runtime_has_no_source_checkout_or_serving_dependencies():
     forbidden = {"VesselPathTracerLib", "VesselBranchSplitterLib", "monai_service", "examples"}
     violations = [
         (str(path.relative_to(_SOURCE)), name)
-        for package in ("arg_inference", "model_o_inference", "ray_patch_inference")
+        for package in (
+            "arg_inference",
+            "model_o_inference",
+            "model_p_inference",
+            "ray_patch_inference",
+        )
         for path in (_SOURCE / package).rglob("*.py")
         for name in _absolute_imports(path)
         if name.split(".")[0] in forbidden

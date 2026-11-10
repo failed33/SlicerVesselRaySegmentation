@@ -5,7 +5,8 @@ holds the model-agnostic part of ray-patch inference: v6 constants and geometry,
 request schema, CPU preparation and planning, the Slang patch-input kernel with its
 Dawn and CUDA builders, generic ONNX graph preparation, stitching and the request
 driver. `model_o_inference` adds the seven-input ModelO graph contract and its
-Dawn and CUDA pipelines. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
+Dawn and CUDA pipelines. `model_p_inference` holds ModelP's CT-context rule, which
+training imports, and its device kernels and bundle contract. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
 [`vessel-gpu`](../vessel-gpu/README.md) (without its native extras), NumPy and SciPy and is
 tested on Python 3.12 and 3.14. Optional extras select `arg`, `model-o`, `schemas`,
 `dawn` or `cuda`. Native inference and the MONAI Label environment
