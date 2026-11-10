@@ -757,7 +757,7 @@ def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
     assert native.progress.counts == [(1, 2)]
 
 
-@pytest.mark.parametrize("vertex", [[-0.6, 6, 5], [6, 12, 5], [6, 6, 11.5]])
+@pytest.mark.parametrize("vertex", [[-0.6, 6, 5], [6, 12, 5], [6, 6, 11.5], [32768, 6, 5]])
 def test_workflow_rejects_polylines_outside_the_ct_before_running(
     polyline_data, tmp_path, ct_path, monkeypatch, vertex
 ) -> None:

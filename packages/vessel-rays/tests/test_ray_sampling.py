@@ -94,6 +94,13 @@ def test_lattice_steps_scale_directions_before_dividing_by_spacing():
         ray_lattice(np.zeros(2), directions, 0.25, spacing)
 
 
+def test_lattice_step_matches_the_released_dataset_operation_order():
+    """``direction * (step / spacing)`` would quantize this component to 7."""
+    direction = np.array([[0.00017852783203125002, 0.0, 0.0]])
+    lattice = ray_lattice(np.zeros(3), direction, 0.25, np.array([0.45, 1.0, 1.0]))
+    np.testing.assert_array_equal(lattice[0, 3:], [6, 0, 0])
+
+
 def test_physical_lengths_stop_at_the_first_rounded_volume_exit():
     shape = (4, 4, 4)
     half = FIXED_POINT_SCALE // 2

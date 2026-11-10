@@ -53,8 +53,13 @@ class RayContext:
 def require_polylines_inside(polylines_zyx: Polylines, shape: tuple[int, ...]) -> None:
     """Reject vertices whose Q16 half-to-even voxel lies outside ``shape``."""
     for index, path in enumerate(polylines_zyx):
-        voxels = round_fixed_to_voxel(quantize_to_fixed(np.asarray(path, dtype=np.float64)))
-        if not inside_volume(voxels, shape).all():
+        try:
+            fixed = quantize_to_fixed(np.asarray(path, dtype=np.float64))
+        except OverflowError:  # Beyond the Q16 range is beyond every CT grid.
+            inside = False
+        else:
+            inside = bool(inside_volume(round_fixed_to_voxel(fixed), shape).all())
+        if not inside:
             raise PolylineOutsideVolume(
                 f"Polyline {index} has vertices outside the CT voxel grid {list(shape)}"
             )
