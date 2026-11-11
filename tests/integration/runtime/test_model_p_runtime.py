@@ -18,7 +18,7 @@ from unittest import mock
 import numpy as np
 import onnx
 import SimpleITK as sitk
-from cuda_ort import cuda_device_available
+from cuda_ort import cuda_runtime_available
 from model_p_bundle import EMBEDDING, write_bundle
 from model_p_inference import cpu_runtime, pipeline
 from model_p_inference.accumulation import deposit
@@ -166,7 +166,9 @@ class ModelPRuntimeTest(unittest.TestCase):
         assert _ASSETS is not None
         self._accept(DawnExecution(assets=Path(_ASSETS).resolve(), queue_depth=2))
 
-    @unittest.skipUnless(cuda_device_available(), "No CUDA device")
+    @unittest.skipUnless(
+        cuda_runtime_available(), "No CUDA device with ONNX Runtime's CUDA provider"
+    )
     def test_cuda_equals_the_cpu(self) -> None:
         self._accept(CudaExecution(queue_depth=2))
 

@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from cuda_ort import cuda_device_available
+from cuda_ort import cuda_runtime_available
 
 _ASSETS = os.environ.get("DAWN_ORT_NATIVE_ASSETS")
 
@@ -95,7 +95,9 @@ def test_dawn_rejection_survives_host_and_provider_teardown(tmp_path: Path) -> N
     assert "fallback to CPU EP has been explicitly disabled" in process.stdout
 
 
-@pytest.mark.skipif(not cuda_device_available(), reason="No CUDA device")
+@pytest.mark.skipif(
+    not cuda_runtime_available(), reason="No CUDA device with ONNX Runtime's CUDA provider"
+)
 def test_cuda_rejection_survives_host_teardown(tmp_path: Path) -> None:
     process = _run(_CUDA, cwd=tmp_path)
     assert process.returncode == 0, process.stdout + process.stderr

@@ -18,6 +18,19 @@ def cuda_device_available() -> bool:
     return int(status) == 0
 
 
+def cuda_runtime_available() -> bool:
+    """Whether CUDA sessions can run: a device and ONNX Runtime's CUDA provider.
+
+    CUDA Python may find a device beside the CPU ONNX Runtime wheel, which cannot
+    allocate on it.
+    """
+    if not cuda_device_available():
+        return False
+    import onnxruntime as ort
+
+    return "CUDAExecutionProvider" in ort.get_available_providers()
+
+
 @cache
 def initialize_cuda() -> None:
     import onnxruntime as ort

@@ -22,7 +22,7 @@ from typing import Any, cast
 import numpy as np
 import onnx
 import onnxruntime as ort
-from cuda_ort import cuda_device_available, initialize_cuda
+from cuda_ort import cuda_runtime_available, initialize_cuda
 from cuda_ort.host import CudaHost
 from cuda_ort.session import create_cuda_session
 from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
@@ -45,6 +45,8 @@ _RTOL, _ATOL = 1e-4, 1e-5
 # ReduceMin and ReduceMax not for INT64, IsNaN, IsInf and Or not at all.
 # Production samples the context with a Slang kernel outside the graphs and ships
 # the comparison finite guard and the lowerings of graph preparation.
+# Observed on a GB10 with CUDA 13 and onnxruntime-gpu 1.30.0: the CUDA provider
+# assigns the 3D MaxPool to the CPU provider and runs every other pattern.
 KNOWN_UNSUPPORTED: Mapping[str, Mapping[str, str]] = {
     _WEBGPU: {
         "grid_sample": "[('CPUExecutionProvider', 'GridSample')]",
@@ -55,7 +57,7 @@ KNOWN_UNSUPPORTED: Mapping[str, Mapping[str, str]] = {
         "moe_finite_guard_isnan": "[('CPUExecutionProvider', 'IsInf'), "
         "('CPUExecutionProvider', 'IsNaN'), ('CPUExecutionProvider', 'Or')]",
     },
-    _CUDA: {},
+    _CUDA: {"max_pool3d_unprepared": "[('CPUExecutionProvider', 'MaxPool')]"},
 }
 
 Arrays = Mapping[str, np.ndarray]
@@ -473,7 +475,9 @@ class ModelPOperatorTest(unittest.TestCase):
         with dawn_runner(Path(_ASSETS).resolve()) as run:
             self._accept(_WEBGPU, run)
 
-    @unittest.skipUnless(cuda_device_available(), "No CUDA device")
+    @unittest.skipUnless(
+        cuda_runtime_available(), "No CUDA device with ONNX Runtime's CUDA provider"
+    )
     def test_cuda_provider(self) -> None:
         with cuda_runner() as run:
             self._accept(_CUDA, run)

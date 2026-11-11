@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from cuda_ort import cuda_device_available
+from cuda_ort import cuda_runtime_available
 from model_p_inference.accumulation import Deposits, merge_partials
 from model_p_inference.atlas import build_atlas, sample_atlas
 from model_p_inference.constants import (
@@ -65,7 +65,7 @@ _DEVICES: dict[str, Callable[[], Any]] = {
     name: open_device
     for name, open_device, available in (
         ("dawn", _dawn, _ASSETS is not None),
-        ("cuda", _cuda, cuda_device_available()),
+        ("cuda", _cuda, cuda_runtime_available()),
     )
     if available
 }

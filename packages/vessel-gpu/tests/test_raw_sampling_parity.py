@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from cuda_ort import cuda_device_available
+from cuda_ort import cuda_runtime_available
 from vessel_rays.geometry import FIXED_POINT_SCALE
 from vessel_rays.gpu_sampling import GpuRawProfileSampler
 from vessel_rays.sampling import CpuRawProfileSampler
@@ -35,8 +35,8 @@ def device(request: pytest.FixtureRequest) -> Iterator[Any]:
 
         host: Any = DawnHost(Path(assets).resolve() / "webgpu.py")
     else:
-        if not cuda_device_available():
-            pytest.skip("No CUDA device")
+        if not cuda_runtime_available():
+            pytest.skip("No CUDA device with ONNX Runtime's CUDA provider")
         from cuda_ort.host import CudaHost
 
         host = CudaHost()

@@ -585,7 +585,10 @@ and `moe_finite_guard_isnan` patterns equal the CPU provider on all-zero inputs.
 CPU nodes that read device intermediates (`moe_finite_guard_unprepared`) and CPU
 outputs copied into bound buffers are correct. Fallback on Dawn would therefore return
 wrong values silently, so production Dawn graphs still run whole on the device.
-CUDA fallback is not yet run on hardware.
+Measured on a GB10 (CUDA 13, onnxruntime-gpu 1.30.0) on 2026-11-11, the CUDA provider
+assigns only the `max_pool3d_unprepared` pattern to the CPU provider; production
+graphs carry its lowering. The values of a CUDA session with a CPU node are not
+measured.
 
 Without a GPU, both models run on the CPU (`CpuExecution`, or the automatic policy
 `ray_patch_inference.device_selection.select_execution`, which prefers CUDA, then a
