@@ -169,7 +169,7 @@ def test_centered_group_norm_preserves_affine_state_and_dtype(shape, groups, dty
         opset_imports=[helper.make_opsetid("", 24)],
     )
     initializer_bytes = [value.SerializeToString() for value in source.graph.initializer]
-    _lower_group_norm(source, 24)
+    _lower_group_norm(source)
     onnx.checker.check_model(source)
     assert [value.SerializeToString() for value in source.graph.initializer] == initializer_bytes
     assert not any(
@@ -217,7 +217,7 @@ def test_group_norm_rejects_unrepresentable_group_shapes(channels, groups):
         )
     )
     with pytest.raises(ValueError, match="known channels divisible"):
-        _lower_group_norm(source, 24)
+        _lower_group_norm(source)
 
 
 def test_preparation_is_idempotent_and_keeps_dynamic_ray_inputs(tmp_path):

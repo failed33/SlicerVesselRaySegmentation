@@ -33,7 +33,7 @@ def prepare_graph(model: onnx.ModelProto, dimensions: Mapping[str, int]) -> byte
                 dim.dim_value = dimensions[dim.dim_param]
     model = onnx.shape_inference.infer_shapes(model, strict_mode=True, data_prop=True)
     _lower_boolean_reductions(model)
-    _lower_group_norm(model, OPSET)
+    _lower_group_norm(model)
     _lower_conv_transpose(model)
     _lower_max_pool(model)
     # Replaced operator intermediates may have stale inferred dimensions.
@@ -154,15 +154,13 @@ def _group_norm_nodes(
     return nodes.nodes
 
 
-def _lower_group_norm(model: onnx.ModelProto, opset: int) -> None:
+def _lower_group_norm(model: onnx.ModelProto) -> None:
     """Use centered, axiswise FP32 statistics with unchanged affine parameters.
 
     The standard GroupNormalization/InstanceNormalization CPU kernels can lose
     accuracy on long spatial reductions. Native and browser paths use these
     same standard ONNX operations. No training framework is needed at runtime.
     """
-    if opset < 21:
-        raise ValueError("GroupNormalization lowering requires per-channel affine opset 21+")
     types = {
         value.name: value.type.tensor_type
         for value in [*model.graph.input, *model.graph.value_info]
