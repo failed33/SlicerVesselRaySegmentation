@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-from model_o_inference.constants import INPUT_NAMES
 from ray_patch_inference.shader_contract import config_record, output_specs
 from ray_patch_inference.shaders import patch_shader
 
@@ -30,7 +29,15 @@ def test_packed_records_and_final_onnx_tensor_types():
         4096,
     ]
     specs = output_specs(65)
-    assert tuple(s.name for s in specs) == INPUT_NAMES
+    assert tuple(s.name for s in specs) == (
+        "ray_features",
+        "ray_mask",
+        "origin_zyx_norm",
+        "direction_zyx_norm",
+        "voxel_indices",
+        "ray_hu",
+        "ct_patch",
+    )
     assert specs[0].shape == (65, 120, 2)
     assert specs[1].dtype == np.dtype(bool) and specs[1].nbytes == 65 * 120
     assert specs[4].dtype == np.dtype(np.int64) and specs[4].nbytes == 65 * 120 * 8

@@ -16,13 +16,16 @@ from ray_patch_inference.shader_contract import output_specs
 
 
 def model():
-    types = {"float32": TensorProto.FLOAT, "bool": TensorProto.BOOL, "int64": TensorProto.INT64}
     inputs = []
     for spec in output_specs(5):
         shape: list[int | str] = list(spec.shape)
         if spec.name != "ct_patch":
             shape[0] = "n_rays"
-        inputs.append(helper.make_tensor_value_info(spec.name, types[str(spec.dtype)], shape))
+        inputs.append(
+            helper.make_tensor_value_info(
+                spec.name, helper.np_dtype_to_tensor_dtype(spec.dtype), shape
+            )
+        )
     graph = helper.make_graph(
         [helper.make_node("Unsqueeze", ["ct_patch", "axes"], ["mask_logits"])],
         "contract",

@@ -9,13 +9,13 @@ import json
 from typing import TYPE_CHECKING
 
 import onnx
-from onnx import TensorProto
-from ray_patch_inference.constants import FEATURE_CHANNELS, PATCH_SIZE
+from onnx import TensorProto, helper
+from ray_patch_inference.constants import FEATURE_CHANNELS
 from ray_patch_inference.graph_preparation import prepare_graph
 from ray_patch_inference.metadata import require_v6_metadata
 from ray_patch_inference.shader_contract import output_specs
 
-from .constants import OUTPUT_NAME
+from .constants import OUTPUT_NAME, OUTPUT_SHAPE
 
 if TYPE_CHECKING:
     from dawn_ort import DawnHost, GpuSession
@@ -37,11 +37,12 @@ def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
     specs = output_specs(n_rays or 1)
     if set(inputs) != {spec.name for spec in specs}:
         raise ValueError("ModelO export does not match the seven required input tensors")
-    types = {"float32": TensorProto.FLOAT, "bool": TensorProto.BOOL, "int64": TensorProto.INT64}
     for spec in specs:
         tensor = inputs[spec.name].type.tensor_type
         dimensions = tensor.shape.dim
-        if tensor.elem_type != types[str(spec.dtype)] or len(dimensions) != len(spec.shape):
+        if tensor.elem_type != helper.np_dtype_to_tensor_dtype(spec.dtype) or len(
+            dimensions
+        ) != len(spec.shape):
             raise ValueError(f"ModelO {spec.name} type/rank does not match the runtime")
         for axis, (actual, expected) in enumerate(zip(dimensions, spec.shape, strict=True)):
             if axis == 0 and spec.name != "ct_patch" and (actual.dim_param or n_rays is None):
@@ -55,13 +56,9 @@ def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
     if len(outputs) != 1 or outputs[0].name != OUTPUT_NAME:
         raise ValueError("ModelO export must return only mask_logits")
     tensor = outputs[0].type.tensor_type
-    if tensor.elem_type != TensorProto.FLOAT or [d.dim_value for d in tensor.shape.dim] != [
-        1,
-        1,
-        PATCH_SIZE,
-        PATCH_SIZE,
-        PATCH_SIZE,
-    ]:
+    if tensor.elem_type != TensorProto.FLOAT or [d.dim_value for d in tensor.shape.dim] != list(
+        OUTPUT_SHAPE
+    ):
         raise ValueError("ModelO mask_logits must be float32 [1,1,48,48,48]")
     metadata = {entry.key: entry.value for entry in model.metadata_props}
     if "feature_channels" not in metadata:

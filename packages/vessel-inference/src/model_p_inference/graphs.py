@@ -58,22 +58,18 @@ class GraphSpec:
     outputs: tuple[TensorSpec, ...]
 
 
-def _tensor_type(dtype: object) -> int:
-    return {"float32": TensorProto.FLOAT, "bool": TensorProto.BOOL, "int64": TensorProto.INT64}[
-        str(dtype)
-    ]
-
-
 def graph_specs(projection_channels: int, hidden: int) -> Mapping[str, GraphSpec]:
     """Return the declared interface of context.onnx, rays.onnx and decoder.onnx."""
     patch = output_specs(1)
     rays = tuple(
-        TensorSpec(spec.name, _tensor_type(spec.dtype), (RAY_AXIS, *spec.shape[1:]))
+        TensorSpec(
+            spec.name, helper.np_dtype_to_tensor_dtype(spec.dtype), (RAY_AXIS, *spec.shape[1:])
+        )
         for spec in patch
         if spec.name != "ct_patch"
     )
     (ct_patch,) = (
-        TensorSpec(spec.name, _tensor_type(spec.dtype), spec.shape)
+        TensorSpec(spec.name, helper.np_dtype_to_tensor_dtype(spec.dtype), spec.shape)
         for spec in patch
         if spec.name == "ct_patch"
     )
