@@ -39,7 +39,6 @@ def test_automatic_centerlines() -> dict:
     from VesselRaySegmentationLib import VesselRaySegmentationLogic
     from VesselRaySegmentationLib.monai.contracts import ConnectionSettings
     from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult
-    from VesselRaySegmentationLib.scene import capture_volume
     from VesselRaySegmentationLib.vessels.centerlines import collect_polylines
 
     if slicer.app.moduleManager().module("ExtractCenterline") is None:
@@ -52,11 +51,11 @@ def test_automatic_centerlines() -> dict:
     mask = (((x - 24) ** 2 + (y - 24) ** 2 <= 9) & (z >= 8) & (z <= 40)).astype(np.uint8)
     volume = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "Tube fixture")
     slicer.util.updateVolumeFromArray(volume, mask)
-    snapshot = capture_volume(volume)
+    snapshot = VesselRaySegmentationLogic().capture(volume)
     request = InferenceRequest(snapshot, ConnectionSettings(), "fixture", {}, "image")
     segmentation = VesselRaySegmentationLogic.import_result(InferenceResult(mask, request, {}))
     segment_id = segmentation.GetSegmentation().GetNthSegmentID(0)
-    curve, summary = VesselRaySegmentationLogic.extract_centerlines(segmentation, segment_id)
+    curve, extraction = VesselRaySegmentationLogic.extract_centerlines(segmentation, segment_id)
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
     lines = collect_polylines(hierarchy.GetItemByDataNode(curve), np.eye(4))
     from VesselRaySegmentationLib.vessels.centerlines import _markup_nodes
@@ -66,14 +65,16 @@ def test_automatic_centerlines() -> dict:
         if branch_lines != lines:
             raise AssertionError("Selecting a branch must submit the complete centerline group")
     coverage = float(np.ptp(np.concatenate([np.asarray(line)[:, 0] for line in lines])))
-    if coverage < 25 or summary["failed_components"]:
-        raise AssertionError(f"VMTK did not cover the straight tube: {coverage} mm, {summary}")
+    if coverage < 25 or extraction.failed_components:
+        raise AssertionError(
+            f"VMTK did not cover the straight tube: {coverage} mm, {extraction.components}"
+        )
     hierarchy.RemoveItem(hierarchy.GetItemByDataNode(curve))
     slicer.mrmlScene.RemoveNode(segmentation)
     return {
         "status": "passed",
         "coverage_mm": coverage,
-        "curve_count": summary["curve_count"],
+        "curve_count": extraction.curve_count,
         "method": "VMTK approximate network",
     }
 

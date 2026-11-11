@@ -9,8 +9,7 @@ import qt
 import slicer
 import vtk
 from SegmentEditorEffects import AbstractScriptedSegmentEditorEffect
-from VesselRaySegmentationLib.scene import ISLANDS_EFFECT
-from VesselRaySegmentationLib.vessels.islands import Islands, find_islands
+from VesselRaySegmentationLib.vessels.islands import ISLANDS_EFFECT, Islands, find_islands
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
 SLIDER_STEPS = 1000

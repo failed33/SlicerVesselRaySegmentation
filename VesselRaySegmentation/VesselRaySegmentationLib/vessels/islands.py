@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+ISLANDS_EFFECT = "Vessel islands"  # Segment Editor selects effects by name
+
 
 @dataclass(frozen=True)
 class Islands:

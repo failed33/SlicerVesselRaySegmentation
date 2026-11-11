@@ -605,7 +605,7 @@ chunks and 8-voxel tile cores. CPU checks prove that the rays graph deposits as
 `deposit` specifies and that the CPU runtime does not depend on ray chunk or tile
 core. On Dawn and CUDA, `predict_model_p_image` must reproduce the CPU runtime's
 merged mask exactly and every patch's logits within `rtol=atol=1e-5`; Metal measured
-at most 1.3e-6. `tests/integration/runtime/test_model_o.py` does the same for ModelO
+at most 4.7e-6 across runs. `tests/integration/runtime/test_model_o.py` does the same for ModelO
 with a synthetic seven-input graph over several capacity groups, within the trained
 model tolerance below; Metal measured at most 9.6e-7. Device doubles in
 `packages/vessel-inference/tests/test_model_p_runtime.py` check chunk order, tile

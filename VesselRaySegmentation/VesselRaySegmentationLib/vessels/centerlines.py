@@ -102,10 +102,19 @@ def collect_polylines(item_id: int, ijk_to_ras: np.ndarray) -> tuple[PolylineZYX
     return tuple(polylines)
 
 
+def _branch_cells(network: Any) -> list[int]:
+    """Cells that form a curve: VMTK network lines with at least two points."""
+    return [
+        cell_id
+        for cell_id in range(network.GetNumberOfCells())
+        if network.GetCell(cell_id).GetNumberOfPoints() >= 2
+    ]
+
+
 def add_network_curves(network: Any, parent_curve: Any) -> None:
     """Add ordered network geometry below an organizational parent curve.
 
-    Each native VMTK cell becomes one Markups curve with the same world points.
+    Each native VMTK branch becomes one Markups curve with the same world points.
     Radius measurements remain in the network; inference consumes only geometry.
     Call on Slicer's UI thread. The caller owns the parent and its existing children.
     Batch processing defers per-node scene events, which dominate the import time.
@@ -117,7 +126,7 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
     markups_logic = slicer.modules.markups.logic()
     slicer.mrmlScene.StartState(slicer.vtkMRMLScene.BatchProcessState)
     try:
-        for cell_id in range(network.GetNumberOfCells()):
+        for cell_id in _branch_cells(network):
             curve = slicer.mrmlScene.AddNewNodeByClass(
                 "vtkMRMLMarkupsCurveNode", f"{parent_curve.GetName()} ({cell_id})"
             )
@@ -133,48 +142,31 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
 
 
 @dataclass(frozen=True)
-class NetworkBranch:
-    """An unbranched VMTK network cell, measured in the surface's physical frame."""
+class ComponentNetwork:
+    """VMTK's outcome for one surface component: its branch count, or why it failed."""
 
-    cell_id: int
-    endpoints: tuple[tuple[float, float, float], tuple[float, float, float]]
-    length_mm: float
-    estimated_volume_mm3: float
-
-
-def measure_network_branches(network: Any) -> tuple[NetworkBranch, ...]:
-    """Measure native lines without tracing paths or joining junctions."""
-    radius = network.GetPointData().GetArray("Radius")
-    branches = []
-    for cell_id in range(network.GetNumberOfCells()):
-        cell = network.GetCell(cell_id)
-        if cell.GetNumberOfPoints() < 2:
-            continue
-        ids = [cell.GetPointId(index) for index in range(cell.GetNumberOfPoints())]
-        points = np.asarray([network.GetPoint(index) for index in ids])
-        radii = np.asarray([radius.GetTuple1(index) for index in ids])
-        distances = np.linalg.norm(np.diff(points, axis=0), axis=1)
-        volume = np.sum(distances * np.pi * (radii[:-1] ** 2 + radii[1:] ** 2) / 2)
-        branches.append(
-            NetworkBranch(
-                cell_id=cell_id,
-                endpoints=(
-                    (float(points[0, 0]), float(points[0, 1]), float(points[0, 2])),
-                    (float(points[-1, 0]), float(points[-1, 1]), float(points[-1, 2])),
-                ),
-                length_mm=float(distances.sum()),
-                estimated_volume_mm3=float(volume),
-            )
-        )
-    return tuple(branches)
+    branches: int
+    error: str | None
 
 
 @dataclass(frozen=True)
 class NetworkExtraction:
-    """Complete native network geometry and per-component extraction accounting."""
+    """All components' branches in one network, in the segmentation's physical frame."""
 
     network: Any
-    summary: dict[str, Any]
+    components: tuple[ComponentNetwork, ...]
+
+    @property
+    def curve_count(self) -> int:
+        return sum(component.branches for component in self.components)
+
+    @property
+    def empty_components(self) -> int:
+        return sum(not c.branches and c.error is None for c in self.components)
+
+    @property
+    def failed_components(self) -> int:
+        return sum(component.error is not None for component in self.components)
 
 
 _OFFSETS = np.array([offset for offset in itertools.product((-1, 0, 1), repeat=3) if any(offset)])
@@ -253,7 +245,7 @@ def _contact_paths(
         yield path, int(start), int(end)
 
 
-def _bridged_surface(segmentation: Any, segment_id: str) -> tuple[Any, int]:
+def _bridged_surface(segmentation: Any, segment_id: str) -> Any:
     """Closed surface of the bridged segment, converted with the segmentation's own parameters.
 
     Matches ``ExtractCenterlineLogic.polyDataFromNode`` except for the bridge voxels; the
@@ -280,10 +272,10 @@ def _bridged_surface(segmentation: Any, segment_id: str) -> tuple[Any, int]:
     converter.CreateRepresentation(closed)
     surface = vtk.vtkPolyData()
     surface.DeepCopy(segment.GetRepresentation(closed))
-    return surface, int(np.count_nonzero(bridged & ~voxels))
+    return surface
 
 
-def _surface_components(surface: Any) -> Any:
+def _surface_components(surface: Any) -> Iterator[Any]:
     import vtk
 
     regions = vtk.vtkPolyDataConnectivityFilter()
@@ -296,28 +288,18 @@ def _surface_components(surface: Any) -> Any:
         component.SetExtractionModeToSpecifiedRegions()
         component.AddSpecifiedRegion(index)
         component.Update()
-        yield index, component.GetOutput()
+        yield component.GetOutput()
 
 
-def _extract_component(logic: Any, surface: Any, index: int) -> tuple[Any, dict[str, Any]]:
+def _extract_component(logic: Any, surface: Any) -> tuple[Any, ComponentNetwork]:
     import vtk
 
     prepared = logic.preprocess(surface, surface.GetNumberOfPoints(), 4.0, False)
-    volume = vtk.vtkMassProperties()
-    volume.SetInputData(prepared)
-    volume.Update()
-    details: dict[str, Any] = {
-        "component": index,
-        "surface_volume_mm3": volume.GetVolume(),
-    }
     try:
         network = logic.extractNetwork(prepared, None)
     except ValueError as error:
-        details["error"] = str(error)
-        network = vtk.vtkPolyData()
-    branches = measure_network_branches(network)
-    details.update(branches=len(branches), length_mm=sum(b.length_mm for b in branches))
-    return network, details
+        return vtk.vtkPolyData(), ComponentNetwork(0, str(error))
+    return network, ComponentNetwork(len(_branch_cells(network)), None)
 
 
 def extract_networks(segmentation: Any, segment_id: str) -> NetworkExtraction:
@@ -333,34 +315,14 @@ def extract_networks(segmentation: Any, segment_id: str) -> NetworkExtraction:
     from ExtractCenterline import ExtractCenterlineLogic
 
     logic = ExtractCenterlineLogic()
-    surface, bridged_voxels = _bridged_surface(segmentation, segment_id)
     append = vtk.vtkAppendPolyData()
     components = []
-    for index, component in _surface_components(surface):
-        network, details = _extract_component(logic, component, index)
-        components.append(details)
-        if network.GetNumberOfCells():
+    for surface in _surface_components(_bridged_surface(segmentation, segment_id)):
+        network, component = _extract_component(logic, surface)
+        components.append(component)
+        if component.branches:
             append.AddInputData(network)
     append.Update()
     network = vtk.vtkPolyData()
     network.DeepCopy(append.GetOutput())
-    branches = measure_network_branches(network)
-    represented = [component for component in components if component["branches"]]
-    total_volume = sum(component["surface_volume_mm3"] for component in components)
-    represented_volume = sum(component["surface_volume_mm3"] for component in represented)
-    summary = {
-        "method": "native approximate VMTK network, every selected surface component",
-        "bridged_voxels": bridged_voxels,
-        "surface_components": len(components),
-        "represented_components": len(represented),
-        "empty_components": sum(not c["branches"] and "error" not in c for c in components),
-        "failed_components": sum("error" in c for c in components),
-        "curve_count": len(branches),
-        "total_length_mm": sum(branch.length_mm for branch in branches),
-        "bounds_ras": list(network.GetBounds()),
-        "represented_surface_volume_fraction": (
-            represented_volume / total_volume if total_volume else 0.0
-        ),
-        "components": components,
-    }
-    return NetworkExtraction(network, summary)
+    return NetworkExtraction(network, tuple(components))

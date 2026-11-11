@@ -74,6 +74,7 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
 
     def onSceneStartClose(self, _caller, _event) -> None:
         self.setParameterNode(None)
+        self.workflow.scene_closing()
 
     def onSceneEndClose(self, _caller, _event) -> None:
         if self.parent.isEntered:
@@ -125,14 +126,12 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
             ]
         ) * [0.5, 1.0, 2.0]
         matrix[:3, 3] = [10.0, -20.0, 30.0]
-        from VesselRaySegmentationLib.scene import capture_volume
-
         volume = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "CT fixture")
         slicer.util.updateVolumeFromArray(volume, array)
         geometry = vtk.vtkMatrix4x4()
         slicer.util.updateVTKMatrixFromArray(geometry, matrix)
         volume.SetIJKToRASMatrix(geometry)
-        snapshot = capture_volume(volume)
+        snapshot = VesselRaySegmentationLogic().capture(volume)
         request = InferenceRequest(snapshot, ConnectionSettings(), "arg_fixture", {}, "image")
         mask = np.zeros(array.shape, dtype=np.uint8)
         mask[1:4, 1:4, 1:4] = 1
@@ -168,9 +167,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(len(find_islands(corner).sizes), 2, "corner contacts form one island")
         if sys.platform == "emscripten":
             return  # SlicerWeb cannot load scripted effects; it opens native Islands
-        from VesselRaySegmentationLib.scene import open_segment_editor
-
-        open_segment_editor(cleaned, reference, cleaned_id)
+        WorkflowPanel.open_segment_editor(cleaned, reference, cleaned_id)
         editor = slicer.modules.segmenteditor.widgetRepresentation().self().editor
         effect = editor.activeEffect()
         self.assertEqual(effect.name, "Vessel islands")
@@ -194,7 +191,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
-        from VesselRaySegmentationLib.scene import capture_volume, source_is_unchanged
+        from VesselRaySegmentationLib.logic import source_is_unchanged
 
         _prediction, result = self._prediction()
         snapshot = VolumeSnapshot.capture(
@@ -215,7 +212,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
                 result.request.snapshot.read_mask(path)
         volume = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "Editable CT")
         slicer.util.updateVolumeFromArray(volume, np.zeros((3, 4, 5), np.int16))
-        captured = capture_volume(volume)
+        captured = VesselRaySegmentationLogic().capture(volume)
         self.assertTrue(source_is_unchanged(captured))
         slicer.util.arrayFromVolume(volume)[0, 0, 0] = 1
         self.assertFalse(source_is_unchanged(captured))
@@ -314,11 +311,9 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
     def test_editor_uses_selected_segment(self) -> None:
         import sys
 
-        from VesselRaySegmentationLib.scene import open_segment_editor
-
         segmentation, _result = self._prediction()
         selected = segmentation.GetSegmentation().AddEmptySegment("edited", "Selected vessel")
-        open_segment_editor(segmentation, None, selected)
+        WorkflowPanel.open_segment_editor(segmentation, None, selected)
         if sys.platform == "emscripten":
             from slicerweb import segment_editor
 

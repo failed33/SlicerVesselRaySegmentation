@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
 
-from .contracts import ConnectionSettings, InferenceResponse, MonaiClientError
+from .contracts import ConnectionSettings, InferenceResponse, ModelDescriptor, MonaiClientError
 
 GEOMETRY_ATOL = 1e-6
 ORIGIN_ATOL = 1e-4  # NIfTI stores its physical origin as float32.
@@ -71,6 +74,14 @@ class VolumeSnapshot:
         copied = np.array(array, copy=True, order="C")
         copied.flags.writeable = False
         return cls(copied, geometry, *source)
+
+    @contextmanager
+    def image_file(self) -> Iterator[Path]:
+        """Write the snapshot to a temporary NRRD file that exists inside the context."""
+        with TemporaryDirectory(prefix="vessel-upload-") as temporary:
+            path = Path(temporary) / "ct.nrrd"
+            self.write_image(path)
+            yield path
 
     def write_image(self, path: Path) -> None:
         if sys.platform != "emscripten":
@@ -174,6 +185,13 @@ class InferenceRequest:
     input_profile: str
     output_name: str = "Segmentation"
 
+    def select_model(self, models: dict[str, ModelDescriptor]) -> ModelDescriptor:
+        """Return the advertised model, refusing it when its input requirements changed."""
+        model = models.get(self.model)
+        if model is None or model.input_profile != self.input_profile:
+            raise MonaiClientError("Model input requirements changed; refresh models.")
+        return model
+
 
 @dataclass(frozen=True)
 class InferenceResult:
@@ -194,29 +212,26 @@ class InferenceResult:
                 key: self.metadata[key] for key in _PROVENANCE_FIELDS if key in self.metadata
             },
         }
-        token = self.request.connection.bearer_token
-        if token:
-            values = _redact_strings(values, token)
-        return json.dumps(values, allow_nan=False)
+        return json.dumps(_redact_strings(values, self.request.connection), allow_nan=False)
 
 
-def read_result(
-    request: InferenceRequest, response: InferenceResponse, directory: Path
-) -> InferenceResult:
+def read_result(request: InferenceRequest, response: InferenceResponse) -> InferenceResult:
+    """Read the returned labels, accepting them only on the submitted CT grid."""
     suffix = next((value for value in IMAGE_SUFFIXES if response.filename.endswith(value)), None)
     if suffix is None:
         raise MonaiClientError("The server returned an unsupported segmentation image format.")
-    output_path = directory / f"result{suffix}"
-    output_path.write_bytes(response.image)
-    mask = request.snapshot.read_mask(output_path)
+    with TemporaryDirectory(prefix="vessel-result-") as temporary:
+        path = Path(temporary) / f"result{suffix}"
+        path.write_bytes(response.image)
+        mask = request.snapshot.read_mask(path)
     return InferenceResult(mask, request, response.metadata)
 
 
-def _redact_strings(value: Any, token: str) -> Any:
+def _redact_strings(value: Any, connection: ConnectionSettings) -> Any:
     if isinstance(value, str):
-        return value.replace(token, "[redacted]")
+        return connection.redact(value)
     if isinstance(value, dict):
-        return {key: _redact_strings(item, token) for key, item in value.items()}
+        return {key: _redact_strings(item, connection) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_redact_strings(item, token) for item in value]
+        return [_redact_strings(item, connection) for item in value]
     return value

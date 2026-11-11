@@ -1,28 +1,28 @@
-"""Native MONAI Label routes with HTTPX uploads and standard MIME response parsing."""
+"""Desktop HTTPX transport for the native Label exchanges defined in ``contracts``.
+
+HTTPX is imported lazily: ``tasks.TaskController.discover`` installs it on first use.
+"""
 
 from __future__ import annotations
 
-import json
 import ssl
 import threading
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote, urlencode
 
+from . import contracts as wire
 from .contracts import (
     ConnectionSettings,
     InferenceResponse,
     ModelDescriptor,
     MonaiClientError,
-    SessionInput,
-    Upload,
-    decode_info,
-    decode_result,
-    decode_session,
+    WireRequest,
+    WireResponse,
 )
 from .progress import (
     InferenceCancelled,
@@ -31,52 +31,38 @@ from .progress import (
     RequestPhase,
     RequestProgress,
     ignore_progress,
-    upload_chunks,
 )
 
 if TYPE_CHECKING:
     import httpx
 
-
-def _upload_files(upload: Upload, resources: ExitStack) -> dict[str, Any]:
-    files: dict[str, Any] = {}
-    if upload.parameters is not None:
-        files["params"] = (None, upload.parameter_json(), "application/json")
-    if upload.path is not None:
-        stream = resources.enter_context(upload.path.open("rb"))
-        files[upload.file_field] = (upload.filename, stream, "application/octet-stream")
-    return files
+UPLOAD_REPORT_INTERVAL_SECONDS = 0.25
+PROGRESS_RECONNECT_SECONDS = 1.0
 
 
-def _image_query(image: Path | SessionInput) -> dict[str, str]:
-    return {"session_id": image.session_id} if isinstance(image, SessionInput) else {}
+def fetch_models(connection: ConnectionSettings) -> dict[str, ModelDescriptor]:
+    with MonaiClient(connection) as client:
+        return client.models()
 
 
 class MonaiClient:
-    """Use native Label discovery, image sessions and inference routes."""
+    """One HTTPX connection pool shared by a request's exchanges and progress events."""
 
     def __init__(
         self, connection: ConnectionSettings, report: ReportProgress = ignore_progress
     ) -> None:
-        self.connection = connection
-        self.report = report
-        self._transport: httpx.Client | None = None
-
-    def _create_transport(self) -> httpx.Client:
         import httpx
 
-        headers = {}
-        if self.connection.bearer_token:
-            headers["Authorization"] = f"Bearer {self.connection.bearer_token}"
-        return httpx.Client(
-            headers=headers,
-            timeout=self.connection.timeout_seconds,
+        self.connection = connection
+        self.report = report
+        self._http = httpx.Client(
+            headers=connection.authorization(),
+            timeout=connection.timeout_seconds,
             follow_redirects=False,
             verify=ssl.create_default_context(),
         )
 
     def __enter__(self) -> MonaiClient:
-        self._transport = self._create_transport()
         return self
 
     def __exit__(
@@ -85,63 +71,28 @@ class MonaiClient:
         _error: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        if self._transport is not None:
-            self._transport.close()
-            self._transport = None
+        self._http.close()
 
-    def _open(
-        self,
-        path: str,
-        method: str = "GET",
-        upload: Upload | None = None,
-        *,
-        headers: dict[str, str] | None = None,
-        on_response: Callable[[], None] = lambda: None,
-        expected_status: int | None = None,
-    ) -> tuple[str, bytes]:
-        # Browser imports the route types but never loads a socket-based client.
+    def send(
+        self, request: WireRequest, on_response: Callable[[], None] = lambda: None
+    ) -> WireResponse:
+        """Exchange one request; ``on_response`` runs as soon as the status arrives."""
         import httpx
 
         try:
             with ExitStack() as resources:
-                transport = self._transport or resources.enter_context(self._create_transport())
-                files = _upload_files(upload, resources) if upload is not None else None
-                request = transport.build_request(
-                    method,
-                    self.connection.endpoint.rstrip("/") + path,
-                    files=files,
-                    headers=headers,
-                )
-                if upload is not None and upload.path is not None:
-                    assert isinstance(request.stream, httpx.SyncByteStream)
-                    request = transport.build_request(
-                        method,
-                        request.url,
-                        headers=request.headers,
-                        content=upload_chunks(
-                            request.stream,
-                            int(request.headers.get("Content-Length", 0)),
-                            self.report,
-                        ),
-                    )
-                response = transport.send(request, stream=True)
+                response = self._http.send(self._encode(request, resources), stream=True)
                 resources.callback(response.close)
                 on_response()
-                if response.status_code >= 300:
-                    message = _http_error_message(response.status_code, response.read()[:8192])
-                    token = self.connection.bearer_token
-                    raise MonaiClientError(
-                        message.replace(token, "[redacted]") if token else message,
-                        status_code=response.status_code,
-                    )
-                if expected_status is not None and response.status_code != expected_status:
-                    raise MonaiClientError(
-                        f"The server returned HTTP {response.status_code} instead of {expected_status}.",
-                        status_code=response.status_code,
-                    )
-                if upload is not None:
+                status = response.status_code
+                if status >= 300 and status not in request.tolerated:
+                    failure = WireResponse(status, "", response.read())
+                    raise wire.http_error(failure, self.connection)
+                if request.has_body and status < 300:
                     self.report(RequestProgress(RequestPhase.RECEIVING))
-                return response.headers.get("Content-Type", ""), response.read()
+                return WireResponse(
+                    status, response.headers.get("Content-Type", ""), response.read()
+                )
         except httpx.TimeoutException as error:
             raise MonaiClientError(
                 "The server request timed out; its outcome is unknown."
@@ -153,193 +104,220 @@ class MonaiClient:
         except OSError as error:
             raise MonaiClientError("Could not connect to the server: " + str(error)) from error
 
-    def info(self) -> dict[str, Any]:
-        _content_type, body = self._open("/info/")
-        return decode_info(body)
+    def _encode(self, request: WireRequest, resources: ExitStack) -> httpx.Request:
+        """Encode the multipart form with HTTPX and stream an upload while reporting it."""
+        import httpx
+
+        files: dict[str, Any] = {}
+        if request.params is not None:
+            files["params"] = (None, request.params_json, "application/json")
+        if request.upload is not None:
+            stream = resources.enter_context(request.upload.open("rb"))
+            files["files"] = (request.upload_filename, stream, "application/octet-stream")
+        encoded = self._http.build_request(
+            request.method,
+            self.connection.url(request.path),
+            files=files or None,
+            headers=request.headers,
+        )
+        if request.upload is None:
+            return encoded
+        assert isinstance(encoded.stream, httpx.SyncByteStream)
+        total = int(encoded.headers.get("Content-Length", 0))
+        return self._http.build_request(
+            request.method,
+            encoded.url,
+            headers=encoded.headers,
+            content=_report_upload(encoded.stream, total, self.report),
+        )
 
     def models(self) -> dict[str, ModelDescriptor]:
-        """Read native model names and our explicit input-profile convention."""
-        return {
-            name: ModelDescriptor.from_info(name, values)
-            for name, values in self.info()["models"].items()
-        }
+        return wire.decode_models(self.send(wire.INFO))
 
     def create_session(self, path: Path) -> str:
-        _response_type, response = self._open(
-            "/session/", "PUT", Upload(path=path, file_field="files")
-        )
-        session_id = decode_session(response)
+        session_id = wire.decode_session(self.send(wire.create_session(path)))
         self.report(RequestProgress(RequestPhase.SESSION_READY))
         return session_id
 
     def session_exists(self, session_id: str) -> bool:
-        try:
-            self._open(f"/session/{quote(session_id, safe='')}?update_ts=true")
-        except MonaiClientError as error:
-            if error.status_code == 404:
-                return False
-            raise
-        return True
+        return wire.session_found(self.send(wire.touch_session(session_id)))
 
     def delete_session(self, session_id: str) -> None:
-        try:
-            self._open(f"/session/{quote(session_id, safe='')}", "DELETE")
-        except MonaiClientError as error:
-            if error.status_code != 404:
-                raise
+        self.send(wire.delete_session(session_id))
 
     def infer(
         self,
-        path: Path | SessionInput,
-        model: str,
+        session_id: str,
+        model: ModelDescriptor,
         parameters: dict[str, Any],
-        *,
-        control: InferenceControl | None = None,
-        progress: bool = False,
-        cancellable: bool = False,
+        control: InferenceControl,
     ) -> InferenceResponse:
-        query = {"output": "all"}
-        query.update(_image_query(path))
-        route = f"/infer/{quote(model, safe='')}"
-        route += "?" + urlencode(query)
-        upload = Upload(None if isinstance(path, SessionInput) else path, parameters)
-        control = control or InferenceControl()
-        headers = {"X-Inference-Request-ID": control.request_id} if progress or cancellable else {}
-        control.cancellable = cancellable
-        submitted, active = False, True
-        cancel_future: Future[None] | None = None
-        lock = threading.Lock()
+        """Run one inference on an uploaded image.
+
+        Once the request is submitted, a cancellation raises ``InferenceCancelled`` only after
+        the server confirmed it, and ``MonaiClientError`` when it could not be confirmed.
+        """
+        request = wire.infer(model, session_id, parameters, control.request_id)
+        lock, completed = threading.Lock(), threading.Event()
+        active, submitted = True, False
+        cancellation: Future[None] | None = None
         with ThreadPoolExecutor(max_workers=1) as pool:
 
             def cancel() -> None:
-                nonlocal cancel_future
+                nonlocal cancellation
                 with lock:
-                    if active and cancel_future is None:
-                        cancel_future = pool.submit(self.cancel_inference, control)
+                    if active and cancellation is None:
+                        cancellation = pool.submit(self._cancel, control.request_id, completed)
 
             try:
-                with self._progress_stream(control, progress or cancellable) as stop_progress:
+                with self._progress_events(control, model.tracked) as stop_progress:
                     control.check_cancelled()
-                    control.on_cancel = cancel if cancellable else lambda: None
+                    if model.cancellable:
+                        control.on_cancel = cancel
                     control.check_cancelled()
                     submitted = True
-                    self.report(RequestProgress(RequestPhase.WAITING, cancellable=cancellable))
-                    response_type, response_body = self._open(
-                        route, "POST", upload, headers=headers, on_response=stop_progress
+                    self.report(
+                        RequestProgress(RequestPhase.WAITING, cancellable=model.cancellable)
                     )
-                    control.completed = True
+                    response = self.send(request, on_response=stop_progress)
+                    completed.set()
                     self.report(RequestProgress(RequestPhase.READING))
-                    return decode_result(response_type, response_body)
+                    return wire.decode_result(response)
             finally:
                 with lock:
                     active = False
-                    control.on_cancel = lambda: None
-                if cancel_future is not None:
+                    control.release()
+                if cancellation is not None and submitted:
                     try:
-                        cancel_future.result()
+                        cancellation.result()
                     except Exception as error:
-                        if submitted:
-                            raise MonaiClientError(
-                                "Cancellation could not be confirmed; result discarded."
-                            ) from error
-                    if submitted:
-                        raise InferenceCancelled("Inference cancelled.")
+                        raise MonaiClientError(
+                            "Cancellation could not be confirmed; result discarded."
+                        ) from error
+                    raise InferenceCancelled("Inference cancelled.")
 
-    def cancel_inference(self, control: InferenceControl) -> None:
-        try:
-            self._open(f"/infer/requests/{control.request_id}", "DELETE", expected_status=202)
-        except MonaiClientError as error:
-            if error.status_code != 404 or not control.completed:
-                raise
+    def _cancel(self, request_id: str, completed: threading.Event) -> None:
+        response = self.send(wire.cancel_inference(request_id))
+        wire.confirm_cancelled(response, completed.is_set())
 
     @contextmanager
-    def _progress_stream(
+    def _progress_events(
         self, control: InferenceControl, enabled: bool
     ) -> Iterator[Callable[[], None]]:
-        """Keep optional SSE on the same HTTPX client as the native inference request."""
+        """Report the request's patch counts until closed; yield the close action.
+
+        Yields once the stream connected or failed, so no early count is missed. Cancelling
+        or discarding meanwhile closes it.
+        """
         if not enabled:
             yield lambda: None
             return
+        events = _ProgressEvents(
+            self._http,
+            self.connection.url(wire.progress_events(control.request_id)),
+            min(wire.PROGRESS_CONNECT_TIMEOUT_SECONDS, self.connection.timeout_seconds),
+            self.report,
+        )
+        control.on_cancel = control.on_discard = events.close
+        if control.cancel_requested.is_set():
+            events.close()
+        events.start()
+        try:
+            yield events.close
+        finally:
+            events.close()
+            events.join()
+
+
+class _ProgressEvents:
+    """Server-sent patch counts of one tracked request, read on a daemon thread.
+
+    The native response stays authoritative: dropped connections reconnect, while HTTP
+    errors or malformed events only end the reports. No report follows ``close``.
+    """
+
+    def __init__(
+        self, http: httpx.Client, url: str, timeout: float, report: ReportProgress
+    ) -> None:
+        self._http, self._url, self._timeout, self._report = http, url, timeout, report
+        self._stop, self._ready = threading.Event(), threading.Event()
+        self._lock = threading.Lock()
+        self._response: httpx.Response | None = None
+        self._thread = threading.Thread(target=self._run, name="monai-progress", daemon=True)
+
+    def start(self) -> None:
+        """Start reading and wait until the stream connected, failed or was closed."""
+        self._thread.start()
+        self._ready.wait()
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop.set()
+        self._ready.set()
+        response = self._response
+        if response is not None:
+            response.close()
+
+    def join(self) -> None:
+        self._thread.join(timeout=1)
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set() and self._receive():
+                if self._stop.wait(PROGRESS_RECONNECT_SECONDS):
+                    return
+        finally:
+            self._ready.set()
+
+    def _receive(self) -> bool:
+        """Read one connection; return whether to reconnect."""
         import httpx
         from httpx_sse import SSEError, connect_sse
 
-        stop, ready = threading.Event(), threading.Event()
-        progress_lock = threading.RLock()
-        response: httpx.Response | None = None
-
-        def receive() -> None:
-            nonlocal response
-            try:
-                with ExitStack() as resources:
-                    transport = self._transport or resources.enter_context(self._create_transport())
-                    while not stop.is_set():
-                        try:
-                            url = (
-                                self.connection.endpoint.rstrip("/")
-                                + f"/infer/requests/{control.request_id}/events"
-                            )
-                            with connect_sse(
-                                transport,
-                                "GET",
-                                url,
-                                timeout=min(30.0, self.connection.timeout_seconds),
-                            ) as source:
-                                response = source.response
-                                if stop.is_set() or response.status_code >= 300:
-                                    return
-                                ready.set()
-                                for event in source.iter_sse():
-                                    with progress_lock:
-                                        if stop.is_set():
-                                            return
-                                        if event.event == "message" and event.data:
-                                            self.report(RequestProgress.from_counts(event.json()))
-                        except (httpx.RequestError, OSError):
-                            pass  # The final native response remains authoritative.
-                        except (SSEError, ValueError, TypeError):
-                            return
-                        finally:
-                            response = None
-                            ready.set()
-                        if stop.wait(1):
-                            return
-            finally:
-                ready.set()
-
-        def close() -> None:
-            with progress_lock:
-                stop.set()
-            ready.set()
-            active = response
-            if active is not None:
-                active.close()
-
-        control.stop_progress = close
-        control.on_cancel = close
-        if control.cancel_requested.is_set():
-            close()
-        thread = threading.Thread(target=receive, name="monai-progress", daemon=True)
-        thread.start()
-        ready.wait()
         try:
-            yield close
+            with connect_sse(self._http, "GET", self._url, timeout=self._timeout) as source:
+                self._response = source.response
+                if self._stop.is_set() or source.response.status_code >= 300:
+                    return False
+                self._ready.set()
+                for event in source.iter_sse():
+                    if event.event == "message" and event.data:
+                        if not self._publish(RequestProgress.from_counts(event.json())):
+                            return False
+        except (httpx.RequestError, OSError):
+            return True
+        except (SSEError, ValueError, TypeError):
+            return False
         finally:
-            close()
-            thread.join(timeout=1)
-            control.stop_progress = lambda: None
+            self._response = None
+            self._ready.set()
+        return True
+
+    def _publish(self, update: RequestProgress) -> bool:
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            self._report(update)
+            return True
 
 
-def _http_error_message(status: int, body: bytes) -> str:
-    detail = ""
-    try:
-        payload = json.loads(body)
-        detail = str(payload.get("detail", "")) if isinstance(payload, dict) else ""
-    except (OSError, ValueError):
-        pass
-    if status == 404:
-        prefix = "The model is unavailable on the server (HTTP 404)"
-    elif status in {401, 403}:
-        prefix = f"The server rejected access (HTTP {status})"
-    else:
-        prefix = f"The server could not run the model (HTTP {status})"
-    return f"{prefix}: {detail}" if detail else prefix
+def _report_upload(chunks: Iterable[bytes], total: int, report: ReportProgress) -> Iterator[bytes]:
+    """Observe HTTPX's encoded body using its documented content-generator pattern."""
+    started = updated = time.monotonic()
+    completed = 0
+    report(RequestProgress(RequestPhase.UPLOADING, total_bytes=total))
+    for chunk in chunks:
+        yield chunk
+        completed += len(chunk)
+        now = time.monotonic()
+        if now - updated >= UPLOAD_REPORT_INTERVAL_SECONDS or completed == total:
+            report(
+                RequestProgress(
+                    RequestPhase.UPLOADING,
+                    completed_bytes=completed,
+                    total_bytes=total,
+                    bytes_per_second=completed / max(now - started, 0.001),
+                )
+            )
+            updated = now
+    report(RequestProgress(RequestPhase.WAITING))

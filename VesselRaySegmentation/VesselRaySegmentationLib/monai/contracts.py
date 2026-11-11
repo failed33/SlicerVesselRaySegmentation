@@ -1,15 +1,22 @@
-"""Shared MONAI Label data and wire formats, independent of transport and UI."""
+"""Native MONAI Label exchanges as transport-independent requests and response decoders.
+
+Desktop and browser transports only send a ``WireRequest`` and return its ``WireResponse``;
+routes, status semantics and error messages are defined here once.
+"""
 
 from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlencode, urlsplit
+
+CLEANUP_TIMEOUT_SECONDS = 5.0
+PROGRESS_CONNECT_TIMEOUT_SECONDS = 30.0
 
 
 class MonaiClientError(RuntimeError):
@@ -18,13 +25,6 @@ class MonaiClientError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
-
-
-@dataclass(frozen=True)
-class InferenceResponse:
-    image: bytes = field(repr=False)
-    filename: str
-    metadata: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,19 @@ class ConnectionSettings:
         if "\r" in self.bearer_token or "\n" in self.bearer_token:
             raise ValueError("The access token must be a single line.")
 
+    def for_cleanup(self) -> ConnectionSettings:
+        """Bound best-effort deletes; native session expiry covers a missed one."""
+        return replace(self, timeout_seconds=min(CLEANUP_TIMEOUT_SECONDS, self.timeout_seconds))
+
+    def url(self, path: str) -> str:
+        return self.endpoint.rstrip("/") + path
+
+    def authorization(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.bearer_token}"} if self.bearer_token else {}
+
+    def redact(self, text: str) -> str:
+        return text.replace(self.bearer_token, "[redacted]") if self.bearer_token else text
+
 
 @dataclass(frozen=True)
 class ModelDescriptor:
@@ -56,6 +69,11 @@ class ModelDescriptor:
     input_profile: str | None
     progress: bool = False
     cancellable: bool = False
+
+    @property
+    def tracked(self) -> bool:
+        """Whether requests carry an ID for progress events and cancellation."""
+        return self.progress or self.cancellable
 
     @classmethod
     def from_info(cls, name: str, values: Any) -> ModelDescriptor:
@@ -84,34 +102,156 @@ class ModelDescriptor:
 
 
 @dataclass(frozen=True)
-class SessionInput:
-    session_id: str
+class WireRequest:
+    """One native Label request; a transport encodes the form fields it names.
 
-    def __post_init__(self) -> None:
-        if not self.session_id:
-            raise ValueError("Provide a nonempty session_id")
+    ``params`` becomes the JSON ``params`` field and ``upload`` the CT file in the ``files``
+    field. ``tolerated`` lists error statuses that the request's decoder interprets itself.
+    """
+
+    method: str
+    path: str
+    params: dict[str, Any] | None = None
+    upload: Path | None = None
+    request_id: str | None = None
+    tolerated: frozenset[int] = frozenset()
+
+    @property
+    def has_body(self) -> bool:
+        return self.params is not None or self.upload is not None
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"X-Inference-Request-ID": self.request_id} if self.request_id else {}
+
+    @property
+    def params_json(self) -> str:
+        return json.dumps(self.params, allow_nan=False)
+
+    @property
+    def upload_filename(self) -> str:
+        """Keep the image format suffixes and drop the local, possibly identifying, name."""
+        assert self.upload is not None
+        return "ct" + "".join(self.upload.suffixes)
 
 
 @dataclass(frozen=True)
-class Upload:
-    """Label's upload fields, independent of desktop or browser encoding."""
-
-    path: Path | None = None
-    parameters: dict[str, Any] | None = None
-    file_field: str = "file"
-
-    @property
-    def filename(self) -> str:
-        return "ct" + "".join(self.path.suffixes) if self.path is not None else ""
-
-    def parameter_json(self) -> str:
-        return json.dumps(self.parameters, allow_nan=False)
+class WireResponse:
+    status: int
+    content_type: str
+    body: bytes = field(repr=False)
 
 
-def decode_result(content_type: str, body: bytes) -> InferenceResponse:
+@dataclass(frozen=True)
+class InferenceResponse:
+    image: bytes = field(repr=False)
+    filename: str
+    metadata: dict[str, Any]
+
+
+INFO = WireRequest("GET", "/info/")
+
+
+def create_session(path: Path) -> WireRequest:
+    return WireRequest("PUT", "/session/", upload=path)
+
+
+def touch_session(session_id: str) -> WireRequest:
+    """Look up an uploaded image and extend its native expiry."""
+    return WireRequest(
+        "GET", f"/session/{quote(session_id, safe='')}?update_ts=true", tolerated=frozenset({404})
+    )
+
+
+def delete_session(session_id: str) -> WireRequest:
+    return WireRequest(
+        "DELETE", f"/session/{quote(session_id, safe='')}", tolerated=frozenset({404})
+    )
+
+
+def infer(
+    model: ModelDescriptor, session_id: str, parameters: dict[str, Any], request_id: str
+) -> WireRequest:
+    query = urlencode({"output": "all", "session_id": session_id})
+    return WireRequest(
+        "POST",
+        f"/infer/{quote(model.name, safe='')}?{query}",
+        params=parameters,
+        request_id=request_id if model.tracked else None,
+    )
+
+
+def cancel_inference(request_id: str) -> WireRequest:
+    return WireRequest("DELETE", f"/infer/requests/{request_id}", tolerated=frozenset({404}))
+
+
+def progress_events(request_id: str) -> str:
+    """Path of the server-sent events that report one tracked request's patch counts."""
+    return f"/infer/requests/{request_id}/events"
+
+
+def http_error(response: WireResponse, connection: ConnectionSettings) -> MonaiClientError:
+    """Describe an error status with the server's detail, never echoing the access token."""
+    detail = ""
+    try:
+        payload = json.loads(response.body[:8192])
+        detail = str(payload.get("detail", "")) if isinstance(payload, dict) else ""
+    except ValueError:
+        pass
+    status = response.status
+    if status == 404:
+        prefix = "The model is unavailable on the server (HTTP 404)"
+    elif status in {401, 403}:
+        prefix = f"The server rejected access (HTTP {status})"
+    else:
+        prefix = f"The server could not run the model (HTTP {status})"
+    message = f"{prefix}: {detail}" if detail else prefix
+    return MonaiClientError(connection.redact(message), status_code=status)
+
+
+def decode_models(response: WireResponse) -> dict[str, ModelDescriptor]:
+    """Read native model names and our explicit input-profile convention."""
+    try:
+        info = json.loads(response.body)
+    except ValueError as error:
+        raise MonaiClientError("The server returned an invalid model list.") from error
+    if not isinstance(info, dict) or not isinstance(info.get("models"), dict):
+        raise MonaiClientError("The server returned no model list.")
+    return {
+        name: ModelDescriptor.from_info(name, values) for name, values in info["models"].items()
+    }
+
+
+def decode_session(response: WireResponse) -> str:
+    try:
+        session_id = json.loads(response.body)["session_id"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise MonaiClientError("The server returned invalid session information.") from error
+    if not isinstance(session_id, str) or not session_id:
+        raise MonaiClientError("The server returned invalid session information.")
+    return session_id
+
+
+def session_found(response: WireResponse) -> bool:
+    return response.status != 404
+
+
+def confirm_cancelled(response: WireResponse, completed: bool) -> None:
+    """Accept 202, or 404 once the native response has arrived and the request is gone."""
+    if response.status == 404 and completed:
+        return
+    if response.status != 202:
+        raise MonaiClientError(
+            f"The server returned HTTP {response.status} instead of 202.",
+            status_code=response.status,
+        )
+
+
+def decode_result(response: WireResponse) -> InferenceResponse:
     """Decode the ordinary, non-streaming native Label response using MIME."""
     message = BytesParser(policy=policy.default).parsebytes(
-        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii") + body
+        f"Content-Type: {response.content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii")
+        + response.body
     )
     if not message.is_multipart() or message.defects:
         raise MonaiClientError("The server returned no segmentation.")
@@ -132,23 +272,3 @@ def decode_result(content_type: str, body: bytes) -> InferenceResponse:
     if not isinstance(metadata, dict) or not image or not filename:
         raise MonaiClientError("The server returned an incomplete segmentation.")
     return InferenceResponse(image, Path(filename).name, metadata)
-
-
-def decode_info(body: bytes) -> dict[str, Any]:
-    try:
-        info = json.loads(body)
-    except ValueError as error:
-        raise MonaiClientError("The server returned an invalid model list.") from error
-    if not isinstance(info, dict) or not isinstance(info.get("models"), dict):
-        raise MonaiClientError("The server returned no model list.")
-    return info
-
-
-def decode_session(body: bytes) -> str:
-    try:
-        session_id = json.loads(body)["session_id"]
-    except (ValueError, KeyError, TypeError) as error:
-        raise MonaiClientError("The server returned invalid session information.") from error
-    if not isinstance(session_id, str) or not session_id:
-        raise MonaiClientError("The server returned invalid session information.")
-    return session_id

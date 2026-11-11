@@ -2,7 +2,6 @@ set(MODULE_NAME VesselRaySegmentation)
 set(MODULE_PYTHON_SCRIPTS
     ${MODULE_NAME}.py
     VesselRaySegmentationLib/__init__.py
-    VesselRaySegmentationLib/browser.py
     SegmentEditorVesselIslandsLib/__init__.py
     SegmentEditorVesselIslandsLib/SegmentEditorEffect.py
     VesselRaySegmentationLib/ui/__init__.py
@@ -10,14 +9,13 @@ set(MODULE_PYTHON_SCRIPTS
     VesselRaySegmentationLib/ui/feedback.py
     VesselRaySegmentationLib/logic.py
     VesselRaySegmentationLib/monai/__init__.py
+    VesselRaySegmentationLib/monai/browser.py
     VesselRaySegmentationLib/monai/client.py
     VesselRaySegmentationLib/monai/contracts.py
     VesselRaySegmentationLib/monai/images.py
     VesselRaySegmentationLib/monai/progress.py
     VesselRaySegmentationLib/monai/sessions.py
-    VesselRaySegmentationLib/monai/submission.py
     VesselRaySegmentationLib/parameters.py
-    VesselRaySegmentationLib/scene.py
     VesselRaySegmentationLib/tasks.py
     VesselRaySegmentationLib/vessels/__init__.py
     VesselRaySegmentationLib/vessels/centerlines.py

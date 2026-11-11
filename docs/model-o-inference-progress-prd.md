@@ -19,11 +19,11 @@ No additional worker backend, queue or job service is needed. Segmentation previ
 
 ## Inference call trace
 
-The desktop client uses `run_inference` and `MonaiClient.infer`. SlicerWeb uses `BrowserSession.infer` and `BrowserClient.infer`. Both reach the same native inference route.
+The desktop client uses `VolumeSession.infer` and `MonaiClient.infer`. SlicerWeb uses `BrowserSession.infer` and `BrowserClient.infer`. Both reach the same native inference route.
 
 ```mermaid
 flowchart TB
-    C["TaskController.infer"] --> D["Desktop: run_inference"]
+    C["TaskController.infer"] --> D["VolumeSession.infer"]
     C --> B["BrowserSession.infer"]
     D --> H["Native inference POST"]
     B --> H
@@ -101,7 +101,8 @@ Show "Cancelling" until execution and cleanup finish. Report cancellation failur
 | --- | --- |
 | Controls and feedback | `WorkflowPanel` and `RequestFeedback` |
 | Scene capture, source validation and import | `VesselRaySegmentationLogic` |
-| Request delivery, cancellation and upload-session lifetime | `TaskController` |
+| Request delivery and cancellation | `TaskController` |
+| Upload-session lifetime | `VolumeSession` and `BrowserSession` |
 | Shared request/response data and wire decoding | `monai/contracts.py`; submitted requests and results in `monai/images.py` |
 | Native HTTP and SSE operations | `MonaiClient` and `BrowserClient` |
 | Authenticated registration and response lifetime | FastAPI dependencies and the native route adapter |
@@ -113,7 +114,7 @@ Show "Cancelling" until execution and cleanup finish. Report cancellation failur
 | `monai_service/models/ray_patch.py` | Attach the callback in direct execution. Enable structured progress output for service-launched processes. |
 | `monai_service/adapters/execution.py` | Read progress from the existing subprocess stdout within the executor. Direct execution uses the callback without this bridge. Poll for cancellation while waiting and stop through the current cleanup functions. |
 | `monai_service/application.py` and the API adapter | Own the temporary request context, authenticated SSE subscription and cancellation action. Preserve native result handling. |
-| `monai/client.py` and `browser.py` | Consume SSE concurrently with inference and close the subscription when the request settles. Send cancellation explicitly. |
+| `monai/client.py` and `monai/browser.py` | Consume SSE concurrently with inference and close the subscription when the request settles. Send cancellation explicitly. |
 | `monai/progress.py`, `tasks.py` and `ui/feedback.py` | Add patch counts to typed progress and render them through the existing UI dispatch path. |
 
 Use these libraries for the transport boundaries:

@@ -1,4 +1,4 @@
-"""Run desktop HTTP off the UI thread and browser fetch on its async loop."""
+"""Run server requests off the desktop UI thread, or on SlicerWeb's asyncio loop."""
 
 from __future__ import annotations
 
@@ -8,28 +8,24 @@ import queue
 import sys
 from collections.abc import Callable
 from concurrent.futures import Future
-from typing import TYPE_CHECKING, Any
+from functools import partial
+from pathlib import Path
+from typing import Any
 
-from .monai.client import MonaiClient
+from .monai import browser, client
+from .monai.browser import BrowserSession
 from .monai.contracts import ConnectionSettings, ModelDescriptor, MonaiClientError
 from .monai.images import InferenceRequest, InferenceResult
-from .monai.progress import (
-    InferenceControl,
-    ReportProgress,
-    RequestProgress,
-    ignore_progress,
-)
+from .monai.progress import InferenceControl, ReportProgress, RequestProgress, ignore_progress
 from .monai.sessions import VolumeSession
-from .monai.submission import run_inference
 from .ui.background import run_in_background
-
-if TYPE_CHECKING:
-    from .browser import BrowserSession
 
 logger = logging.getLogger(__name__)
 
+REQUIREMENTS = Path(__file__).parent / "Resources" / "requirements.txt"
 
-def _session_closed(future: Future[None]) -> None:
+
+def _log_close_failure(future: Future[None] | asyncio.Task[None]) -> None:
     try:
         future.result()
     except MonaiClientError as error:
@@ -37,115 +33,46 @@ def _session_closed(future: Future[None]) -> None:
 
 
 class TaskController:
+    """Own the one running request, the image session it uses and its delivery.
+
+    Callbacks and progress arrive on the UI thread. A cancelled or discarded request keeps
+    the controller busy until it settles; it then fails with the reason its result was
+    dropped. The session is reused while requests submit the same snapshot to the same
+    server and is released when they stop doing so.
+    """
+
     def __init__(self) -> None:
         self.browser = sys.platform == "emscripten"
         self.busy = False
         self.cancelled = False
         self.disposed = False
-        self.browser_session: BrowserSession | None = None
-        self.volume_session: VolumeSession | None = None
-        self.pending: asyncio.Task[None] | None = None
-        self._closing_tasks: set[asyncio.Task[None]] = set()
-        self.messages: queue.Queue[RequestProgress] = queue.Queue()
-        self.on_progress: ReportProgress = ignore_progress
-        self.callbacks: tuple[Callable[[Any], None], Callable[[Exception], None]] | None = None
+        self.session: VolumeSession | BrowserSession | None = None
         self.control: InferenceControl | None = None
-
-    def _start(
-        self,
-        operation: Callable[[], Any],
-        on_done: Callable[[Any], None],
-        on_failed: Callable[[Exception], None],
-    ) -> None:
-        if self.busy or self.disposed:
-            raise RuntimeError("A request is already running")
-        self.busy, self.cancelled = True, False
-        self.callbacks = (on_done, on_failed)
-        if self.browser:
-
-            async def run():
-                try:
-                    self._deliver(await operation(), None)
-                except Exception as error:
-                    self._deliver(None, error)
-
-            self.pending = asyncio.create_task(run())
-            return
-
-        try:
-            run_in_background(operation, self._finished, self._poll)
-        except BaseException:
-            self.busy = False
-            self.callbacks = None
-            self.on_progress = ignore_progress
-            raise
-
-    def _finished(self, future: Future[Any]) -> None:
-        try:
-            self._poll()
-            result = future.result()
-        except BaseException as error:
-            self._deliver(None, error)
-        else:
-            self._deliver(result, None)
-
-    def _poll(self) -> None:
-        while True:
-            try:
-                update = self.messages.get_nowait()
-            except queue.Empty:
-                return
-            self._progress(update)
-
-    def _progress(self, update: RequestProgress) -> None:
-        if not self.cancelled and not self.disposed:
-            self.on_progress(update)
-
-    def _report(self, update: RequestProgress) -> None:
-        if self.browser:
-            self._progress(update)
-        else:
-            self.messages.put(update)
-
-    def _deliver(self, result, error) -> None:
-        self.busy = False
-        self.pending = None
-        self.on_progress = ignore_progress
-        callbacks, self.callbacks = self.callbacks, None
-        if self.disposed or callbacks is None:
-            return
-        done, failed = callbacks
-        if self.cancelled and not (self.control and self.control.cancel_requested.is_set()):
-            failed(RuntimeError("Result discarded. The server request was not cancelled."))
-        elif error:
-            failed(error)
-        elif self.cancelled:
-            failed(RuntimeError("Result discarded before import."))
-        else:
-            done(result)
-
-    def _client(self, connection: ConnectionSettings):
-        if self.browser:
-            from .browser import BrowserClient
-
-            return BrowserClient(connection)
-        return MonaiClient(connection)
+        self._callbacks: tuple[Callable[[Any], None], Callable[[BaseException], None]] | None = None
+        self._on_progress: ReportProgress = ignore_progress
+        self._messages: queue.Queue[RequestProgress] = queue.Queue()
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def discover(
         self,
         connection: ConnectionSettings,
         on_done: Callable[[dict[str, ModelDescriptor]], None],
-        on_failed: Callable[[Exception], None],
+        on_failed: Callable[[BaseException], None],
     ) -> None:
-        if self.busy or self.disposed:
-            raise RuntimeError("A request is already running")
+        self._require_idle()
         self.control = None
-        self._start(self._client(connection).models, on_done, on_failed)
+        if self.browser:
+            operation = partial(browser.fetch_models, connection)
+        else:
+            from slicer.packaging import load_requirements, pip_ensure
+
+            pip_ensure(load_requirements(REQUIREMENTS), requester="Vessel Ray Segmentation")
+            operation = partial(client.fetch_models, connection)
+        self._start(operation, on_done, on_failed)
 
     def prepare_inference(self) -> None:
         """Begin UI-thread capture without retaining the previous request's control."""
-        if self.busy or self.disposed:
-            raise RuntimeError("A request is already running")
+        self._require_idle()
         self.cancelled = False
         self.control = None
 
@@ -153,68 +80,133 @@ class TaskController:
         self,
         request: InferenceRequest,
         on_done: Callable[[InferenceResult], None],
-        on_failed: Callable[[Exception], None],
+        on_failed: Callable[[BaseException], None],
         on_progress: ReportProgress = ignore_progress,
     ) -> None:
-        if self.busy or self.disposed:
-            raise RuntimeError("A request is already running")
-        self.on_progress = on_progress
+        self._require_idle()
+        if self.session is not None and not self.session.serves(request):
+            self.release_session()
+        if self.session is None:
+            owner = BrowserSession if self.browser else VolumeSession
+            self.session = owner(request.connection, request.snapshot)
         self.control = InferenceControl()
-        control = self.control
-        if self.browser:
-            from .browser import BrowserSession
-
-            current = self.browser_session
-            if current and (
-                current.snapshot is not request.snapshot
-                or current.client.connection != request.connection
-            ):
-                self.release_session()
-                current = None
-            self.browser_session = current or BrowserSession(request.connection, request.snapshot)
-            session = self.browser_session
-            operation = lambda: session.infer(request, self._report, control)
-        else:
-            current = self.volume_session
-            if current and (
-                current.snapshot is not request.snapshot or current.connection != request.connection
-            ):
-                self.release_session()
-                current = None
-            self.volume_session = current or VolumeSession(request.connection, request.snapshot)
-            session = self.volume_session
-            operation = lambda: run_inference(request, self._report, control, session=session)
-        self._start(operation, on_done, on_failed)
+        self._on_progress = on_progress
+        self._start(
+            partial(self.session.infer, request, self._report, self.control), on_done, on_failed
+        )
 
     def cancel(self) -> None:
-        if self.control is not None and self.control.cancellable is False:
+        """Cancel on the server when the model allows it; otherwise discard the result."""
+        control = self.control
+        if control is not None and control.cancellable is False:
             self.discard()
             return
         self.cancelled = True
-        control = self.control
         if control is not None and self.busy:
             control.cancel()
 
     def discard(self) -> None:
+        """Drop the pending result and its progress; the server request runs to completion."""
         self.cancelled = True
         if self.control is not None:
-            self.control.stop_progress()
+            self.control.discard()
 
     def release_session(self) -> None:
-        if self.browser_session:
-            self.browser_session.begin_close()
-            task = asyncio.create_task(self.browser_session.aclose())
-            self._closing_tasks.add(task)
-            task.add_done_callback(self._closing_tasks.discard)
-            self.browser_session = None
-        if self.volume_session:
-            session, self.volume_session = self.volume_session, None
-            session.begin_close()
-            run_in_background(session.close, _session_closed)
+        """Reject new requests on the session and delete its upload in the background."""
+        session, self.session = self.session, None
+        if session is None:
+            return
+        session.begin_close()
+        if isinstance(session, BrowserSession):
+            self._keep(asyncio.create_task(session.close())).add_done_callback(_log_close_failure)
+        else:
+            run_in_background(session.close, _log_close_failure)
 
     def dispose(self) -> None:
         self.disposed = True
         self.discard()
-        self.callbacks = None
-        self.on_progress = ignore_progress
+        self._callbacks = None
+        self._on_progress = ignore_progress
         self.release_session()
+
+    def _require_idle(self) -> None:
+        if self.busy or self.disposed:
+            raise RuntimeError("A request is already running")
+
+    def _keep(self, task: asyncio.Task[None]) -> asyncio.Task[None]:
+        """Hold a reference until the task finishes; the loop keeps only weak ones."""
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    def _start(
+        self,
+        operation: Callable[[], Any],
+        on_done: Callable[[Any], None],
+        on_failed: Callable[[BaseException], None],
+    ) -> None:
+        self.busy, self.cancelled = True, False
+        self._callbacks = (on_done, on_failed)
+        if self.browser:
+            self._keep(asyncio.create_task(self._run_async(operation)))
+            return
+        try:
+            run_in_background(operation, self._finished, self._drain_progress)
+        except BaseException:
+            self.busy = False
+            self._callbacks = None
+            self._on_progress = ignore_progress
+            raise
+
+    async def _run_async(self, operation: Callable[[], Any]) -> None:
+        try:
+            result = await operation()
+        except Exception as error:
+            self._deliver(None, error)
+        else:
+            self._deliver(result, None)
+
+    def _finished(self, future: Future[Any]) -> None:
+        self._drain_progress()
+        try:
+            result = future.result()
+        except BaseException as error:
+            self._deliver(None, error)
+        else:
+            self._deliver(result, None)
+
+    def _report(self, update: RequestProgress) -> None:
+        """Receive progress from the request; desktop workers queue it for the UI thread."""
+        if self.browser:
+            self._show_progress(update)
+        else:
+            self._messages.put(update)
+
+    def _drain_progress(self) -> None:
+        while True:
+            try:
+                update = self._messages.get_nowait()
+            except queue.Empty:
+                return
+            self._show_progress(update)
+
+    def _show_progress(self, update: RequestProgress) -> None:
+        if not self.cancelled and not self.disposed:
+            self._on_progress(update)
+
+    def _deliver(self, result: Any, error: BaseException | None) -> None:
+        self.busy = False
+        self._on_progress = ignore_progress
+        callbacks, self._callbacks = self._callbacks, None
+        if self.disposed or callbacks is None:
+            return
+        done, failed = callbacks
+        requested = self.control is not None and self.control.cancel_requested.is_set()
+        if self.cancelled and not requested:
+            failed(RuntimeError("Result discarded. The server request was not cancelled."))
+        elif error is not None:
+            failed(error)
+        elif self.cancelled:
+            failed(RuntimeError("Result discarded before import."))
+        else:
+            done(result)
