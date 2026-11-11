@@ -47,9 +47,9 @@ from monai_service.contracts import (
     Parameters,
 )
 from monai_service.models.arg import ArgWorkflow
-from monai_service.models.model_o import ModelOSettings, ModelOWorkflow
+from monai_service.models.model_o import ModelOSettings
 from monai_service.schemas.base import NoParameters
-from tests.fixtures import create_test_app
+from tests.fixtures import create_test_app, model_o_workflow
 
 
 def _route_inventory(app: FastAPI) -> set[tuple[str, str]]:
@@ -755,7 +755,7 @@ def test_registration_descriptors_are_advertised(client: TestClient, tmp_path: P
                 ),
                 "arbitrary-polyline-id": _deployment(
                     tmp_path,
-                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
                     RayPatchParameters.model_validate,
                 ),
             },
@@ -1019,7 +1019,7 @@ def test_model_o_polylines_outside_the_ct_are_422_before_execution(
             {
                 "polyline-model": _deployment(
                     tmp_path,
-                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
                     RayPatchParameters.model_validate,
                 )
             },
@@ -1088,7 +1088,7 @@ def test_model_o_prepares_validated_polylines_and_shared_provenance(
             {
                 "polyline-model": _deployment(
                     tmp_path,
-                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
                     RayPatchParameters.model_validate,
                     Executor(),
                 )
@@ -1233,7 +1233,7 @@ def test_model_o_invalid_options_are_422_before_artifact_resolution(
             {
                 "polyline-model": _deployment(
                     tmp_path,
-                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
                     RayPatchParameters.model_validate,
                 )
             },

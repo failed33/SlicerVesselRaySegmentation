@@ -51,8 +51,8 @@ for Dawn, `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH` and the session sizes
 defaults are `model_p_inference.constants.RAY_CHUNK_SIZE` and `TILE_CORE`. Its model artifact is a bundle
 directory holding `manifest.json`, `context.onnx`, `rays.onnx` and `decoder.onnx`;
 the worker validates it before opening a device. Process workers run
-`python -m monai_service.models.model_p`. ModelO and ModelP share their polyline
-check, worker invocation and progress records in `monai_service.models.ray_patch`.
+`python -m monai_service.models.model_p`. ModelO and ModelP share their workflow,
+polyline check, worker CLI and progress records in `monai_service.models.ray_patch`.
 There is no ModelP container target yet.
 
 ## CUDA execution

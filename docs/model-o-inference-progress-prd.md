@@ -31,7 +31,7 @@ flowchart TB
     L --> S["InferenceService.infer"]
     S --> P["Process: prepare and executor.run"]
     P --> M["models.model_o.main"]
-    S --> I["Direct: ModelOWorkflow.infer"]
+    S --> I["Direct: RayPatchWorkflow.infer"]
     M --> R["predict_model_o"]
     I --> R
     R --> N["_ProgressReporter.advance"]
@@ -110,7 +110,7 @@ Show "Cancelling" until execution and cleanup finish. Report cancellation failur
 | Location | Change |
 | --- | --- |
 | `model_o_inference/runtime.py` and `preview.py` | Reuse the counter and expose a count-only callback. Remove the unused segmentation-preview argument. |
-| `monai_service/models/model_o.py` | Attach the callback in direct execution. Enable structured progress output for service-launched processes. |
+| `monai_service/models/ray_patch.py` | Attach the callback in direct execution. Enable structured progress output for service-launched processes. |
 | `monai_service/adapters/execution.py` | Read progress from the existing subprocess stdout within the executor. Direct execution uses the callback without this bridge. Poll for cancellation while waiting and stop through the current cleanup functions. |
 | `monai_service/application.py` and the API adapter | Own the temporary request context, authenticated SSE subscription and cancellation action. Preserve native result handling. |
 | `monai/client.py` and `browser.py` | Consume SSE concurrently with inference and close the subscription when the request settles. Send cancellation explicitly. |

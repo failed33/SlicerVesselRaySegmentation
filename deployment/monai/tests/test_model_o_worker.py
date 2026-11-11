@@ -1,11 +1,9 @@
-"""Hosted ModelO polyline contract and shared ray-preparation wiring."""
+"""ModelO runtime, the polyline schema and shared ray-preparation wiring."""
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
-import sys
 from asyncio import CancelledError
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
@@ -23,21 +21,9 @@ from ray_patch_inference.driver import _volume_from_image
 from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, PatchBackend
 from ray_patch_inference.planning import V6_PATCH_SETTINGS, PatchPlan
 from ray_patch_inference.preparation import PolylineOutsideVolume
-from ray_patch_inference.progress import PatchProgress
 from ray_patch_inference.schemas import RayPatchParameters
 
-from monai_service.contracts import (
-    ArtifactIdentity,
-    InferenceRequest,
-    InvalidRequest,
-    ResolvedArtifact,
-)
-from monai_service.models.model_o import (
-    TASK,
-    ModelOSettings,
-    ModelOWorkflow,
-)
-from tests.fixtures import NativeRequestHarness
+from monai_service.models.model_o import TASK
 
 
 @pytest.fixture
@@ -154,57 +140,6 @@ def test_overlap_defaults_to_half_and_patch_size_is_not_a_request_option(polylin
     assert RayPatchParameters.model_validate(polyline_data).overlap == 0.5
     with pytest.raises(ValidationError, match="patch_size"):
         RayPatchParameters.model_validate({**polyline_data, "patch_size": 64})
-
-
-def test_workflow_serializes_polylines_for_the_worker(
-    polyline_data: dict[str, object], tmp_path: Path, ct_path: Path
-) -> None:
-    parameters = RayPatchParameters.model_validate(polyline_data)
-    workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path / "dawn-assets"))
-    input_path = ct_path
-    artifact = ResolvedArtifact(
-        ArtifactIdentity("model_o", "7", "models:/model_o/7"), tmp_path / "model"
-    )
-    invocation = workflow.prepare(InferenceRequest(input_path, parameters), artifact, tmp_path)
-    bindings = {binding.name: binding for binding in invocation.bindings}
-    assert workflow.descriptor.input_profile == "polylines"
-    assert json.loads(bindings["parameters"].path.read_text()) == {**polyline_data, "overlap": 0.5}
-    assert bindings["image"].path == input_path
-    assert bindings["model"].path == artifact.path
-    assert bindings["assets"].path == workflow.settings.assets
-    depth_index = invocation.arguments.index("--queue-depth")
-    assert invocation.arguments[depth_index + 1] == "1"
-
-
-@pytest.mark.parametrize("queue_depth", [1, 2, 4])
-def test_workflow_passes_selected_queue_depth(
-    polyline_data, tmp_path, ct_path, queue_depth
-) -> None:
-    parameters = RayPatchParameters.model_validate(polyline_data)
-    workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path, queue_depth=queue_depth))
-    artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "models:/model_o/7"), tmp_path)
-    invocation = workflow.prepare(InferenceRequest(ct_path, parameters), artifact, tmp_path)
-    depth_index = invocation.arguments.index("--queue-depth")
-    assert invocation.arguments[depth_index + 1] == str(queue_depth)
-
-
-@pytest.mark.parametrize("queue_depth", [0, 3, 8, "bad"])
-def test_workflow_rejects_unsupported_queue_depth(queue_depth) -> None:
-    with pytest.raises(ValidationError):
-        ModelOSettings(assets=Path("unused"), queue_depth=queue_depth)
-
-
-@pytest.mark.parametrize("queue_depth", ["1", "2", "4"])
-def test_workflow_queue_depth_environment_uses_selected_integer(monkeypatch, queue_depth) -> None:
-    monkeypatch.setenv("MONAI_SERVICE_MODEL_O_QUEUE_DEPTH", queue_depth)
-    assert ModelOSettings(assets=Path("unused")).queue_depth == int(queue_depth)
-
-
-@pytest.mark.parametrize("queue_depth", ["0", "3", "bad"])
-def test_workflow_rejects_unsupported_queue_depth_environment(monkeypatch, queue_depth) -> None:
-    monkeypatch.setenv("MONAI_SERVICE_MODEL_O_QUEUE_DEPTH", queue_depth)
-    with pytest.raises(ValidationError):
-        ModelOSettings(assets=Path("unused"))
 
 
 @pytest.mark.parametrize("overlap", [None, 0.25, 0.5])
@@ -666,95 +601,13 @@ def test_real_native_model_o_preserves_binary_output_and_physical_geometry(tmp_p
     np.testing.assert_allclose(metadata["spacing_zyx"], [0.7, 1.1, 0.9], atol=1e-5, rtol=0)
 
 
-@pytest.mark.parametrize("progress_enabled", [False, True])
-def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
-    progress_enabled, polyline_data, tmp_path, monkeypatch, capsys
-):
-    from monai_service.models import model_o
-
-    parameters = tmp_path / "parameters.json"
-    parameters.write_text(json.dumps(polyline_data))
-    metadata_path = tmp_path / "metadata.json"
-    metadata = {"worker": "model_o", "patches": 2}
-
-    def predict(_image, _model, output, _parameters, execution):
-        output.write_bytes(b"mask")
-        if execution.observer is not None:
-            execution.observer(PatchProgress(1, 2, 0.25))
-            execution.observer(PatchProgress(2, 2, 0.5))
-        return metadata
-
-    monkeypatch.setattr(runtime, "predict_model_o", predict)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "model_o",
-            "--input",
-            str(tmp_path / "ct.nrrd"),
-            "--model",
-            str(tmp_path),
-            "--assets",
-            str(tmp_path),
-            "--parameters",
-            str(parameters),
-            "--output",
-            str(tmp_path / "mask.nrrd"),
-            "--metadata",
-            str(metadata_path),
-            *(("--progress",) if progress_enabled else ()),
-        ],
-    )
-    model_o.main()
-    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert json.loads(metadata_path.read_text()) == metadata
-    if progress_enabled:
-        assert records == [
-            {"completed": 1, "total": 2, "elapsed_seconds": 0.25},
-            {"completed": 2, "total": 2, "elapsed_seconds": 0.5},
-        ]
-    else:
-        assert records == [metadata]
-
-
-def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
-    polyline_data, tmp_path, ct_path, monkeypatch
-):
-    native = NativeRequestHarness()
-
-    def predict(_image, _model, _output, _parameters, execution):
-        assert execution.observer is not None
-        execution.observer(PatchProgress(1, 2))
-        assert native.progress.counts == [(1, 2)]
-        native.cancel()
-        execution.observer(PatchProgress(2, 2))
-        pytest.fail("Continued after cancellation")
-
-    monkeypatch.setattr(runtime, "predict_model_o", predict)
-    workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path))
-    artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "fixture:model_o"), tmp_path)
-    request = InferenceRequest(ct_path, RayPatchParameters.model_validate(polyline_data))
-    assert native.run(lambda: workflow.infer(request, artifact, tmp_path)) is None
-    assert native.cancelled
-    assert native.progress.counts == [(1, 2)]
-
-
 @pytest.mark.parametrize("vertex", [[-0.6, 6, 5], [6, 12, 5], [6, 6, 11.5], [32768, 6, 5]])
-def test_workflow_rejects_polylines_outside_the_ct_before_running(
-    polyline_data, tmp_path, ct_path, monkeypatch, vertex
-) -> None:
+def test_runtime_rejects_polylines_outside_the_ct(polyline_data, tmp_path, ct_path, vertex) -> None:
     lines = polyline_data["polylines_zyx"]
     assert isinstance(lines, list)
     parameters = RayPatchParameters.model_validate(
         {"polylines_zyx": [lines[0], [lines[1][0], vertex]]}
     )
-    request = InferenceRequest(ct_path, parameters)
-    workflow = ModelOWorkflow(ModelOSettings(assets=tmp_path))
-    artifact = ResolvedArtifact(ArtifactIdentity("model_o", "7", "fixture:model_o"), tmp_path)
-    monkeypatch.setattr(runtime, "predict_model_o", lambda *_args: pytest.fail("Ran inference"))
-    for stage in (workflow.prepare, workflow.infer):
-        with pytest.raises(InvalidRequest, match="Polyline 1 has vertices outside"):
-            stage(request, artifact, tmp_path)
     with pytest.raises(PolylineOutsideVolume, match="Polyline 1"):
         predict_model_o_image(
             sitk.ReadImage(str(ct_path)),

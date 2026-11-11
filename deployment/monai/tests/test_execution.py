@@ -39,7 +39,7 @@ from monai_service.contracts import (
     ResolvedArtifact,
 )
 from monai_service.models.arg import ArgPolicy, ArgWorkflow
-from monai_service.models.model_o import ModelOSettings, ModelOWorkflow
+from monai_service.models.model_o import ModelOSettings
 from monai_service.schemas.base import NoParameters
 from monai_service.schemas.execution import ContainerConfig, DeviceMapping, ProcessConfig
 from monai_service.worker_io import prepare_worker_files, read_worker_result
@@ -47,6 +47,7 @@ from tests.fixtures import (
     FixedArtifactSource,
     NativeRequestHarness,
     RecordingProgress,
+    model_o_workflow,
     smoke_deployment,
 )
 
@@ -296,7 +297,7 @@ def test_local_container_handoff(input_path: Path, tmp_path: Path) -> None:
 def test_docker_translates_bindings_and_cleans_failed_container(
     input_path: Path, artifact: ResolvedArtifact, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    workflow = ModelOWorkflow(settings=ModelOSettings(assets=tmp_path))
+    workflow = model_o_workflow(ModelOSettings(assets=tmp_path))
     request = InferenceRequest(input_path, _model_o_parameters())
     invocation = workflow.prepare(request, artifact, tmp_path)
     captured = {}
@@ -444,7 +445,7 @@ def test_model_o_stages_polylines_and_executor_supplies_runtime_environment(
     )
     service = InferenceService(
         ModelDeployment(
-            ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+            model_o_workflow(ModelOSettings(assets=tmp_path)),
             FixedArtifactSource(artifact),
             executor,
             RayPatchParameters.model_validate,
@@ -475,7 +476,7 @@ def test_workflow_preserves_worker_metadata(model: str, tmp_path: Path) -> None:
         parameters = NoParameters()
     else:
         metadata.update(model_file="modelo.onnx")
-        workflow = ModelOWorkflow(settings=ModelOSettings(assets=tmp_path))
+        workflow = model_o_workflow(ModelOSettings(assets=tmp_path))
         parameters = _model_o_parameters()
     (output / "metadata.json").write_text(json.dumps(metadata))
 
@@ -525,7 +526,7 @@ def test_model_o_invalid_polylines_rejected_before_artifact_resolution(
 ) -> None:
     deployment = replace(
         smoke_deployment(),
-        workflow=ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+        workflow=model_o_workflow(ModelOSettings(assets=tmp_path)),
         parse_parameters=RayPatchParameters.model_validate,
     )
     monkeypatch.setattr(

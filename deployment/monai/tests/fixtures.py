@@ -23,6 +23,8 @@ from monai_service.contracts import (
     ModelDescriptor,
     ResolvedArtifact,
 )
+from monai_service.models import model_o
+from monai_service.models.ray_patch import RayPatchWorkflow
 from monai_service.schemas.base import NoParameters
 from monai_service.schemas.execution import ProcessConfig
 from monai_service.worker_io import (
@@ -61,6 +63,13 @@ class SmokeWorkflow:
         self, request: InferenceRequest[NoParameters], workspace: Path
     ) -> InferenceResult:
         return read_worker_result(workspace)
+
+
+def model_o_workflow(
+    settings: model_o.ModelOSettings,
+) -> RayPatchWorkflow[model_o.ModelOSettings]:
+    """The ModelO workflow with explicit settings instead of the task's environment."""
+    return RayPatchWorkflow(model_o.DESCRIPTOR, settings, model_o.predict)
 
 
 def smoke_deployment(executor: Executor | None = None) -> ModelDeployment[NoParameters]:
