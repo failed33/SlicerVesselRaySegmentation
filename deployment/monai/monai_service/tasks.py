@@ -6,6 +6,7 @@ from typing import Any, Generic
 
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
+from label_inference.control import current_progress
 from label_inference.requests import parameter_errors, request_parameters
 from monailabel.interfaces.tasks.infer_v2 import InferTask
 from pydantic import ValidationError
@@ -45,9 +46,13 @@ class LabelInferTask(InferTask, Generic[Parameters]):
 
     def __call__(self, request: Mapping[str, Any]) -> tuple[str, dict[str, object]]:
         parameters = request_parameters(request)
+        # Label passes only the request dictionary; the route sets the request's
+        # progress in this worker thread's context.
+        progress = current_progress.get()
         try:
             parsed_parameters = self.service.deployment.parse_parameters(parameters)
-            result = self.service.infer(InferenceRequest(Path(request["image"]), parsed_parameters))
+            inference = InferenceRequest(Path(request["image"]), parsed_parameters)
+            result = self.service.infer(inference, progress)
         except ValidationError as error:
             raise RequestValidationError(parameter_errors(error)) from error
         except InvalidRequest as error:

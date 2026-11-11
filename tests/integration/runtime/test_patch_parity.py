@@ -64,10 +64,10 @@ class PatchKernelParityTest(unittest.TestCase):
                 center = np.array(spec["center"])
                 host.upload(ct, volume)
                 case = PackedRayCase(volume, (1, 1, 1), geometry, center, spec["h0"])
-                with closing(DawnPatchInputs(host, case, ct_buffer=ct, initialize=False)) as patch:
+                with closing(DawnPatchInputs(host, case, ct_buffer=ct)) as patch:
                     patch.write_geometry(geometry)
                     patch.generate(center, spec["h0"])
-                    buffers = patch.input_buffers
+                    buffers = patch.storage
                     hu, mask, indices = (
                         host.read(buffers[name], dtype).reshape(-1, RAY_LENGTH)
                         for name, dtype in (

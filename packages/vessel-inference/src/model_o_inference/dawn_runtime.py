@@ -13,11 +13,11 @@ from dawn_ort.host import Buffer
 from dawn_ort.session import PROVIDER
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.dawn_inputs import DawnPatchInputs
+from ray_patch_inference.graph_contract import LOGITS, LOGITS_SHAPE
 from ray_patch_inference.inputs import PackedRayCase
 from ray_patch_inference.patch_execution import PatchBackend
 from ray_patch_inference.stitching import mask_from_logits
 
-from .constants import OUTPUT_NAME, OUTPUT_SHAPE
 from .graph import prepare_model_o
 
 
@@ -29,21 +29,21 @@ class DawnPatchInference:
     ) -> None:
         self.host = host
         with ExitStack() as resources:
-            self.logits = host.empty(OUTPUT_SHAPE, np.float32)
+            self.logits = host.empty(LOGITS_SHAPE, np.float32)
             resources.callback(self.logits.close)
-            self._inputs = DawnPatchInputs(host, case, ct_buffer=volume, initialize=False)
+            self._inputs = DawnPatchInputs(host, case, ct_buffer=volume)
             resources.callback(self._inputs.close)
             self.session = GpuSession(
                 host,
                 prepare_model_o(str(model_path), case.n_rays),
                 self._inputs.gpu_inputs,
-                {OUTPUT_NAME: DeviceTensor(self.logits, OUTPUT_SHAPE, np.float32)},
+                {LOGITS: DeviceTensor(self.logits, LOGITS_SHAPE, np.float32)},
             )
             resources.callback(self.session.close)
             self._resources = resources.pop_all()
 
     def submit(self, case: PackedRayCase) -> Buffer:
-        self._inputs.write_geometry(case.packed_geometry)
+        self._inputs.write_geometry(case.geometry)
         self._inputs.generate(case.center, case.h0)
         self.session.submit()
         # Copy the logits before the next patch overwrites them.

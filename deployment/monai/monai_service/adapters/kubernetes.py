@@ -17,7 +17,13 @@ from label_inference.control import check_cancelled
 
 from monai_service.adapters.bindings import expand_arguments
 from monai_service.adapters.kubernetes_files import StagedInvocation, stage_invocation
-from monai_service.contracts import ExecutionError, ExecutionResult, ExecutionTimeout, Invocation
+from monai_service.contracts import (
+    ExecutionError,
+    ExecutionResult,
+    ExecutionTimeout,
+    Invocation,
+    ProgressReport,
+)
 from monai_service.schemas.execution import KubernetesConfig
 
 if TYPE_CHECKING:
@@ -254,7 +260,8 @@ class KubernetesExecutor:
             _delete_job(clients, name, self.config.namespace)
         return name
 
-    def run(self, invocation: Invocation) -> ExecutionResult:
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
+        """Run the invocation as a Job; Jobs report no progress."""
         check_cancelled()
         staged = stage_invocation(invocation, self.config)
         cleaned_up = True

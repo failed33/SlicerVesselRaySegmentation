@@ -45,7 +45,7 @@ def test_direct_arg_and_portable_cli_use_the_same_predictor(
         ModelDeployment(workflow, FixedArtifactSource(artifact), None, NoParameters.model_validate),
         tmp_path / "requests",
     )
-    result = service.infer(InferenceRequest(case.image, NoParameters()))
+    result = service.infer(InferenceRequest(case.image, NoParameters()), None)
     direct = sitk.ReadImage(str(result.path))
     np.testing.assert_array_equal(sitk.GetArrayFromImage(direct), case.expected)
     assert result.metadata["runtime"] == "direct"
@@ -95,7 +95,7 @@ def test_direct_failure_removes_request_workspace(
     artifact = ResolvedArtifact(ArtifactIdentity("synthetic-arg", "1", "fixture:arg"), tmp_path)
 
     def fail_after_partial_output(
-        self: ArgWorkflow, request: object, artifact: object, workspace: Path
+        self: ArgWorkflow, request: object, artifact: object, workspace: Path, progress: object
     ) -> None:
         (workspace / "partial.nii.gz").write_bytes(b"partial")
         raise failure_type("Inference failed after creating output")
@@ -108,6 +108,6 @@ def test_direct_failure_removes_request_workspace(
         tmp_path / "requests",
     )
     with pytest.raises(ExecutionError, match="Inference failed after creating output") as error:
-        service.infer(InferenceRequest(tmp_path / "input.nii.gz", NoParameters()))
+        service.infer(InferenceRequest(tmp_path / "input.nii.gz", NoParameters()), None)
     assert isinstance(error.value.__cause__, failure_type)
     assert not list(service.work_dir.iterdir())

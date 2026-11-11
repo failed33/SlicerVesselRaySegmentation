@@ -23,6 +23,7 @@ from monai_service.contracts import (
     ModelDeployment,
     ModelDescriptor,
     Parameters,
+    ProgressReport,
     ResolvedArtifact,
 )
 
@@ -73,14 +74,19 @@ class InferenceService(Generic[Parameters]):
             cancellable=executor.supports_cancellation,
         )
 
-    def infer(self, request: InferenceRequest[Parameters]) -> InferenceResult:
-        """Return one validated file whose deletion belongs to the caller."""
+    def infer(
+        self, request: InferenceRequest[Parameters], progress: ProgressReport | None
+    ) -> InferenceResult:
+        """Return one validated file whose deletion belongs to the caller.
+
+        Workflows and executors that count patches report them to ``progress``.
+        """
         with ExitStack() as rollback:
             with _request_workspace(self.work_dir) as workspace:
                 started = time.monotonic()
                 logger.info("Request %s: inference accepted", workspace.name)
                 artifact = self.deployment.artifacts.resolve()
-                result = self._run_workflow(request, artifact, workspace)
+                result = self._run_workflow(request, artifact, workspace, progress)
                 output = self._transfer_result(result.path, workspace)
                 rollback.callback(output.unlink, missing_ok=True)
             check_cancelled()  # A cancellation that races completion discards the result.
@@ -95,18 +101,19 @@ class InferenceService(Generic[Parameters]):
         request: InferenceRequest[Parameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
         workflow = self.deployment.workflow
         executor = self.deployment.executor
         if executor is None:
-            result = self._infer_direct(request, artifact, workspace)
+            result = self._infer_direct(request, artifact, workspace, progress)
             return _with_provenance(result, artifact, _DIRECT_EXECUTION)
 
-        invocation = workflow.prepare(request, artifact, workspace)
+        invocation = workflow.prepare(request, artifact, workspace, progress is not None)
         logger.info("Request %s: starting inference worker", workspace.name)
-        execution = executor.run(invocation)
+        execution = executor.run(invocation, progress)
         logger.info("Request %s: worker finished; reading result", workspace.name)
-        result = workflow.read_result(request, workspace)
+        result = workflow.read_result(workspace)
         return _with_provenance(result, artifact, execution)
 
     def _infer_direct(
@@ -114,9 +121,10 @@ class InferenceService(Generic[Parameters]):
         request: InferenceRequest[Parameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
         try:
-            return self.deployment.workflow.infer(request, artifact, workspace)
+            return self.deployment.workflow.infer(request, artifact, workspace, progress)
         except InferenceError:
             raise
         except (ValueError, RuntimeError, OSError) as error:

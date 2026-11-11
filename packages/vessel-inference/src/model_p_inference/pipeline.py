@@ -17,11 +17,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 from ray_patch_inference.constants import PATCH_SIZE
+from ray_patch_inference.graph_contract import LOGITS
 from ray_patch_inference.patch_execution import SupportsClose
 from ray_patch_inference.stitching import mask_from_logits
 
 from .constants import CHUNK_OUTPUTS, VOXELS
-from .graphs import LOGITS, bound_tensors, graph_specs
+from .graphs import bound_tensors, graph_specs
 from .kernels import ContextSampleKernel, MergeKernel, RayChunkKernel
 from .sessions import SessionBinder, allocate
 
@@ -101,7 +102,7 @@ class ModelPPipeline[Buffer, Staged: SupportsClose]:
     def submit(self, case: PackedRayCase) -> PendingPatch[Staged]:
         """Queue one patch whose ray count is a positive multiple of the chunk."""
         geometry = np.zeros(self._geometry.shape, np.uint32)
-        geometry[: case.n_rays] = case.packed_geometry
+        geometry[: case.n_rays] = case.geometry
         self._device.upload(self._geometry.buffer, geometry)
         uploads = [geometry]
         for start in range(0, case.n_rays, self._chunk):

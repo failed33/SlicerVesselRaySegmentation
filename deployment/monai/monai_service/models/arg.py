@@ -21,6 +21,7 @@ from monai_service.contracts import (
     InferenceResult,
     Invocation,
     ModelDescriptor,
+    ProgressReport,
     ResolvedArtifact,
     TaskDefinition,
 )
@@ -71,10 +72,16 @@ class ArgWorkflow:
         dimension=3,
         input_profile="image",
     )
+    read_result = staticmethod(read_worker_result)
 
     def prepare(
-        self, request: InferenceRequest[NoParameters], artifact: ResolvedArtifact, workspace: Path
+        self,
+        request: InferenceRequest[NoParameters],
+        artifact: ResolvedArtifact,
+        workspace: Path,
+        report_progress: bool,
     ) -> Invocation:
+        """Bind the CT and model; the ARG worker reports no progress."""
         invocation = prepare_worker_files(request.image, workspace)
         return Invocation(
             arguments=(
@@ -87,16 +94,16 @@ class ArgWorkflow:
         )
 
     def infer(
-        self, request: InferenceRequest[NoParameters], artifact: ResolvedArtifact, workspace: Path
+        self,
+        request: InferenceRequest[NoParameters],
+        artifact: ResolvedArtifact,
+        workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
+        """Run ARG in this process; it reports no progress."""
         output = workspace / "mask.nii.gz"
         metadata = predict_arg(request.image, artifact.path, output, self.policy)
         return InferenceResult(output, metadata)
-
-    def read_result(
-        self, request: InferenceRequest[NoParameters], workspace: Path
-    ) -> InferenceResult:
-        return read_worker_result(workspace)
 
 
 def build_workflow() -> ArgWorkflow:

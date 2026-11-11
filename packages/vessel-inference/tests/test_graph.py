@@ -49,7 +49,6 @@ def test_selected_contract_prepares_dynamic_rays(tmp_path):
     onnx.save(model(), source)
     prepared = onnx.load_model_from_string(prepare_model_o(str(source), 65))
     assert [d.dim_value for d in prepared.graph.input[0].type.tensor_type.shape.dim] == [65, 120, 2]
-    validate_model_o(prepared, 65)
 
 
 def test_v6_contract_metadata_survives_preparation_and_executes(tmp_path):
@@ -106,7 +105,7 @@ def test_legacy_or_missing_contract_metadata_fails_before_preparation(tmp_path, 
     onnx.save(candidate, path)
     original = path.read_bytes()
     with pytest.raises(ValueError, match=field):
-        validate_model_o(candidate, 5)
+        validate_model_o(candidate)
     with pytest.raises(ValueError, match=field):
         prepare_model_o(str(path), 5)
     assert path.read_bytes() == original
@@ -114,7 +113,16 @@ def test_legacy_or_missing_contract_metadata_fails_before_preparation(tmp_path, 
 
 @pytest.mark.parametrize(
     "change",
-    ["seven_channels", "channel_order", "missing_channels", "mask_type", "missing_input", "output"],
+    [
+        "seven_channels",
+        "channel_order",
+        "missing_channels",
+        "mask_type",
+        "missing_input",
+        "static_rays",
+        "output",
+        "unsupported_operator",
+    ],
 )
 def test_incompatible_exports_fail_explicitly(change):
     candidate = model()
@@ -128,10 +136,14 @@ def test_incompatible_exports_fail_explicitly(change):
         candidate.graph.input[1].type.tensor_type.elem_type = TensorProto.UINT32
     elif change == "missing_input":
         del candidate.graph.input[-1]
-    else:
+    elif change == "static_rays":
+        candidate.graph.input[0].type.tensor_type.shape.dim[0].dim_value = 65
+    elif change == "output":
         candidate.graph.output[0].name = "probabilities"
-    with pytest.raises(ValueError, match="ModelO|ray features"):
-        validate_model_o(candidate, 65)
+    else:
+        candidate.graph.node.append(helper.make_node("Sum", ["ct_patch"], ["total"]))
+    with pytest.raises(ValueError, match="ModelO"):
+        validate_model_o(candidate)
 
 
 @pytest.mark.parametrize(

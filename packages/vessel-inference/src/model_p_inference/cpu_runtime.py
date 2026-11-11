@@ -17,6 +17,7 @@ import numpy as np
 import onnxruntime as ort
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.cpu import BACKEND, PROVIDER, HostLogits, open_cpu_session, run_dense
+from ray_patch_inference.graph_contract import LOGITS
 from ray_patch_inference.inputs import PackedRayCase, reference_patch_inputs, unpack_ray_geometry
 from ray_patch_inference.patch_execution import PatchBackend, RayRequest
 from ray_patch_inference.stitching import mask_from_logits
@@ -26,7 +27,6 @@ from .atlas import build_atlas, sample_atlas
 from .bundle import ModelPBundle
 from .constants import CHUNK_OUTPUTS, CONTEXT_FEATURES, CONTEXT_INPUT, DECODER_INPUTS
 from .context import crop_context
-from .graphs import LOGITS
 from .manifest import GRAPHS
 from .request import plan_request
 from .tiles import TileLayout
@@ -45,7 +45,7 @@ class CpuModelPPipeline:
 
     def submit(self, case: PackedRayCase) -> HostLogits:
         """Run one patch whose ray count is a positive multiple of the chunk."""
-        lattice, origin_hu = unpack_ray_geometry(case.packed_geometry)
+        lattice, origin_hu = unpack_ray_geometry(case.geometry)
         chunk = self.bundle.ray_chunk
         deposits, ct_patch = None, None
         for start in range(0, case.n_rays, chunk):

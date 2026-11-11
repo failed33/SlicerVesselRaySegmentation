@@ -9,11 +9,11 @@ from pathlib import Path
 import numpy as np
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.cpu import BACKEND, PROVIDER, HostLogits, open_cpu_session, run_dense
+from ray_patch_inference.graph_contract import LOGITS
 from ray_patch_inference.inputs import PackedRayCase, reference_patch_inputs, unpack_ray_geometry
 from ray_patch_inference.patch_execution import PatchBackend
 from ray_patch_inference.stitching import mask_from_logits
 
-from .constants import OUTPUT_NAME
 from .graph import prepare_model_o
 
 
@@ -25,9 +25,9 @@ class CpuPatchInference:
         self._session = open_cpu_session(prepare_model_o(str(model_path), case.n_rays), "ModelO")
 
     def submit(self, case: PackedRayCase) -> HostLogits:
-        lattice, origin_hu = unpack_ray_geometry(case.packed_geometry)
+        lattice, origin_hu = unpack_ray_geometry(case.geometry)
         inputs = reference_patch_inputs(self._volume, lattice, origin_hu, case.center, case.h0)
-        (logits,) = run_dense(self._session, [OUTPUT_NAME], inputs)
+        (logits,) = run_dense(self._session, [LOGITS], inputs)
         return HostLogits(logits.reshape((PATCH_SIZE,) * 3))
 
     def collect(self, pending: HostLogits) -> np.ndarray:

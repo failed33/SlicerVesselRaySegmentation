@@ -1,24 +1,23 @@
 """What inference work running in a worker thread may touch of its request.
 
-Cancellation is AnyIO's: the inference route runs work in a worker thread inside the
-request's cancel scope, and blocking work polls ``check_cancelled`` between steps.
+The inference route runs work in a worker thread inside the request's cancel scope.
+Label calls the model task with only its request dictionary, so the route sets the
+request's progress publisher in the thread's context; the task reads it once and
+passes it on. Cancellation is AnyIO's: blocking work polls ``check_cancelled``
+between steps.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextvars import ContextVar
-from typing import Protocol
 
 from anyio import NoEventLoopError, from_thread
 
-
-class ProgressSink(Protocol):
-    def publish(self, completed: int, total: int) -> None:
-        """Record validated patch counts; callable from any thread."""
-        ...
-
-
-current_progress: ContextVar[ProgressSink | None] = ContextVar("current_progress", default=None)
+# Publishes completed and total patch counts from any thread.
+current_progress: ContextVar[Callable[[int, int], None] | None] = ContextVar(
+    "current_progress", default=None
+)
 
 
 def check_cancelled() -> None:

@@ -298,6 +298,62 @@ def test_native_lifespan_initializes_app(
         assert timer_starts == [False]
 
 
+def test_native_discovery_composes_the_service_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As ``monailabel start_server`` does: no service settings in the app conf.
+    monkeypatch.setattr(
+        settings, "MONAI_LABEL_APP_DIR", str(Path(__file__).resolve().parents[1] / "label_app")
+    )
+    monkeypatch.setattr(settings, "MONAI_LABEL_STUDIES", str(tmp_path / "studies"))
+    monkeypatch.setattr(settings, "MONAI_LABEL_APP_CONF", {})
+    monkeypatch.setattr(settings, "MONAI_LABEL_SESSION_PATH", "")
+    monkeypatch.setattr(settings, "MONAI_LABEL_SESSIONS", True)
+    monkeypatch.setattr(settings, "MONAI_LABEL_DATASTORE_AUTO_RELOAD", False)
+    monkeypatch.setenv("MONAI_SERVICE_WORK_DIR", str(tmp_path / "service"))
+    monkeypatch.setenv("MONAI_SERVICE_ENABLE_ARG", "true")
+    monkeypatch.setenv("MONAI_SERVICE_ARG_MODEL_DIR", str(tmp_path / "models" / "arg" / "1"))
+    clear_cache()
+    try:
+        instance = app_instance()
+        assert set(instance.info()["models"]) == {"arg_vessel"}
+        assert instance.service_settings.work_dir == tmp_path / "service"
+        sessions = str(tmp_path / "service" / "sessions")
+        assert settings.MONAI_LABEL_SESSION_PATH == sessions
+        assert instance.sessions().store_path == sessions
+    finally:
+        clear_cache()
+
+
+def test_reload_recomposes_the_app_and_keeps_in_flight_requests(client: TestClient) -> None:
+    async def check() -> None:
+        identity = uuid4()
+        registry: RequestRegistry = client.app.state.inference_requests
+        initial = app_instance()
+        with registry.observing(identity, "test-user") as registration:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=client.app), base_url="http://test"
+            ) as http:
+                assert (await http.post("/reload")).status_code == 200
+                assert set((await http.get("/info/")).json()["models"]) == {"smoke-test"}
+                reloaded = app_instance()
+                assert reloaded is not initial
+                assert reloaded.sessions().store_path == initial.sessions().store_path
+                assert client.app.state.inference_requests is registry
+                assert registry.find(identity, "test-user") is registration
+                events = [
+                    route
+                    for route in iter_route_contexts(client.app.routes)
+                    if route.path == "/infer/requests/{request_id}/events"
+                ]
+                assert len(events) == 1
+                assert (await http.delete(f"/infer/requests/{identity}")).status_code == 202
+            assert registration.cancel_scope.cancel_called
+        assert not registry
+
+    asyncio.run(check())
+
+
 DEFERRED_REQUESTS = [
     ("GET", "/train/"),
     ("POST", "/train/"),
@@ -672,7 +728,7 @@ def test_worker_errors_and_upload_cleanup(
 ) -> None:
     uploaded_paths = []
 
-    def failed_worker(_service: Any, request: Any) -> Any:
+    def failed_worker(_service: Any, request: Any, _progress: Any) -> Any:
         assert isinstance(request.parameters, NoParameters)
         uploaded_paths.append(request.image)
         raise error_type("worker failed for test")
@@ -693,7 +749,7 @@ def test_blocking_inference_does_not_block_event_loop(
     started = threading.Event()
     release = threading.Event()
 
-    def delayed_worker(_service: Any, request: Any) -> InferenceResult:
+    def delayed_worker(_service: Any, request: Any, _progress: Any) -> InferenceResult:
         started.set()
         if not release.wait(5):
             raise ExecutionTimeout("test did not release worker")
@@ -732,7 +788,7 @@ def _deployment(
         supports_progress = False
         supports_cancellation = False
 
-        def run(self, invocation: Invocation) -> ExecutionResult:
+        def run(self, invocation: Invocation, progress: object) -> ExecutionResult:
             raise AssertionError("This request must not execute a workload")
 
     return ModelDeployment(
@@ -850,7 +906,7 @@ def test_request_captures_version_before_download_and_execution(
         supports_progress = False
         supports_cancellation = False
 
-        def run(self, invocation: Any) -> ExecutionResult:
+        def run(self, invocation: Any, progress: Any) -> ExecutionResult:
             paths = {binding.name: binding.path for binding in invocation.bindings}
             events.append(("execute", paths["model"].name))
             assert (
@@ -1068,7 +1124,7 @@ def test_model_o_prepares_validated_polylines_and_shared_provenance(
         supports_progress = False
         supports_cancellation = False
 
-        def run(self, invocation: Any) -> ExecutionResult:
+        def run(self, invocation: Any, progress: Any) -> ExecutionResult:
             paths = {binding.name: binding.path for binding in invocation.bindings}
             assert json.loads(paths["parameters"].read_text()) == {**parameters, "overlap": 0.5}
             assert paths["assets"] == tmp_path

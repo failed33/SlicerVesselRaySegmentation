@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import BinaryIO
 
-from label_inference.control import check_cancelled, current_progress
+from label_inference.control import check_cancelled
 from pydantic import TypeAdapter, ValidationError
 
 from monai_service.adapters.bindings import (
@@ -31,6 +31,7 @@ from monai_service.contracts import (
     ExecutionTimeout,
     FileBinding,
     Invocation,
+    ProgressReport,
 )
 from monai_service.schemas.execution import ContainerConfig, ProcessConfig
 
@@ -159,7 +160,7 @@ class _PatchCounts:
 _patch_counts = TypeAdapter(_PatchCounts)
 
 
-def _read_worker_progress(stream: BinaryIO, report: Callable[[int, int], None]) -> None:
+def _read_worker_progress(stream: BinaryIO, report: ProgressReport) -> None:
     """Report count records and drain output even if observation is unavailable."""
     reporting = True
     for line in stream:
@@ -179,22 +180,20 @@ def _run_process(
     command: list[str],
     timeout: float,
     environment: Mapping[str, str] | None,
+    progress: ProgressReport | None,
     cleanup: ProcessCleanup | None = None,
 ) -> None:
     check_cancelled()
-    sink = current_progress.get()
     # Spool stderr to disk; only the bounded tail is read on failure.
     with tempfile.TemporaryFile() as stderr_log:
-        process = _start_process(command, environment, stderr_log, progress=sink is not None)
+        process = _start_process(command, environment, stderr_log, progress=progress is not None)
         exit_code: int | None = None
         reader: threading.Thread | None = None
         try:
-            if sink is not None:
+            if progress is not None:
                 assert process.stdout is not None
                 reader = threading.Thread(
-                    target=_read_worker_progress,
-                    args=(process.stdout, sink.publish),
-                    daemon=True,
+                    target=_read_worker_progress, args=(process.stdout, progress), daemon=True
                 )
                 reader.start()
             exit_code = _wait_for_exit(process, timeout)
@@ -232,12 +231,13 @@ class LocalProcessExecutor:
 
     config: ProcessConfig
 
-    def run(self, invocation: Invocation) -> ExecutionResult:
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
         paths = resolve_binding_paths(invocation.bindings)
         _run_process(
             [*self.config.command, *expand_arguments(invocation, paths)],
             self.config.timeout_seconds,
             self.config.environment,
+            progress,
         )
         return ExecutionResult("process", " ".join(self.config.command))
 
@@ -280,12 +280,13 @@ class DockerExecutor:
             return
         raise ExecutionError("Could not clean up inference container")
 
-    def run(self, invocation: Invocation) -> ExecutionResult:
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
         name = f"inference-{uuid.uuid4().hex}"
         _run_process(
             self._command(invocation, name),
             self.config.timeout_seconds,
             None,
+            progress,
             cleanup=lambda: self._remove_container(name),
         )
         return ExecutionResult("docker", self.config.image)

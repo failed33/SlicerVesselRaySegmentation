@@ -103,7 +103,7 @@ class RequestRegistration:
 
         def publishing_progress() -> T:
             # Worker threads run in a copy of the caller's context.
-            current_progress.set(self.progress)
+            current_progress.set(self.progress.publish)
             return work()
 
         with self.cancel_scope:

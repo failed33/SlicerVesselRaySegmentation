@@ -1,61 +1,42 @@
-"""Validate the shipped ModelO graph and prepare it for the selected GPU path.
+"""Validate the shipped ModelO graph and prepare it for the selected device.
 
-Changes are held in memory. The trained artifact is never overwritten.
+ModelO reads the patch kernel's seven tensors and returns the patch logits. Changes
+are held in memory. The trained artifact is never overwritten.
 """
 
 from __future__ import annotations
 
 import json
+from typing import Final
 
 import onnx
-from onnx import TensorProto, helper
 from ray_patch_inference.constants import FEATURE_CHANNELS
+from ray_patch_inference.graph_contract import (
+    PATCH_LOGITS,
+    RAY_AXIS,
+    GraphSpec,
+    patch_tensors,
+    validate_graph,
+)
 from ray_patch_inference.graph_preparation import prepare_graph
 from ray_patch_inference.metadata import require_v6_metadata
-from ray_patch_inference.shader_contract import output_specs
 
-from .constants import OUTPUT_NAME, OUTPUT_SHAPE
+GRAPH: Final = GraphSpec(patch_tensors(), (PATCH_LOGITS,))
 
 
 def prepare_model_o(path: str, n_rays: int | None) -> bytes:
     """Prepare identical graph bytes for native and browser runtime paths.
 
-    ``None`` retains dynamic ray dimensions for the metadata-fallback probe.
+    ``None`` retains the dynamic ray axis for the metadata-fallback probe.
     """
     model = onnx.load(path)
-    validate_model_o(model, n_rays)
-    return prepare_graph(model, {} if n_rays is None else {"n_rays": n_rays})
+    validate_model_o(model)
+    return prepare_graph(model, {} if n_rays is None else {RAY_AXIS: n_rays})
 
 
-def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
-    """Reject incompatible exports before allocating GPU buffers or a session."""
-    inputs = {value.name: value for value in model.graph.input}
-    specs = output_specs(n_rays or 1)
-    if set(inputs) != {spec.name for spec in specs}:
-        raise ValueError("ModelO export does not match the seven required input tensors")
-    for spec in specs:
-        tensor = inputs[spec.name].type.tensor_type
-        dimensions = tensor.shape.dim
-        if tensor.elem_type != helper.np_dtype_to_tensor_dtype(spec.dtype) or len(
-            dimensions
-        ) != len(spec.shape):
-            raise ValueError(f"ModelO {spec.name} type/rank does not match the runtime")
-        for axis, (actual, expected) in enumerate(zip(dimensions, spec.shape, strict=True)):
-            if axis == 0 and spec.name != "ct_patch" and (actual.dim_param or n_rays is None):
-                continue
-            if actual.dim_value != expected:
-                raise ValueError(
-                    f"ModelO {spec.name} axis {axis}: expected {expected}, got {actual.dim_value}. "
-                    f"Required ray features: {FEATURE_CHANNELS}"
-                )
-    outputs = list(model.graph.output)
-    if len(outputs) != 1 or outputs[0].name != OUTPUT_NAME:
-        raise ValueError("ModelO export must return only mask_logits")
-    tensor = outputs[0].type.tensor_type
-    if tensor.elem_type != TensorProto.FLOAT or [d.dim_value for d in tensor.shape.dim] != list(
-        OUTPUT_SHAPE
-    ):
-        raise ValueError("ModelO mask_logits must be float32 [1,1,48,48,48]")
+def validate_model_o(model: onnx.ModelProto) -> None:
+    """Reject incompatible exports before allocating device buffers or a session."""
+    validate_graph(model, GRAPH, "ModelO")
     metadata = {entry.key: entry.value for entry in model.metadata_props}
     if "feature_channels" not in metadata:
         raise ValueError("ModelO export must declare its ordered feature_channels metadata")

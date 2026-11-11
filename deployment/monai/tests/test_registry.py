@@ -22,10 +22,10 @@ class OrdinaryImageWorkflow:
         "Another image model", "Registry fixture", {"target": 1}, 3, "image"
     )
 
-    def prepare(self, request, artifact, workspace):
+    def prepare(self, request, artifact, workspace, report_progress):
         raise AssertionError("Configuration must not execute inference")
 
-    def read_result(self, request, workspace):
+    def read_result(self, workspace):
         raise AssertionError("Configuration must not read inference output")
 
 

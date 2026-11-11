@@ -61,7 +61,6 @@ import sys
 sys.path[:0] = sys.argv[1:]
 import arg_inference
 from arg_inference.plans import Plan, load_plan
-import model_o_inference.constants
 from ray_patch_inference.constants import V6_RAY_GEOMETRY
 from ray_patch_inference.geometry import RayGeometryConfig
 from ray_patch_inference.shaders import patch_shader

@@ -271,7 +271,7 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
             manifest["volume_shape"]
         )
         case = PackedRayCase(volume, (1, 1, 1), geometry, np.array(first["center"]), first["h0"])
-        builder = DawnPatchInputs(host, case, ct_buffer=ct, initialize=False)
+        builder = DawnPatchInputs(host, case, ct_buffer=ct)
         resources.callback(builder.close)
         assert builder.storage["volume_zyx"] is ct
         addresses = {name: tensor.owner.address for name, tensor in builder.gpu_inputs.items()}
@@ -302,7 +302,7 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
             errors = {}
             for output in spec["outputs"]:
                 dtype = np.dtype(output["dtype"])
-                actual = host.read(builder.input_buffers[output["name"]], dtype)
+                actual = host.read(builder.storage[output["name"]], dtype)
                 expected = np.fromfile(directory / output["expected"], dtype)
                 total = float(host.read(totals[output["name"] + "_total"].owner)[0])
                 np.testing.assert_allclose(

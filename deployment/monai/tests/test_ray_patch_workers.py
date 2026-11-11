@@ -43,7 +43,7 @@ from monai_service.models import model_o, model_p
 from monai_service.models.ray_patch import RayPatchSettings, RayPatchWorkflow
 from monai_service.registry import from_env
 from monai_service.schemas.execution import ProcessConfig
-from tests.fixtures import FixedArtifactSource, NativeRequestHarness
+from tests.fixtures import FixedArtifactSource, NativeRequestHarness, RecordingProgress
 
 POLYLINES = {"polylines_zyx": [[[3.25, 6, 5], [4.25, 6, 5]], [[7, 8, 9], [6.5, 8, 9]]]}
 
@@ -141,12 +141,13 @@ def _request(ct_path: Path, polylines: object = POLYLINES) -> InferenceRequest[R
     return InferenceRequest(ct_path, RayPatchParameters.model_validate(polylines))
 
 
+@pytest.mark.parametrize("report_progress", [False, True])
 @pytest.mark.parametrize("queue_depth", [1, 2, 4])
 def test_workflow_binds_the_model_assets_and_polylines(
-    tmp_path, ct_path, artifact, model, queue_depth
+    tmp_path, ct_path, artifact, model, queue_depth, report_progress
 ) -> None:
     workflow = model.workflow(assets=tmp_path / "assets", queue_depth=queue_depth)
-    invocation = workflow.prepare(_request(ct_path), artifact, tmp_path)
+    invocation = workflow.prepare(_request(ct_path), artifact, tmp_path, report_progress)
     bindings = {binding.name: binding for binding in invocation.bindings}
     assert workflow.descriptor.input_profile == "polylines" and workflow.descriptor.cancellable
     assert json.loads(bindings["parameters"].path.read_text()) == {**POLYLINES, "overlap": 0.5}
@@ -158,7 +159,7 @@ def test_workflow_binds_the_model_assets_and_polylines(
     assert arguments[arguments.index("--backend") + 1] == "auto"
     for name, value in model.default_sizes.items():
         assert arguments[arguments.index("--" + name.replace("_", "-")) + 1] == str(value)
-    assert "--progress" not in arguments
+    assert ("--progress" in arguments) is report_progress
 
 
 @pytest.mark.parametrize("backend", ["auto", "cuda", "cpu"])
@@ -166,7 +167,9 @@ def test_workflows_without_dawn_need_no_native_assets_and_probe_no_device(
     tmp_path, ct_path, artifact, model, monkeypatch, backend
 ) -> None:
     monkeypatch.setattr(device_selection, "select_execution", lambda *_a, **_k: pytest.fail())
-    invocation = model.workflow(backend=backend).prepare(_request(ct_path), artifact, tmp_path)
+    invocation = model.workflow(backend=backend).prepare(
+        _request(ct_path), artifact, tmp_path, False
+    )
     assert invocation.arguments[invocation.arguments.index("--backend") + 1] == backend
     assert "--assets" not in invocation.arguments
     assert "assets" not in {binding.name for binding in invocation.bindings}
@@ -218,7 +221,7 @@ def test_direct_inference_passes_the_settings_and_model(
 
     model.fake_runtime(monkeypatch, predict)
     result = model.workflow(backend="cuda", queue_depth=2).infer(
-        _request(ct_path), artifact, tmp_path
+        _request(ct_path), artifact, tmp_path, None
     )
     ((image, model_path, output, parameters, execution),) = calls
     assert (image, model_path, output) == (ct_path, artifact.path, tmp_path / "mask.nii.gz")
@@ -231,21 +234,23 @@ def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
     tmp_path, ct_path, artifact, model, monkeypatch
 ) -> None:
     native = NativeRequestHarness()
+    progress = RecordingProgress()
 
     def predict(_image, _model, _output, _parameters, execution):
         observer = _device(execution).observer
         assert observer is not None
         observer(PatchProgress(1, 2))
-        assert native.progress.counts == [(1, 2)]
+        assert progress.counts == [(1, 2)]
         native.cancel()
         observer(PatchProgress(2, 2))
         pytest.fail("Continued after cancellation")
 
     model.fake_runtime(monkeypatch, predict)
     workflow = model.workflow(assets=tmp_path)
-    assert native.run(lambda: workflow.infer(_request(ct_path), artifact, tmp_path)) is None
+    request = _request(ct_path)
+    assert native.run(lambda: workflow.infer(request, artifact, tmp_path, progress.publish)) is None
     assert native.cancelled
-    assert native.progress.counts == [(1, 2)]
+    assert progress.counts == [(1, 2)]
 
 
 @pytest.mark.parametrize("vertex", [[-0.6, 6, 5], [6, 12, 5], [6, 6, 11.5], [32768, 6, 5]])
@@ -255,9 +260,11 @@ def test_polylines_outside_the_ct_are_rejected_before_running(
     polylines = {"polylines_zyx": [POLYLINES["polylines_zyx"][0], [[7, 8, 9], vertex]]}
     model.fake_runtime(monkeypatch, lambda *_args: pytest.fail("Ran inference"))
     workflow = model.workflow(assets=tmp_path)
-    for stage in (workflow.prepare, workflow.infer):
-        with pytest.raises(InvalidRequest, match="Polyline 1 has vertices outside"):
-            stage(_request(ct_path, polylines), artifact, tmp_path)
+    request = _request(ct_path, polylines)
+    with pytest.raises(InvalidRequest, match="Polyline 1 has vertices outside"):
+        workflow.prepare(request, artifact, tmp_path, False)
+    with pytest.raises(InvalidRequest, match="Polyline 1 has vertices outside"):
+        workflow.infer(request, artifact, tmp_path, None)
 
 
 def _worker_argv(tmp_path: Path, model: Model) -> list[str]:
@@ -385,7 +392,7 @@ def test_process_execution_runs_the_worker_with_the_staged_request(
         ),
         tmp_path / "requests",
     )
-    result = service.infer(_request(ct_path))
+    result = service.infer(_request(ct_path), None)
     options = result.metadata["options"]
     assert isinstance(options, dict)
     assert Path(options["--model"]) == artifact.path and Path(options["--assets"]) == tmp_path

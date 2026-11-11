@@ -10,15 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import onnx
+from ray_patch_inference.graph_contract import RAY_AXIS, require_static, validate_graph
 from ray_patch_inference.graph_preparation import prepare_graph
 
-from .graphs import (
-    context_dimensions,
-    graph_specs,
-    rays_dimensions,
-    require_static,
-    validate_graph,
-)
+from .graphs import CONTEXT_AXES, graph_specs
 from .manifest import GRAPHS, ModelPManifest, load_manifest
 from .tiles import grid_strides
 
@@ -43,17 +38,17 @@ def load_bundle(directory: Path, *, ray_chunk: int, tile_core: int) -> ModelPBun
     tile_input = tile_core + 2 * manifest.halo_voxels
     specs = graph_specs(manifest.spatial_projection_channels, manifest.deepsets_hidden)
     dimensions = {
-        "context.onnx": context_dimensions(tile_input),
-        "rays.onnx": rays_dimensions(ray_chunk),
+        "context.onnx": dict.fromkeys(CONTEXT_AXES, tile_input),
+        "rays.onnx": {RAY_AXIS: ray_chunk},
         "decoder.onnx": {},
     }
     prepared, output_shapes = {}, {}
     for name in GRAPHS:
         model = onnx.load(directory / name)
-        validate_graph(model, specs[name], name)
+        validate_graph(model, specs[name], f"ModelP {name}")
         prepared[name] = prepare_graph(model, dimensions[name])
         session_graph = onnx.load_from_string(prepared[name])
-        require_static(session_graph, name)
+        require_static(session_graph, f"ModelP {name}")
         output_shapes[name] = [
             [dim.dim_value for dim in value.type.tensor_type.shape.dim]
             for value in session_graph.graph.output

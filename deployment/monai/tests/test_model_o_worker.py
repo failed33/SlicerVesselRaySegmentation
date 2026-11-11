@@ -241,7 +241,7 @@ def test_sparse_selected_patch_gpu_geometry_matches_dense_reference(
         )
         actual = driver._ray_case(volume, context, plan, capacity)
         expected = driver._ray_case(volume, context, reference, capacity)
-        for field in ("packed_geometry", "center"):
+        for field in ("geometry", "center"):
             np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
         assert actual.h0 == expected.h0
 
@@ -300,12 +300,12 @@ def test_smaller_capacity_keeps_real_ray_geometry_and_invalid_padding() -> None:
     volume = SimpleNamespace(array=np.zeros((12,) * 3, dtype=np.float32), spacing=(1.4, 1.1, 0.8))
     plan = PatchPlan(np.array([6, 6, 6]), np.array([1, 0]), 250.0)
     small, large = (driver._ray_case(volume, context, plan, capacity) for capacity in (4, 8))
-    np.testing.assert_array_equal(small.packed_geometry, large.packed_geometry[:4])
-    lattice = small.packed_geometry[:, 1:].view(np.int32)
+    np.testing.assert_array_equal(small.geometry, large.geometry[:4])
+    lattice = small.geometry[:, 1:].view(np.int32)
     np.testing.assert_array_equal(lattice[:2], context.ray_lattice_fp[[1, 0]])
     np.testing.assert_array_equal(lattice[2:, :3], np.full((2, 3), -2 * FIXED_POINT_SCALE))
     np.testing.assert_array_equal(lattice[2:, 3:], np.zeros((2, 3), dtype=np.int32))
-    np.testing.assert_array_equal(small.packed_geometry[2:, 0].view(np.float32), np.ones(2))
+    np.testing.assert_array_equal(small.geometry[2:, 0].view(np.float32), np.ones(2))
     assert small.volume is large.volume is volume.array
     assert small.h0 == large.h0 == plan.h0
     np.testing.assert_array_equal(small.center, large.center)

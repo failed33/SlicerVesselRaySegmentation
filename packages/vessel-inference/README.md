@@ -3,8 +3,8 @@
 `vessel-inference` supplies shared ARG and ModelO inference. `ray_patch_inference`
 holds the model-agnostic part of ray-patch inference: v6 constants and geometry,
 request schema, CPU preparation and planning, the Slang patch-input kernel with its
-Dawn and CUDA builders, generic ONNX graph preparation, stitching, the request
-driver and the automatic device policy. `model_o_inference` adds the seven-input
+Dawn and CUDA builders, the graph contract check, generic ONNX graph preparation,
+stitching, the request driver and the automatic device policy. `model_o_inference` adds the seven-input
 ModelO graph contract and its Dawn, CUDA and CPU pipelines. `model_p_inference` holds
 ModelP's CT-context rule, which training imports, its bundle contract, device kernels
 and Dawn, CUDA and CPU runtimes. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
@@ -22,7 +22,9 @@ ModelO uses exactly two ordered ray-feature channels, `hu_normalized` and
 `position`, within its seven input tensors. Exports must declare that ordered
 list as JSON in ONNX `feature_channels` metadata, and must declare the v6 sampling
 and planner contract listed in `ray_patch_inference.metadata.V6_METADATA`. The runtime
-validates names, shapes, dtypes and that metadata before session creation.
+validates that metadata and, with `ray_patch_inference.graph_contract.validate_graph`,
+the ordered names, dtypes and shapes, with the ray axis named `n_rays`, and the absence
+of operators the WebGPU provider lacks, before session creation.
 
 Preparation implements the v6 training contract. Origins are placed at most 1 mm
 apart along each polyline, including both endpoints, and quantized to Q16. Origins

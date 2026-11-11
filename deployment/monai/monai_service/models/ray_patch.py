@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
 
-from label_inference.control import ProgressSink, check_cancelled, current_progress
+from label_inference.control import check_cancelled
 from pydantic import BeforeValidator, TypeAdapter, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from ray_patch_inference.patch_execution import (
@@ -34,6 +34,7 @@ from monai_service.contracts import (
     InvalidRequest,
     Invocation,
     ModelDescriptor,
+    ProgressReport,
     ResolvedArtifact,
 )
 from monai_service.worker_io import (
@@ -112,9 +113,9 @@ def _require_polylines_inside(request: InferenceRequest[RayPatchParameters], mod
         raise InvalidRequest(str(error)) from error
 
 
-def _report_patch(sink: ProgressSink, progress: PatchProgress) -> None:
+def _report_patch(report: ProgressReport, progress: PatchProgress) -> None:
     check_cancelled()  # Direct execution stops at patch boundaries.
-    sink.publish(progress.completed, progress.total)
+    report(progress.completed, progress.total)
 
 
 @dataclass(frozen=True)
@@ -124,12 +125,14 @@ class RayPatchWorkflow[S: RayPatchSettings]:
     descriptor: ModelDescriptor
     settings: S
     predict: Predict[S]
+    read_result = staticmethod(read_worker_result)
 
     def prepare(
         self,
         request: InferenceRequest[RayPatchParameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        report_progress: bool,
     ) -> Invocation:
         """Stage the polylines and bind the CT, model artifact and native assets."""
         _require_polylines_inside(request, self.descriptor.title)
@@ -146,7 +149,7 @@ class RayPatchWorkflow[S: RayPatchSettings]:
                 *(("--assets", FileArgument("assets")) if assets else ()),
                 "--parameters",
                 FileArgument("parameters"),
-                *(("--progress",) if current_progress.get() is not None else ()),
+                *(("--progress",) if report_progress else ()),
             ),
             bindings=(
                 *files.bindings,
@@ -156,20 +159,15 @@ class RayPatchWorkflow[S: RayPatchSettings]:
             ),
         )
 
-    def read_result(
-        self, request: InferenceRequest[RayPatchParameters], workspace: Path
-    ) -> InferenceResult:
-        return read_worker_result(workspace)
-
     def infer(
         self,
         request: InferenceRequest[RayPatchParameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
         _require_polylines_inside(request, self.descriptor.title)
-        sink = current_progress.get()
-        observer = None if sink is None else partial(_report_patch, sink)
+        observer = None if progress is None else partial(_report_patch, progress)
         output = workspace / "mask.nii.gz"
         metadata = self.predict(
             request.image, artifact.path, output, request.parameters, self.settings, observer

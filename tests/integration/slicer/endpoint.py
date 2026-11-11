@@ -183,8 +183,8 @@ def create_application(
                 cancellable=True,
             )
 
-        def prepare(self, request, artifact, workspace):
-            invocation = super().prepare(request, artifact, workspace)
+        def prepare(self, request, artifact, workspace, report_progress):
+            invocation = super().prepare(request, artifact, workspace, report_progress)
             parameters = workspace / "parameters.json"
             parameters.write_text(request.parameters.model_dump_json())
             return replace(
@@ -199,7 +199,7 @@ def create_application(
                 bindings=(*invocation.bindings, FileBinding("parameters", parameters)),
             )
 
-        def infer(self, request, artifact, workspace):
+        def infer(self, request, artifact, workspace, progress):
             raise NotImplementedError("The workflow fixture requires its process executor")
 
     executor = LocalProcessExecutor(

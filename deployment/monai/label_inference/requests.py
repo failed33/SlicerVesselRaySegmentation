@@ -7,7 +7,7 @@ every field it sets is listed here once.
 from collections.abc import Mapping
 from typing import Any, get_args
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError
 from pydantic_core import ErrorType
 
 _PUBLIC_ERROR_MESSAGES = frozenset(get_args(ErrorType)) - {
@@ -53,9 +53,3 @@ def request_parameters(request: Mapping[str, Any]) -> dict[str, Any]:
     """Remove Label's envelope fields before validating application parameters."""
     envelope = _RESERVED_FIELDS | _LABEL_OPTIONS
     return {key: value for key, value in request.items() if key not in envelope}
-
-
-class NoParameters(BaseModel):
-    """An inference request with no caller-selectable parameters."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")

@@ -73,11 +73,11 @@ def test_capacity_builders_borrow_one_request_ct_upload_and_never_close_it() -> 
     ct_buffer = host.empty(first.volume.shape, first.volume.dtype)
     host.upload(ct_buffer, first.volume)
     for case in (first, _case(4)):
-        builder = DawnPatchInputs(cast(DawnHost, host), case, ct_buffer=ct_buffer, initialize=False)
+        builder = DawnPatchInputs(cast(DawnHost, host), case, ct_buffer=ct_buffer)
         assert builder.storage["volume_zyx"] is ct_buffer
         assert host.kernels[-1].dispatches == []
         assert not any(buffer is builder.storage["ray_geometry"] for buffer, _values in host.writes)
-        builder.write_geometry(case.packed_geometry)
+        builder.write_geometry(case.geometry)
         builder.generate(case.center, case.h0)
         assert len(host.kernels[-1].dispatches) == 1
         builder.close()
@@ -96,9 +96,11 @@ def test_owned_case_uploads_its_volume_and_generates_example_inputs() -> None:
     host = _Host()
     case = _case()
     builder = DawnPatchInputs(cast(DawnHost, host), case)
+    builder.write_geometry(case.geometry)
+    builder.generate(case.center, case.h0)
     assert len(host.kernels[0].dispatches) == 1
     np.testing.assert_array_equal(host.writes[0][1], case.volume)
-    np.testing.assert_array_equal(host.writes[1][1], case.packed_geometry)
+    np.testing.assert_array_equal(host.writes[1][1], case.geometry)
     assert builder.gpu_inputs["ray_mask"].dtype == np.dtype(bool)
     assert builder.gpu_inputs["voxel_indices"].dtype == np.dtype(np.int64)
     builder.close()
@@ -118,9 +120,8 @@ def test_direct_packed_case_preserves_q16_bits_and_uploads_without_quantization(
     hu = np.array([-1024.25, -0.0], dtype=np.float32)
     geometry = pack_ray_geometry(lattice, hu)
     packed = PackedRayCase(case.volume, case.spacing, geometry, case.center, case.h0)
-    builder = DawnPatchInputs(cast(DawnHost, host), packed, initialize=False)
-    assert packed.packed_geometry is geometry
-    builder.write_geometry(packed.packed_geometry)
+    builder = DawnPatchInputs(cast(DawnHost, host), packed)
+    builder.write_geometry(packed.geometry)
     np.testing.assert_array_equal(host.writes[-1][1][:, 1:].view(np.int32), lattice)
     np.testing.assert_array_equal(host.writes[-1][1][:, 0], hu.view(np.uint32))
     changed = geometry.copy()
@@ -166,7 +167,7 @@ def test_failed_builder_closes_owned_buffers_and_preserves_borrowed_ct(borrow_ct
 @pytest.mark.parametrize("dtype,shape", [(np.float32, (2, 7)), (np.uint32, (3, 7))])
 def test_packed_geometry_upload_rejects_wrong_dtype_or_capacity(dtype, shape) -> None:
     host = _Host()
-    builder = DawnPatchInputs(cast(DawnHost, host), _case(), initialize=False)
+    builder = DawnPatchInputs(cast(DawnHost, host), _case())
     writes = len(host.writes)
     with pytest.raises(ValueError, match="Packed geometry"):
         builder.write_geometry(np.zeros(shape, dtype=dtype))

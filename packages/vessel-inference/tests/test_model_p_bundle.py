@@ -19,18 +19,17 @@ from model_p_inference.constants import (
     TILE_CORE,
     VOXELS,
 )
-from model_p_inference.graphs import (
-    GraphSpec,
-    context_dimensions,
-    graph_specs,
-    rays_dimensions,
-    require_static,
-    validate_graph,
-)
+from model_p_inference.graphs import CONTEXT_AXES, graph_specs
 from model_p_inference.manifest import GRAPHS, MANIFEST, load_manifest
 from model_p_inference.tiles import plan_tiles
 from onnx import TensorProto, helper, numpy_helper
 from ray_patch_inference.constants import FEATURE_CHANNELS, RAY_LENGTH
+from ray_patch_inference.graph_contract import (
+    RAY_AXIS,
+    GraphSpec,
+    require_static,
+    validate_graph,
+)
 from ray_patch_inference.graph_preparation import OPSET, prepare_graph
 from ray_patch_inference.metadata import V6_METADATA
 from ray_patch_inference.patch_execution import CudaExecution
@@ -132,14 +131,12 @@ def test_tiny_exports_satisfy_the_specs_and_prepare_to_static_sessions():
     assert layout.level_shapes == ((12, 12, 12), (12, 6, 6), (6, 3, 3))
     (tile_input, *_) = layout.input_shape
     context = onnx.load_from_string(
-        prepare_graph(graphs["context.onnx"], context_dimensions(tile_input))
+        prepare_graph(graphs["context.onnx"], dict.fromkeys(CONTEXT_AXES, tile_input))
     )
     require_static(context, "context")
     produced = [[d.dim_value for d in v.type.tensor_type.shape.dim] for v in context.graph.output]
     assert produced == [[1, PROJECTION, *shape] for shape in layout.level_shapes]
-    rays = onnx.load_from_string(
-        prepare_graph(graphs["rays.onnx"], rays_dimensions(RAY_CHUNK_SIZE))
-    )
+    rays = onnx.load_from_string(prepare_graph(graphs["rays.onnx"], {RAY_AXIS: RAY_CHUNK_SIZE}))
     require_static(rays, "rays")
     shapes = {v.name: [d.dim_value for d in v.type.tensor_type.shape.dim] for v in rays.graph.input}
     assert shapes["ray_features"] == [RAY_CHUNK_SIZE, RAY_LENGTH, 2]

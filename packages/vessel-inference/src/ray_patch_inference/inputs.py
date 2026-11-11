@@ -27,10 +27,6 @@ class PackedRayCase:
     def n_rays(self) -> int:
         return len(self.geometry)
 
-    @property
-    def packed_geometry(self) -> np.ndarray:
-        return self.geometry
-
 
 def pack_ray_geometry(lattice_fp: np.ndarray, origin_hu: np.ndarray) -> np.ndarray:
     """Pack float32 HU and six int32 Q16 coordinates without float conversion."""

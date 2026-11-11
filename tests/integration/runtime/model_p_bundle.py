@@ -27,11 +27,12 @@ from model_p_inference.constants import (
     LEVELS,
     VOXELS,
 )
-from model_p_inference.graphs import LOGITS, graph_specs
+from model_p_inference.graphs import graph_specs
 from model_p_inference.manifest import MANIFEST
 from numpy.typing import ArrayLike
 from onnx import TensorProto, helper, numpy_helper
 from ray_patch_inference.constants import FEATURE_CHANNELS, PATCH_SIZE
+from ray_patch_inference.graph_contract import LOGITS
 from ray_patch_inference.graph_preparation import OPSET
 from ray_patch_inference.metadata import V6_METADATA
 

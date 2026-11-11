@@ -89,8 +89,7 @@ def _patch_dawn_group(monkeypatch, host: _Host, *, nonfinite: float | None = Non
             if on_close is not None:
                 on_close()
 
-    def inputs(_host, _case, *, ct_buffer, initialize):
-        assert not initialize
+    def inputs(_host, _case, *, ct_buffer):
         borrowed_ct.append(ct_buffer)
         return SimpleNamespace(
             write_geometry=lambda _geometry: host.events.append("geometry"),
@@ -115,7 +114,7 @@ def _pipeline(monkeypatch, host: _Host, *, nonfinite: float | None = None):
 
 def _case(plan: PatchPlan) -> SimpleNamespace:
     return SimpleNamespace(
-        packed_geometry=np.zeros((1, 7), dtype=np.uint32),
+        geometry=np.zeros((1, 7), dtype=np.uint32),
         center=plan.center_zyx,
         h0=plan.h0,
         n_rays=1,

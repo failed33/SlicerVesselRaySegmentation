@@ -11,6 +11,8 @@ Parameters = TypeVar("Parameters")
 
 # The inputs a task needs besides the CT, advertised to clients by these names.
 type InputProfile = Literal["image", "polylines"]
+# Publishes completed and total patch counts of the running request, from any thread.
+type ProgressReport = Callable[[int, int], None]
 
 
 class InferenceError(RuntimeError):
@@ -132,8 +134,11 @@ class Executor(Protocol):
     @property
     def supports_cancellation(self) -> bool: ...
 
-    def run(self, invocation: Invocation) -> ExecutionResult:
-        """Execute, retrieve writable outputs, and finish execution cleanup."""
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
+        """Execute, retrieve writable outputs, and finish execution cleanup.
+
+        Executors that support progress forward the worker's counts to ``progress``.
+        """
         ...
 
 
@@ -142,9 +147,13 @@ class InferenceWorkflow(Protocol[Parameters]):
     def descriptor(self) -> ModelDescriptor: ...
 
     def infer(
-        self, request: InferenceRequest[Parameters], artifact: ResolvedArtifact, workspace: Path
+        self,
+        request: InferenceRequest[Parameters],
+        artifact: ResolvedArtifact,
+        workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
-        """Run inference directly in the Label environment."""
+        """Run inference directly in the Label environment, reporting to ``progress``."""
         ...
 
     def prepare(
@@ -152,14 +161,16 @@ class InferenceWorkflow(Protocol[Parameters]):
         request: InferenceRequest[Parameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        report_progress: bool,
     ) -> Invocation:
-        """Stage inputs and describe the complete operation."""
+        """Stage inputs and describe the complete operation.
+
+        ``report_progress`` asks a worker that counts its progress to report it.
+        """
         ...
 
-    def read_result(
-        self, request: InferenceRequest[Parameters], workspace: Path
-    ) -> InferenceResult:
-        """Validate and interpret workflow outputs within the workspace."""
+    def read_result(self, workspace: Path) -> InferenceResult:
+        """Validate and interpret the outputs the prepared operation left in the workspace."""
         ...
 
 

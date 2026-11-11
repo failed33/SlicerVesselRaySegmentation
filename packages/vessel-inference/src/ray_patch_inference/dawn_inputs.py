@@ -19,15 +19,13 @@ from .shaders import patch_shader
 
 
 class DawnPatchInputs:
-    """Own patch buffers and a shader, optionally borrowing the request's CT."""
+    """Own patch buffers and a shader, optionally borrowing the request's CT.
+
+    Each patch uploads its geometry with ``write_geometry``, then ``generate`` builds it.
+    """
 
     def __init__(
-        self,
-        host: DawnHost,
-        case: PackedRayCase,
-        *,
-        ct_buffer: Buffer | None = None,
-        initialize: bool = True,
+        self, host: DawnHost, case: PackedRayCase, *, ct_buffer: Buffer | None = None
     ) -> None:
         self.host = host
         self.case = case
@@ -55,14 +53,7 @@ class DawnPatchInputs:
                 self.storage[spec.name] = buffer
             self.kernel = host.kernel(patch_shader("wgsl"), self.storage)
             resources.callback(self.kernel.close)
-            if initialize:
-                self.write_geometry(case.packed_geometry)
-                self.generate(case.center, case.h0)
             self._resources = resources.pop_all()
-
-    @property
-    def input_buffers(self) -> dict[str, Buffer]:
-        return {spec.name: self.storage[spec.name] for spec in self.specs}
 
     def write_geometry(self, geometry: np.ndarray) -> None:
         """Upload an existing packed lattice for this builder's ray capacity."""

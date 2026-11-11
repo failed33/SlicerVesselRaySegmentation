@@ -15,11 +15,11 @@ from cuda_ort.host import CudaHost
 from cuda_ort.session import PROVIDER, CudaSession
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.cuda_inputs import CudaPatchInputs
+from ray_patch_inference.graph_contract import LOGITS, LOGITS_SHAPE
 from ray_patch_inference.inputs import PackedRayCase
 from ray_patch_inference.patch_execution import PatchBackend
 from ray_patch_inference.stitching import mask_from_logits
 
-from .constants import OUTPUT_NAME, OUTPUT_SHAPE
 from .graph import prepare_model_o
 
 
@@ -41,14 +41,14 @@ class CudaPatchInference:
         self, host: CudaHost, model_path: Path, case: PackedRayCase, volume: ort.OrtValue
     ) -> None:
         self.host = host
-        self.logits = host.empty(OUTPUT_SHAPE, np.dtype(np.float32))
+        self.logits = host.empty(LOGITS_SHAPE, np.dtype(np.float32))
         self._inputs = CudaPatchInputs(host, case, volume)
         try:
             self.session = CudaSession(
                 host,
                 prepare_model_o(str(model_path), case.n_rays),
                 self._inputs.gpu_inputs,
-                {OUTPUT_NAME: self.logits},
+                {LOGITS: self.logits},
             )
         except BaseException:
             self._inputs.close()

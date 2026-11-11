@@ -23,7 +23,6 @@ from monai_service.contracts import (
     FileArgument,
     FileBinding,
     InferenceRequest,
-    InferenceResult,
     Invocation,
     ModelDeployment,
     ModelDescriptor,
@@ -72,12 +71,14 @@ class ThreeLabelWorkflow:
         3,
         "image",
     )
+    read_result = staticmethod(read_worker_result)
 
     def prepare(
         self,
         request: InferenceRequest[ThreeLabelParameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        report_progress: bool,
     ) -> Invocation:
         prepare_worker_files(request.image, workspace)
         (workspace / "output" / "metadata.json").write_text('{"test_only": true}')
@@ -91,11 +92,6 @@ class ThreeLabelWorkflow:
                 FileBinding("result", workspace / "output", writable=True),
             ),
         )
-
-    def read_result(
-        self, request: InferenceRequest[ThreeLabelParameters], workspace: Path
-    ) -> InferenceResult:
-        return read_worker_result(workspace)
 
 
 @pytest.fixture

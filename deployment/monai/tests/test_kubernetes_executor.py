@@ -7,20 +7,34 @@ from pathlib import PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
+import SimpleITK as sitk
 import yaml
+from ray_patch_inference.schemas import RayPatchParameters
 
 from monai_service.adapters import kubernetes as adapter
 from monai_service.adapters.executor_config import executor_from_env
+from monai_service.application import InferenceService
 from monai_service.contracts import (
+    ArtifactIdentity,
     ExecutionError,
     ExecutionTimeout,
     FileArgument,
     FileBinding,
+    InferenceRequest,
     Invocation,
+    ModelDeployment,
+    ResolvedArtifact,
 )
+from monai_service.models.model_o import ModelOSettings
 from monai_service.schemas.execution import KubernetesConfig
-from tests.fixtures import NativeRequestHarness
+from tests.fixtures import (
+    FixedArtifactSource,
+    NativeRequestHarness,
+    RecordingProgress,
+    model_o_workflow,
+)
 
 
 class ApiError(Exception):
@@ -129,12 +143,51 @@ def _write_output(harness, namespace, body, **kwargs):
     (harness.shared / output["subPath"] / "mask.nii.gz").write_bytes(b"mask")
 
 
+@pytest.mark.parametrize("observed", [False, True])
+def test_service_requests_worker_progress_only_when_observed(harness, tmp_path, observed):
+    image = tmp_path / "ct.nii.gz"
+    sitk.WriteImage(sitk.GetImageFromArray(np.zeros((4, 4, 4), np.float32)), str(image))
+    model = tmp_path / "model"
+    model.mkdir()
+
+    def write_result(_namespace, body, **_kwargs):
+        mounts = body["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
+        mount = next(mount for mount in mounts if mount["mountPath"].endswith("/output"))
+        output = harness.shared / mount["subPath"]
+        (output / "mask.nii.gz").write_bytes(b"mask")
+        (output / "metadata.json").write_text('{"worker": "model_o"}')
+
+    harness.batch.create_namespaced_job.side_effect = write_result
+    service = InferenceService(
+        ModelDeployment(
+            model_o_workflow(ModelOSettings()),
+            FixedArtifactSource(
+                ResolvedArtifact(ArtifactIdentity("model-o", "1", "models:/model-o/1"), model)
+            ),
+            adapter.KubernetesExecutor(harness.config),
+            RayPatchParameters.model_validate,
+        ),
+        tmp_path / "requests",
+    )
+    parameters = RayPatchParameters.model_validate({"polylines_zyx": [[[1, 1, 1], [2, 1, 1]]]})
+    progress = RecordingProgress()
+    result = service.infer(
+        InferenceRequest(image, parameters), progress.publish if observed else None
+    )
+    _, body = harness.batch.create_namespaced_job.call_args.args
+    arguments = body["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert ("--progress" in arguments) is observed
+    assert result.metadata["worker"] == "model_o" and result.metadata["runtime"] == "kubernetes"
+    assert not progress.counts
+    result.path.unlink()
+
+
 def test_success_stages_external_upload_and_retrieves_output_before_cleaning(harness, tmp_path):
     invocation = _invocation(tmp_path)
     harness.batch.create_namespaced_job.side_effect = lambda *a, **kw: _write_output(
         harness, *a, **kw
     )
-    result = adapter.KubernetesExecutor(harness.config).run(invocation)
+    result = adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert result.runtime == "kubernetes"
     assert result.reference.startswith("monai/inference-")
     assert (tmp_path / "output" / "mask.nii.gz").read_bytes() == b"mask"
@@ -214,7 +267,7 @@ def test_shared_inputs_and_native_worker_policy_reach_job_unchanged(harness):
     harness.batch.create_namespaced_job.side_effect = lambda *a, **kw: _write_output(
         harness, *a, **kw
     )
-    adapter.KubernetesExecutor(config).run(invocation)
+    adapter.KubernetesExecutor(config).run(invocation, None)
     _, body = harness.batch.create_namespaced_job.call_args.args
     actual_pod = body["spec"]["template"]["spec"]
     actual_container = actual_pod["containers"][0]
@@ -246,7 +299,7 @@ def test_failed_job_logs_namespace_scoped_worker_and_deletes_it(harness, tmp_pat
     )
     harness.core.read_namespaced_pod_log.return_value = "worker rejected input"
     with pytest.raises(ExecutionError, match="Job failed"):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert "worker rejected input" in caplog.text
     assert harness.core.list_namespaced_pod.call_args.args == ("monai",)
     assert harness.core.read_namespaced_pod_log.call_args.args == ("worker-pod", "monai")
@@ -259,7 +312,7 @@ def test_pending_job_uses_total_deadline_and_is_cleaned(harness, tmp_path):
     reads = iter([_job(None)] * 3 + [ApiError(404)])
     harness.batch.read_namespaced_job.side_effect = lambda *a, **kw: _raise_or_return(next(reads))
     with pytest.raises(ExecutionTimeout):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert harness.clock.now == 3.0
     harness.batch.delete_namespaced_job.assert_called_once()
     assert not list(harness.shared.glob("job-*"))
@@ -270,7 +323,7 @@ def test_false_complete_condition_does_not_finish_the_request(harness, tmp_path)
     incomplete = _job("Complete")
     incomplete.status.conditions[0].status = "False"
     harness.batch.read_namespaced_job.side_effect = [incomplete, _job("Complete"), ApiError(404)]
-    adapter.KubernetesExecutor(harness.config).run(invocation)
+    adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert harness.clock.now == 1.0
 
 
@@ -278,7 +331,7 @@ def test_interrupted_worker_wait_still_removes_job_and_stage(harness, tmp_path):
     invocation = _invocation(tmp_path)
     harness.batch.read_namespaced_job.side_effect = [KeyboardInterrupt(), ApiError(404)]
     with pytest.raises(KeyboardInterrupt):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     harness.batch.delete_namespaced_job.assert_called_once()
     assert not list(harness.shared.glob("job-*"))
 
@@ -288,7 +341,7 @@ def test_failed_log_fetch_preserves_job_failure_and_cleanup(harness, tmp_path):
     harness.batch.read_namespaced_job.side_effect = [_job("Failed"), ApiError(404)]
     harness.core.list_namespaced_pod.side_effect = ApiError(403)
     with pytest.raises(ExecutionError, match="Job failed"):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     harness.batch.delete_namespaced_job.assert_called_once()
     assert not list(harness.shared.glob("job-*"))
 
@@ -306,7 +359,7 @@ def test_stage_is_retained_until_foreground_deletion_finishes(harness, tmp_path)
         return _raise_or_return(next(reads))
 
     harness.batch.read_namespaced_job.side_effect = read
-    adapter.KubernetesExecutor(harness.config).run(invocation)
+    adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert harness.clock.now == 1.0
     assert (tmp_path / "output" / "mask.nii.gz").read_bytes() == b"mask"
     assert not list(harness.shared.glob("job-*"))
@@ -323,7 +376,7 @@ def test_creation_api_failure_still_deletes_uncertain_job(harness, tmp_path):
     harness.batch.create_namespaced_job.side_effect = ApiError(500)
     harness.batch.delete_namespaced_job.side_effect = ApiError(404)
     with pytest.raises(ExecutionError, match="Could not execute"):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     harness.batch.delete_namespaced_job.assert_called_once()
     assert not list(harness.shared.glob("job-*"))
 
@@ -335,7 +388,7 @@ def test_cleanup_failure_preserves_stage_and_does_not_publish_output(harness, tm
     )
     harness.batch.delete_namespaced_job.side_effect = ApiError(403)
     with pytest.raises(adapter.JobCleanupError, match="clean up"):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert list(harness.shared.glob("job-*/output/mask.nii.gz"))
     assert not (tmp_path / "output" / "mask.nii.gz").exists()
 
@@ -345,7 +398,7 @@ def test_foreground_cleanup_has_its_own_bounded_wait(harness, tmp_path):
     harness.batch.read_namespaced_job.side_effect = None
     harness.batch.read_namespaced_job.return_value = _job("Complete")
     with pytest.raises(adapter.JobCleanupError):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert harness.clock.now == adapter.CLEANUP_TIMEOUT_SECONDS
     assert list(harness.shared.glob("job-*"))
 
@@ -358,7 +411,7 @@ def test_client_configuration_failure_removes_stage(harness, tmp_path, monkeypat
 
     monkeypatch.setattr(adapter, "_clients", unavailable)
     with pytest.raises(ExecutionError, match="client unavailable"):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert not list(harness.shared.glob("job-*"))
 
 
@@ -366,7 +419,7 @@ def test_missing_shared_mount_fails_before_job_creation(harness, tmp_path):
     invocation = _invocation(tmp_path)
     harness.shared.rmdir()
     with pytest.raises(ExecutionError, match="mounted directory"):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     harness.batch.create_namespaced_job.assert_not_called()
 
 
@@ -380,7 +433,7 @@ def test_worker_output_symlink_is_rejected_before_retrieval(harness, tmp_path):
 
     harness.batch.create_namespaced_job.side_effect = produce_symlink
     with pytest.raises(ExecutionError, match="symbolic links"):
-        adapter.KubernetesExecutor(harness.config).run(invocation)
+        adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert not list(harness.shared.glob("job-*"))
 
 
@@ -467,7 +520,7 @@ def test_yaml_section_aliases_are_preserved_without_mutating_loaded_policy(harne
     template["spec"]["template"]["metadata"] = metadata
     harness.config.job_template.write_text(yaml.safe_dump(template))
     executor = adapter.KubernetesExecutor(harness.config)
-    executor.run(invocation)
+    executor.run(invocation, None)
     _, body = harness.batch.create_namespaced_job.call_args.args
     assert body["metadata"] is body["spec"]["template"]["metadata"]
     assert body["metadata"]["name"].startswith("inference-")
@@ -493,7 +546,7 @@ def test_request_bindings_replace_only_named_workspace_entries(harness, tmp_path
     helper = {"name": "helper", "image": "helper-image", "volumeMounts": [native_mount]}
     pod["containers"].append(helper)
     harness.config.job_template.write_text(json.dumps(template))
-    adapter.KubernetesExecutor(harness.config).run(invocation)
+    adapter.KubernetesExecutor(harness.config).run(invocation, None)
     _, body = harness.batch.create_namespaced_job.call_args.args
     actual_pod = body["spec"]["template"]["spec"]
     assert actual_pod["volumes"] == [
@@ -523,10 +576,10 @@ def test_loaded_template_is_immutable_across_two_requests(harness, tmp_path):
         _job("Complete"),
         ApiError(404),
     ]
-    first = executor.run(invocation)
+    first = executor.run(invocation, None)
     # Replacing the source file after configuration must not change the loaded policy.
     harness.config.job_template.write_text("not a job")
-    second = executor.run(invocation)
+    second = executor.run(invocation, None)
     assert first.reference != second.reference
     assert executor._template.body == original_template
     assert not list(harness.shared.glob("job-*"))
@@ -544,7 +597,7 @@ def test_named_worker_can_follow_another_native_container(harness, tmp_path):
     other = {"name": "helper", "image": "helper-image", "command": ["true"]}
     template["spec"]["template"]["spec"]["containers"].insert(0, other)
     harness.config.job_template.write_text(json.dumps(template))
-    adapter.KubernetesExecutor(harness.config).run(invocation)
+    adapter.KubernetesExecutor(harness.config).run(invocation, None)
     _, body = harness.batch.create_namespaced_job.call_args.args
     containers = body["spec"]["template"]["spec"]["containers"]
     assert containers[0] == other
@@ -564,7 +617,7 @@ def test_worker_ownership_configuration_reaches_native_pod_security_context(
         "fsGroup": 1000,
     }
     harness.config.job_template.write_text(json.dumps(template))
-    adapter.KubernetesExecutor(harness.config).run(invocation)
+    adapter.KubernetesExecutor(harness.config).run(invocation, None)
     _, body = harness.batch.create_namespaced_job.call_args.args
     pod = body["spec"]["template"]["spec"]
     assert pod["securityContext"] == {"runAsUser": user, "runAsGroup": user, "fsGroup": 1000}
@@ -611,7 +664,7 @@ def test_model_directory_and_parameter_file_are_available_on_shared_pvc(harness,
         _write_output(harness, namespace, body, **kwargs)
 
     harness.batch.create_namespaced_job.side_effect = worker
-    adapter.KubernetesExecutor(harness.config).run(invocation)
+    adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert not list(harness.shared.glob("job-*"))
 
 
@@ -628,7 +681,7 @@ def test_writable_directory_retrieval_preserves_worker_deletions(harness, tmp_pa
         _write_output(harness, namespace, body, **kwargs)
 
     harness.batch.create_namespaced_job.side_effect = worker
-    adapter.KubernetesExecutor(harness.config).run(invocation)
+    adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert not (tmp_path / "output" / "obsolete.txt").exists()
     assert (tmp_path / "output" / "mask.nii.gz").read_bytes() == b"mask"
 
@@ -673,7 +726,7 @@ def test_official_client_serializes_job_and_deserializes_terminal_condition(
             )
 
     monkeypatch.setattr(adapter, "_clients", clients)
-    result = adapter.KubernetesExecutor(harness.config).run(invocation)
+    result = adapter.KubernetesExecutor(harness.config).run(invocation, None)
     assert result.runtime == "kubernetes"
     assert [method for method, _, _ in requests] == ["POST", "GET", "DELETE", "GET"]
     assert all("/apis/batch/v1/namespaces/monai/jobs" in url for _, url, _ in requests)
@@ -693,7 +746,9 @@ def test_cancellation_during_creation_stops_job_and_keeps_failed_cleanup_visible
         harness.batch.delete_namespaced_job.side_effect = ApiError(403)
     outcome = pytest.raises(adapter.JobCleanupError) if cleanup_fails else nullcontext()
     with outcome:
-        request.run(lambda: adapter.KubernetesExecutor(harness.config).run(_invocation(tmp_path)))
+        request.run(
+            lambda: adapter.KubernetesExecutor(harness.config).run(_invocation(tmp_path), None)
+        )
     assert request.cancelled is not cleanup_fails
     assert harness.batch.delete_namespaced_job.called
     assert bool(list(harness.shared.glob("job-*"))) is cleanup_fails
@@ -713,5 +768,7 @@ def test_cancelled_job_reports_failed_staging_cleanup(harness, tmp_path, monkeyp
     monkeypatch.setattr(adapter.KubernetesExecutor, "_run_job", cancelled)
     monkeypatch.setattr(adapter.StagedInvocation, "cleanup", failed_cleanup)
     with pytest.raises(PermissionError, match="PVC staging remains"):
-        request.run(lambda: adapter.KubernetesExecutor(harness.config).run(_invocation(tmp_path)))
+        request.run(
+            lambda: adapter.KubernetesExecutor(harness.config).run(_invocation(tmp_path), None)
+        )
     assert list(harness.shared.glob("job-*"))
