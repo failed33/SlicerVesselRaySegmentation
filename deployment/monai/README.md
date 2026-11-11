@@ -38,15 +38,24 @@ The wheel includes `asgi.py`, `vessel_deployment.py`, `label_app/main.py`,
 for native Label's logs and auxiliary files. Use a persistent writable work
 and session directory. Configure authentication and TLS for external hosting.
 
-ModelO defaults to Dawn and needs the `model-o` extra and the separately built
-matched native bundle. `MONAI_SERVICE_MODEL_O_ASSETS` points to its extracted
-location. Model weights are supplied separately.
+ModelO needs the `model-o` extra. `MONAI_SERVICE_MODEL_O_BACKEND` is `auto`
+(default), `dawn`, `cuda` or `cpu`. `auto` selects the device in the worker or
+direct-execution process that runs the request: CUDA when CUDA Python finds a device
+and ONNX Runtime offers its CUDA provider, else Dawn when
+`MONAI_SERVICE_MODEL_O_ASSETS` points to an extracted matched native bundle whose
+adapter is a hardware GPU, else ONNX Runtime's CPU provider; the worker log states
+the choice and why earlier devices were skipped. A software Dawn adapter (Lavapipe,
+WARP, SwiftShader) is skipped because the CPU is faster. `dawn` requires the native
+bundle and also runs on a software adapter; `dawn`, `cuda` and `cpu` fail when
+their device is unavailable, and a failed request is never rerun on another device.
+Result metadata names the device used in `backend` and `provider`. Model weights are
+supplied separately.
 
 ModelP is a separate, opt-in `polylines` task (`MONAI_SERVICE_ENABLE_MODEL_P`)
 with the same request schema and the same environment as ModelO: the `model-o`
 extra or the `model-o`/`model-o-cuda` groups. Its settings are
-`MONAI_SERVICE_MODEL_P_BACKEND` (`dawn` or `cuda`), `MONAI_SERVICE_MODEL_P_ASSETS`
-for Dawn, `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH` and the session sizes
+`MONAI_SERVICE_MODEL_P_BACKEND` (`auto`, `dawn`, `cuda` or `cpu`, as for ModelO),
+`MONAI_SERVICE_MODEL_P_ASSETS` for Dawn, `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH` and the session sizes
 `MONAI_SERVICE_MODEL_P_RAY_CHUNK_SIZE` and `MONAI_SERVICE_MODEL_P_TILE_CORE`, whose
 defaults are `model_p_inference.constants.RAY_CHUNK_SIZE` and `TILE_CORE`. Its model artifact is a bundle
 directory holding `manifest.json`, `context.onnx`, `rays.onnx` and `decoder.onnx`;

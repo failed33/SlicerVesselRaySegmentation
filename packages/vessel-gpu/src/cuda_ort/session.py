@@ -22,7 +22,8 @@ def create_cuda_session(
 ) -> ort.InferenceSession:
     """Open ``model`` on the host's stream; ``options`` may carry extra config entries.
 
-    Every node must run on CUDA unless ``options`` states a CPU fallback policy.
+    As ONNX Runtime's default, nodes without a CUDA kernel run on the CPU provider
+    unless ``options`` disable CPU fallback.
     """
     try:
         return _open_session(host, model, options)
@@ -39,10 +40,6 @@ def _open_session(
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-    try:
-        options.get_session_config_entry("session.disable_cpu_ep_fallback")
-    except RuntimeError:
-        options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
     options.add_session_config_entry("session.disable_prepacking", "1")
     options.add_session_config_entry("session.record_ep_graph_assignment_info", "1")
     session = ort.InferenceSession(

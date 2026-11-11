@@ -22,6 +22,28 @@ if TYPE_CHECKING:
 
     from .bundle import ModelPBundle
     from .sessions import SessionBinder
+    from .tiles import TileLayout
+
+
+def plan_request(
+    bundle: ModelPBundle, request: RayRequest, volume_shape: Sequence[int]
+) -> tuple[TileLayout, dict[str, object]]:
+    """Plan the tiles a request's rays touch and the facts every backend's ``prepare`` reports."""
+    manifest, chunk = bundle.manifest, bundle.ray_chunk
+    layout = request_tiles(
+        request.context.ray_lattice_fp,
+        volume_shape,
+        core=bundle.tile_core,
+        halo=manifest.halo_voxels,
+        spatial_strides=manifest.spatial_strides,
+        channels=manifest.spatial_projection_channels,
+    )
+    return layout, {
+        "ray_chunk_size": chunk,
+        "ray_chunks": sum(request.patch_rays) // chunk,
+        "tile_core": bundle.tile_core,
+        "context_tiles": layout.slots,
+    }
 
 
 class ModelPRequest[Buffer, Staged: SupportsClose]:
@@ -42,15 +64,7 @@ class ModelPRequest[Buffer, Staged: SupportsClose]:
 
     def prepare(self, request: RayRequest) -> dict[str, object]:
         """Encode the tiles the request's rays touch; report tile and chunk counts."""
-        manifest, chunk = self._bundle.manifest, self._bundle.ray_chunk
-        layout = request_tiles(
-            request.context.ray_lattice_fp,
-            self._volume_shape,
-            core=self._bundle.tile_core,
-            halo=manifest.halo_voxels,
-            spatial_strides=manifest.spatial_strides,
-            channels=manifest.spatial_projection_channels,
-        )
+        layout, facts = plan_request(self._bundle, request, self._volume_shape)
         self._atlas = ContextAtlas(
             self._device,
             self._sessions,
@@ -60,12 +74,7 @@ class ModelPRequest[Buffer, Staged: SupportsClose]:
             layout,
         )
         self._geometry_rows = max(request.patch_rays)
-        return {
-            "ray_chunk_size": chunk,
-            "ray_chunks": sum(request.patch_rays) // chunk,
-            "tile_core": self._bundle.tile_core,
-            "context_tiles": layout.slots,
-        }
+        return facts
 
     def open_pipeline(self, _first: PackedRayCase) -> ModelPPipeline[Buffer, Staged]:
         """Open the pipeline for every patch; ``prepare`` sized its geometry."""

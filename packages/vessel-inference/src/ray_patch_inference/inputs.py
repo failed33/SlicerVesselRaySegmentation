@@ -41,6 +41,11 @@ def pack_ray_geometry(lattice_fp: np.ndarray, origin_hu: np.ndarray) -> np.ndarr
     return np.column_stack([origin_hu.view(np.uint32), lattice_fp.view(np.uint32)])
 
 
+def unpack_ray_geometry(geometry: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the int32 Q16 lattice and float32 origin HU views of packed geometry."""
+    return geometry[:, 1:].view(np.int32), geometry[:, 0].view(np.float32)
+
+
 def reference_patch_inputs(
     volume: np.ndarray,
     lattice_fp: np.ndarray,

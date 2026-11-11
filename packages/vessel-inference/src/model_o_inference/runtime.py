@@ -1,4 +1,4 @@
-"""Native shared-device ModelO inference from CT and ordered ZYX polylines."""
+"""ModelO inference on Dawn, CUDA or the CPU from CT and ordered ZYX polylines."""
 
 from __future__ import annotations
 
@@ -12,7 +12,12 @@ import SimpleITK as sitk
 from numpy.typing import NDArray
 from ray_patch_inference.driver import predict_image, timed
 from ray_patch_inference.inputs import PackedRayCase
-from ray_patch_inference.patch_execution import CudaExecution, Execution, PatchBackend
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    Execution,
+    PatchBackend,
+)
 from ray_patch_inference.schemas import RayPatchParameters
 
 logger = logging.getLogger(__name__)
@@ -59,7 +64,7 @@ def predict_model_o_image(
         "worker": "model_o",
         "model_file": MODEL_FILE,
         **metadata,
-        "steps": ["gpu_ray_inputs", "gpu_model_o", "logit_threshold", "binary_union"],
+        "steps": ["ray_inputs", "model_o", "logit_threshold", "binary_union"],
     }
 
 
@@ -70,6 +75,10 @@ def _open_backend(
         from .cuda_runtime import open_cuda
 
         return open_cuda(model_path, volume)
+    if isinstance(execution, CpuExecution):
+        from .cpu_runtime import open_cpu
+
+        return open_cpu(model_path, volume)
     from .dawn_runtime import open_dawn
 
     return open_dawn(execution.assets, model_path, volume)

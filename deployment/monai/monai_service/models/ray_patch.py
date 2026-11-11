@@ -17,7 +17,12 @@ from typing import Annotated, Literal
 from label_inference.control import ProgressSink, check_cancelled, current_progress
 from pydantic import BeforeValidator, TypeAdapter, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, Execution
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    DawnExecution,
+    Execution,
+)
 from ray_patch_inference.progress import PatchProgress, ProgressObserver
 from ray_patch_inference.schemas import RayPatchParameters
 
@@ -44,11 +49,13 @@ from monai_service.worker_io import (
 class RayPatchSettings(BaseSettings):
     """Server-owned backend, assets and queue policy of a ray-patch worker.
 
-    Each task sets its own ``env_prefix``.
+    ``auto`` selects CUDA, a hardware Dawn adapter of ``assets`` or the CPU when the
+    worker runs; ``dawn``, ``cuda`` and ``cpu`` require their device. Each task sets
+    its own ``env_prefix``.
     """
 
     model_config = SettingsConfigDict(frozen=True, extra="forbid")
-    backend: Literal["dawn", "cuda"] = "dawn"
+    backend: Literal["auto", "dawn", "cuda", "cpu"] = "auto"
     assets: Path | None = None
     queue_depth: Annotated[Literal[1, 2, 4], BeforeValidator(TypeAdapter(int).validate_python)] = 1
 
@@ -59,11 +66,23 @@ class RayPatchSettings(BaseSettings):
         return self
 
     def execution(self, observer: ProgressObserver | None) -> Execution:
-        """Return the device policy these settings select, reporting to ``observer``."""
-        if self.backend == "cuda":
-            return CudaExecution(queue_depth=self.queue_depth, observer=observer)
-        assert self.assets is not None  # Enforced by native_assets_are_explicit.
-        return DawnExecution(assets=self.assets, queue_depth=self.queue_depth, observer=observer)
+        """Return the device policy these settings select, reporting to ``observer``.
+
+        Call it in the process that runs inference: ``auto`` probes the devices here.
+        """
+        depth = self.queue_depth
+        match self.backend:
+            case "auto":
+                from ray_patch_inference.device_selection import select_execution
+
+                return select_execution(self.assets, queue_depth=depth, observer=observer)
+            case "dawn":
+                assert self.assets is not None  # Enforced by native_assets_are_explicit.
+                return DawnExecution(assets=self.assets, queue_depth=depth, observer=observer)
+            case "cuda":
+                return CudaExecution(queue_depth=depth, observer=observer)
+            case "cpu":
+                return CpuExecution(queue_depth=depth, observer=observer)
 
 
 # Settings fields that reach the worker as file bindings rather than policy options.

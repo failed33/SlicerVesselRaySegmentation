@@ -40,8 +40,13 @@ class CudaExecution(_Execution):
     """Run on CUDA device zero with ONNX Runtime's CUDA provider."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class CpuExecution(_Execution):
+    """Run on ONNX Runtime's CPU provider, with the kernels' NumPy specifications as inputs."""
+
+
 # The caller-owned device policy of one ray-patch inference.
-type Execution = DawnExecution | CudaExecution
+type Execution = DawnExecution | CudaExecution | CpuExecution
 
 
 class SupportsClose(Protocol):

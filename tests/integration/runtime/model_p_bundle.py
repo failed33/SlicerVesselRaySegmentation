@@ -1,4 +1,4 @@
-"""A synthetic ModelP bundle that satisfies the serving contract, and a CPU reference.
+"""A synthetic ModelP bundle that satisfies the serving contract.
 
 The bundle has deterministic weights and no trained model. ``context.onnx`` holds
 three convolutions with the manifest's strides and projection. ``rays.onnx`` embeds
@@ -7,25 +7,18 @@ embeddings with the contract's safe sink row. ``decoder.onnx`` reads the merged
 deposits and ``ct_patch``; occupied voxels get logits above 0.25 and empty voxels
 below -0.25, so the binary mask is the deposit occupancy and compares exactly while
 the logits carry every numerical step.
-
-``reference_request`` evaluates a whole request from the public NumPy
-specifications and the three graphs on the CPU provider only.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import onnx
-import onnxruntime as ort
-from model_p_inference.accumulation import Deposits, merge_partials
-from model_p_inference.atlas import build_atlas, sample_atlas
 from model_p_inference.constants import (
     CHUNK_OUTPUTS,
     CONTEXT_FEATURES,
@@ -34,33 +27,17 @@ from model_p_inference.constants import (
     LEVELS,
     VOXELS,
 )
-from model_p_inference.context import crop_context
 from model_p_inference.graphs import LOGITS, graph_specs
-from model_p_inference.manifest import GRAPHS, MANIFEST, load_manifest
-from model_p_inference.tiles import TileLayout, plan_tiles
+from model_p_inference.manifest import MANIFEST
 from numpy.typing import ArrayLike
 from onnx import TensorProto, helper, numpy_helper
-from ray_patch_inference.constants import (
-    FEATURE_CHANNELS,
-    PATCH_SIZE,
-    RAY_LENGTH,
-    V6_RAY_GEOMETRY,
-)
+from ray_patch_inference.constants import FEATURE_CHANNELS, PATCH_SIZE
 from ray_patch_inference.graph_preparation import OPSET
-from ray_patch_inference.inputs import reference_patch_inputs
 from ray_patch_inference.metadata import V6_METADATA
-from ray_patch_inference.planning import V6_PATCH_SETTINGS, PatchPlan, build_patch_plans
-from ray_patch_inference.preparation import RayContext, prepare_ray_context
-from ray_patch_inference.schemas import RayPatchParameters
-from ray_patch_inference.stitching import MaskMerger, mask_from_logits
-from vessel_rays.geometry import FIXED_POINT_SCALE
-from vessel_rays.sampling import physical_lengths
 
 PROJECTION, HIDDEN, HALO = 2, 4, 16
 STRIDES = ((2, 2, 2), (2, 2, 2))
 EMBEDDING = "embedding"
-# Rays per physical-prefix batch of the reference, bounding its sample positions.
-_PREFIX_BATCH = 256
 
 
 class _Graph:
@@ -254,110 +231,3 @@ def write_bundle(directory: Path) -> None:
         "graphs": digests,
     }
     (directory / MANIFEST).write_text(json.dumps(manifest))
-
-
-@dataclass(frozen=True)
-class Reference:
-    """One request's rays, tiles and patches, each patch's logits in plan order and the mask."""
-
-    context: RayContext
-    layout: TileLayout
-    plans: list[PatchPlan]
-    lengths: np.ndarray
-    logits: list[np.ndarray]
-    mask: np.ndarray
-
-
-def run(
-    session: ort.InferenceSession, outputs: list[str] | None, inputs: Mapping[str, np.ndarray]
-) -> list[np.ndarray]:
-    """Run a CPU session; every output of these graphs is a dense array."""
-    return cast(list[np.ndarray], session.run(outputs, dict(inputs)))
-
-
-def cpu_sessions(directory: Path) -> Mapping[str, ort.InferenceSession]:
-    """Open the bundle's graphs on one CPU thread without a memory arena, bounding memory."""
-    options = ort.SessionOptions()
-    options.enable_cpu_mem_arena = False
-    options.intra_op_num_threads = 1
-    return {
-        name: ort.InferenceSession(
-            str(directory / name), sess_options=options, providers=["CPUExecutionProvider"]
-        )
-        for name in GRAPHS
-    }
-
-
-def reference_request(
-    volume: np.ndarray,
-    spacing_zyx: tuple[float, float, float],
-    parameters: RayPatchParameters,
-    directory: Path,
-    *,
-    ray_chunk: int,
-    tile_core: int,
-) -> Reference:
-    """Evaluate a request's patches chunk by chunk; the last chunk of a patch stays unpadded."""
-    manifest = load_manifest(directory)
-    sessions = cpu_sessions(directory)
-    context = prepare_ray_context(
-        polylines_zyx=parameters.polylines_zyx,
-        volume=volume,
-        geometry=V6_RAY_GEOMETRY,
-        spacing_zyx=spacing_zyx,
-    )
-    settings = replace(V6_PATCH_SETTINGS, overlap=parameters.overlap)
-    plans = build_patch_plans(context, settings, polylines_zyx=parameters.polylines_zyx)
-    lattice = context.ray_lattice_fp
-    lengths = np.concatenate(
-        [
-            physical_lengths(
-                lattice[start : start + _PREFIX_BATCH], volume.shape, RAY_LENGTH, FIXED_POINT_SCALE
-            )
-            for start in range(0, len(lattice), _PREFIX_BATCH)
-        ]
-    )
-    layout = plan_tiles(
-        lattice[:, :3],
-        lattice[:, 3:],
-        lengths,
-        core=tile_core,
-        halo=manifest.halo_voxels,
-        spatial_strides=manifest.spatial_strides,
-        channels=manifest.spatial_projection_channels,
-    )
-    encoded = (
-        run(
-            sessions["context.onnx"],
-            None,
-            {
-                CONTEXT_INPUT: crop_context(volume, layout.input_lower(slot), layout.input_shape)[
-                    None, None
-                ]
-            },
-        )
-        for slot in range(layout.slots)
-    )
-    atlas = build_atlas(layout, encoded)
-    depth, height, width = volume.shape
-    merger, logits = MaskMerger((depth, height, width)), []
-    for plan in plans:
-        rays, origin_hu = lattice[plan.ray_indices], context.ray_origin_hu[plan.ray_indices]
-        accumulated: Deposits | None = None
-        ct_patch = np.empty(0, np.float32)
-        for start in range(0, len(rays), ray_chunk):
-            chunk = slice(start, start + ray_chunk)
-            inputs = reference_patch_inputs(
-                volume, rays[chunk], origin_hu[chunk], plan.center_zyx, plan.h0
-            )
-            ct_patch = inputs.pop("ct_patch")
-            inputs[CONTEXT_FEATURES] = sample_atlas(atlas, layout, rays[chunk], inputs["ray_mask"])
-            outputs = run(sessions["rays.onnx"], list(CHUNK_OUTPUTS), inputs)
-            accumulated = merge_partials(accumulated, Deposits(*outputs))
-        assert accumulated is not None
-        deposits = (accumulated.total, accumulated.maximum, accumulated.count)
-        decoder_inputs = {**dict(zip(DECODER_INPUTS, deposits, strict=True)), "ct_patch": ct_patch}
-        (patch,) = run(sessions["decoder.onnx"], [LOGITS], decoder_inputs)
-        logits.append(patch.reshape((PATCH_SIZE,) * 3))
-        merger.aggregate(mask_from_logits(logits[-1]), plan.center_zyx)
-    return Reference(context, layout, plans, lengths, logits, merger.finalize())

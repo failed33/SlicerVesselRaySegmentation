@@ -3,7 +3,8 @@
 Each synthetic graph holds one pattern of the ModelP mask path at the shipped opset;
 the CPU provider computes the reference. Dawn runs when DAWN_ORT_NATIVE_ASSETS names
 a native asset set; CUDA runs when NVIDIA CUDA Python finds a device. Both use the
-production session policy, disable CPU fallback and require every node on the device.
+production session options, state a disabled CPU fallback in them and require every
+node on the device.
 """
 
 from __future__ import annotations

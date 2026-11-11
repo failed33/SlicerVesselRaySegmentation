@@ -546,8 +546,8 @@ eight float32 ulps of the largest atlas magnitude.
 ModelP's graphs need: 5D GridSample and its Gather-based trilinear form, channel
 LayerNormalization, 3D/1D Conv, ConvTranspose, 3D MaxPool, the MoE finite guard and
 routing, safe-sink ScatterElements add/max and the surrounding glue and casts. Each runs as a
-tiny synthetic graph at the shipped opset with the production session policy, CPU
-fallback disabled and every node required on the device; the CPU provider supplies
+tiny synthetic graph at the shipped opset with the production session options, CPU
+fallback disabled explicitly and every node required on the device; the CPU provider supplies
 the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
 lists the observed gaps per provider, so the test fails when support changes in
 either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+,
@@ -571,23 +571,43 @@ A session that ONNX Runtime rejects keeps its partially created native session a
 in the exception's traceback; released after the Dawn host and provider library are
 gone, it crashed the process. `dawn_ort.GpuSession` and `cuda_ort.session`
 (`create_cuda_session`, `CudaSession.submit`) therefore raise plain `RuntimeError`s
-that hold no native object. Both refuse CPU fallback unless the caller's session
-options state a policy, so every node of a production graph runs on the device. `packages/vessel-gpu/tests/test_native_session_errors.py`
-keeps such an error past device teardown in a subprocess and requires a clean exit.
+that hold no native object. `packages/vessel-gpu/tests/test_native_session_errors.py`
+keeps such an error past device teardown in a subprocess and requires a clean exit;
+its CUDA case disables CPU fallback explicitly.
+
+CUDA sessions keep ONNX Runtime's default node-level fallback: nodes without a CUDA
+kernel run on the CPU provider. Dawn sessions refuse CPU fallback unless the caller's
+options state a policy. Measured on Metal with the pinned 1.30.0 provider on
+2026-11-11, a fallback session on the shared Dawn device runs and tears down cleanly,
+but a CPU node that reads a graph input bound to a caller-owned Dawn buffer computes
+on zeros: the `grid_sample`, `conv_transpose3d_unprepared`, `max_pool3d_unprepared`
+and `moe_finite_guard_isnan` patterns equal the CPU provider on all-zero inputs.
+CPU nodes that read device intermediates (`moe_finite_guard_unprepared`) and CPU
+outputs copied into bound buffers are correct. Fallback on Dawn would therefore return
+wrong values silently, so production Dawn graphs still run whole on the device.
+CUDA fallback is not yet run on hardware.
+
+Without a GPU, both models run on the CPU (`CpuExecution`, or the automatic policy
+`ray_patch_inference.device_selection.select_execution`, which prefers CUDA, then a
+hardware Dawn adapter, then the CPU). The CPU runtimes compute the kernels' NumPy
+specifications (`reference_patch_inputs`, `crop_context`, `build_atlas`,
+`sample_atlas`, `merge_partials`, `request_tiles`) and run the device paths' prepared
+graphs on ONNX Runtime's CPU provider, with the same patch schedule and chunking.
+They are the reference of the device parity tests.
 
 `tests/integration/runtime/test_model_p_runtime.py` runs whole ModelP requests
 without a trained model. `model_p_bundle.py` writes a synthetic bundle with
 deterministic weights that satisfies the serving contract, including the safe-sink
-partial scatter, and a CPU reference built only from the public NumPy specifications
-(`plan_tiles`, `crop_context`, `build_atlas`, `sample_atlas`,
-`reference_patch_inputs`, `merge_partials`) and the three graphs on the CPU provider.
-Its decoder maps occupied voxels to logits above 0.25 and empty ones below -0.25, so
-masks compare exactly while the logits carry every numerical step. The request has
-three patches near the CT faces, 48-ray chunks with padded last chunks and 8-voxel
-tile cores. CPU checks prove that the rays graph deposits as `deposit` specifies and
-that the reference does not depend on ray chunk or tile core. On Dawn and CUDA,
-`predict_model_p_image` must reproduce the merged mask exactly and every patch's
-logits within `rtol=atol=1e-5`; Metal measured at most 1.8e-6. Device doubles in
+partial scatter. Its decoder maps occupied voxels to logits above 0.25 and empty
+ones below -0.25, so masks compare exactly while the logits carry every numerical
+step. The request has three patches near the CT faces, 48-ray chunks with padded last
+chunks and 8-voxel tile cores. CPU checks prove that the rays graph deposits as
+`deposit` specifies and that the CPU runtime does not depend on ray chunk or tile
+core. On Dawn and CUDA, `predict_model_p_image` must reproduce the CPU runtime's
+merged mask exactly and every patch's logits within `rtol=atol=1e-5`; Metal measured
+at most 1.3e-6. `tests/integration/runtime/test_model_o.py` does the same for ModelO
+with a synthetic seven-input graph over several capacity groups, within the trained
+model tolerance below; Metal measured at most 9.6e-7. Device doubles in
 `packages/vessel-inference/tests/test_model_p_runtime.py` check chunk order, tile
 encoding, progress, cancellation and resource release on failure and abandonment.
 Realistic chunk sizes and tile cores need a large-memory GPU host.
@@ -653,7 +673,7 @@ The generator validates and prepares the supplied graph, stages it under ignored
 build output and computes CPU ONNX references. Native acceptance uses the actual
 production submission, readback and binary-mask path. Browser acceptance runs the
 same model with caller-owned GPU buffers and checks its masks in the SlicerWeb
-Python worker. Neither path permits CPU fallback. Trained weights are not part
+Python worker. Both run on WebGPU without CPU fallback. Trained weights are not part
 of the public repository or default synthetic CI fixtures.
 
 Model logits use `atol=0.0005`, `rtol=0.003`, with exact binary-mask agreement.

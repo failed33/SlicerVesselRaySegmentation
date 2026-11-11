@@ -23,7 +23,12 @@ from model_p_inference.sessions import Tensor
 from numpy.typing import DTypeLike
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.driver import predict_image
-from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, PatchBackend
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    DawnExecution,
+    PatchBackend,
+)
 from ray_patch_inference.progress import PatchProgress
 from ray_patch_inference.schemas import RayPatchParameters
 from vessel_rays.shaders import Shader, ShaderTarget
@@ -269,7 +274,7 @@ def test_execution_rejects_invalid_session_sizes(sizes, message):
         runtime.ModelPExecution(CudaExecution(), *sizes)
 
 
-@pytest.mark.parametrize("backend", ["dawn", "cuda"])
+@pytest.mark.parametrize("backend", ["dawn", "cuda", "cpu"])
 def test_image_inference_opens_the_selected_backend_with_the_prepared_bundle(
     monkeypatch, tmp_path, backend
 ):
@@ -293,7 +298,11 @@ def test_image_inference_opens_the_selected_backend_with_the_prepared_bundle(
 
     monkeypatch.setattr(runtime, "load_bundle", load_bundle)
     monkeypatch.setattr(f"model_p_inference.{backend}_runtime.open_{backend}", open_backend)
-    policy = DawnExecution(assets=tmp_path) if backend == "dawn" else CudaExecution()
+    policy = {
+        "dawn": DawnExecution(assets=tmp_path),
+        "cuda": CudaExecution(),
+        "cpu": CpuExecution(),
+    }[backend]
     execution = runtime.ModelPExecution(policy, CHUNK, CORE)
     mask, metadata = runtime.predict_model_p_image(image, tmp_path, POLYLINES, execution)
     assert metadata["worker"] == "model_p" and metadata["backend"] == "Fake"

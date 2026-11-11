@@ -1,13 +1,47 @@
-"""The patch-input reference keeps Q16 fractions, ties and full physical rays."""
+"""The patch-input reference keeps Q16 fractions, ties and full physical rays, and
+ModelO's Dawn runtime equals its CPU runtime on a whole request.
+
+Dawn runs when DAWN_ORT_NATIVE_ASSETS names a native asset set, CUDA when a device
+is present; the CPU always runs.
+"""
 
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
+import onnx
+import SimpleITK as sitk
+from cuda_ort import cuda_device_available
+from model_o import synthetic_model
+from model_o_inference import cpu_runtime, cuda_runtime, dawn_runtime
+from model_o_inference.runtime import MODEL_FILE, predict_model_o_image
 from ray_patch_inference.constants import PATCH_SIZE, RAY_LENGTH
 from ray_patch_inference.inputs import reference_patch_inputs
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    DawnExecution,
+    Execution,
+)
+from ray_patch_inference.schemas import RayPatchParameters
+from ray_patch_inference.stitching import mask_from_logits
 from vessel_rays.geometry import FIXED_POINT_SCALE
+
+_ASSETS = os.environ.get("DAWN_ORT_NATIVE_ASSETS")
+# The trained-model fixtures' end-to-end logit tolerance; masks compare exactly.
+_ATOL, _RTOL = 0.0005, 0.003
+_POLYLINES = RayPatchParameters(
+    polylines_zyx=[
+        [[16.0, 16.0, 10.0], [16.0, 16.0, 13.0]],
+        [[1.5, 5.0, 20.0], [1.5, 7.0, 20.0]],
+        [[28.0, 29.5, 4.0], [30.0, 29.5, 4.0]],
+    ]
+)
 
 
 def stationary(coordinates: list[float], center: int) -> dict[str, np.ndarray]:
@@ -86,6 +120,75 @@ class FullPhysicalReferenceTest(unittest.TestCase):
         np.testing.assert_array_equal(outputs["ray_hu"], 0)
         np.testing.assert_array_equal(outputs["ray_features"], 0)
         self.assertEqual(outputs["ct_patch"].shape, (1,) + (PATCH_SIZE,) * 3)
+
+
+class ModelORuntimeTest(unittest.TestCase):
+    directory: Path
+    image: sitk.Image
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._temporary = tempfile.TemporaryDirectory()
+        cls.directory = Path(cls._temporary.name)
+        onnx.save(synthetic_model(), cls.directory / MODEL_FILE)
+        rng = np.random.default_rng(31)
+        volume = rng.normal(40, 60, (32, 32, 32)).astype(np.float32)
+        z, y, _ = np.indices(volume.shape)
+        volume[(z - 16) ** 2 + (y - 16) ** 2 < 9] += 400
+        cls.image = sitk.GetImageFromArray(volume)
+        cls.image.SetSpacing((1.1, 0.9, 1.0))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._temporary.cleanup()
+
+    def _infer(self, execution: Execution) -> tuple[np.ndarray, list[np.ndarray], dict]:
+        logits: list[np.ndarray] = []
+
+        def record(values: np.ndarray) -> np.ndarray:
+            logits.append(values.copy())
+            return mask_from_logits(values)
+
+        with (
+            mock.patch.object(dawn_runtime, "mask_from_logits", record),
+            mock.patch.object(cuda_runtime, "mask_from_logits", record),
+            mock.patch.object(cpu_runtime, "mask_from_logits", record),
+        ):
+            mask, metadata = predict_model_o_image(
+                self.image, self.directory, _POLYLINES, execution
+            )
+        return sitk.GetArrayFromImage(mask).astype(bool), logits, metadata
+
+    def test_cpu_masks_the_synthetic_deposits(self) -> None:
+        mask, logits, metadata = self._infer(CpuExecution(queue_depth=2))
+        self.assertEqual(len(logits), metadata["patches"])
+        self.assertGreater(len(metadata["capacity_groups"]), 1)
+        self.assertTrue(mask.any() and not mask.all())
+        self.assertEqual(
+            (metadata["backend"], metadata["provider"]), ("CPU", "CPUExecutionProvider")
+        )
+
+    @unittest.skipIf(_ASSETS is None, "Set DAWN_ORT_NATIVE_ASSETS to run Dawn ModelO inference")
+    def test_dawn_equals_the_cpu(self) -> None:
+        assert _ASSETS is not None
+        self._accept(DawnExecution(assets=Path(_ASSETS).resolve(), queue_depth=2))
+
+    @unittest.skipUnless(cuda_device_available(), "No CUDA device")
+    def test_cuda_equals_the_cpu(self) -> None:
+        self._accept(CudaExecution(queue_depth=2))
+
+    def _accept(self, execution: Execution) -> None:
+        expected_mask, expected, _ = self._infer(CpuExecution())
+        mask, logits, metadata = self._infer(execution)
+        np.testing.assert_array_equal(mask, expected_mask)
+        self.assertEqual(len(logits), len(expected))
+        deviations = []
+        for index, (actual, reference) in enumerate(zip(logits, expected, strict=True)):
+            np.testing.assert_allclose(
+                actual, reference, atol=_ATOL, rtol=_RTOL, err_msg=f"patch {index}"
+            )
+            deviations.append(float(np.abs(actual - reference).max()))
+        print(f"{metadata['backend']}: max |logit - CPU| per patch {deviations}")
 
 
 if __name__ == "__main__":

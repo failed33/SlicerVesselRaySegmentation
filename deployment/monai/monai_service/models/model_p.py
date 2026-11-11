@@ -1,9 +1,9 @@
-"""ModelP task and GPU worker.
+"""ModelP task and worker.
 
 Callers supply ordered polylines in the submitted CT's ZYX voxel grid; vertices
 outside it are rejected as invalid parameters. The model artifact is a bundle
-directory: ``manifest.json`` and its three hash-bound graphs. Dawn and CUDA encode
-the CT context once per request and run every patch in ray chunks on one device.
+directory: ``manifest.json`` and its three hash-bound graphs. Dawn, CUDA and the
+CPU encode the CT context once per request and run every patch in ray chunks.
 """
 
 from __future__ import annotations

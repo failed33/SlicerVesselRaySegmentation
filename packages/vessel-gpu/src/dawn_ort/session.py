@@ -7,6 +7,14 @@ therefore report failures as plain ``RuntimeError``s raised from frames that hol
 only the caller's arguments: the original exception and the native objects it
 retains are released before the error leaves this module, while the device still
 exists.
+
+Sessions refuse CPU fallback unless the caller's options state a policy, unlike
+ONNX Runtime's default. Measured on Metal with the pinned 1.30.0 provider: a CPU
+node that reads a graph input bound to a caller-owned Dawn buffer computes on zeros
+(GridSample, ConvTranspose, MaxPool and IsNaN/IsInf over such inputs equal the CPU
+provider on all-zero inputs), while CPU nodes reading device intermediates and CPU
+outputs copied into bound buffers are correct and teardown is clean. A graph the
+provider cannot run whole would therefore return wrong values silently.
 """
 
 from __future__ import annotations
@@ -167,7 +175,7 @@ def _create_session(
 
 
 def _gpu_options(options: ort.SessionOptions | None) -> ort.SessionOptions:
-    """Apply the GPU session policy, honoring an explicit CPU fallback choice."""
+    """Apply the GPU session policy, refusing CPU fallback unless the caller chose."""
     if options is None:
         options = ort.SessionOptions()
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC

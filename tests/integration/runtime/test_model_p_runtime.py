@@ -1,4 +1,4 @@
-"""ModelP's device runtime equals the CPU reference of a whole request.
+"""ModelP's device runtimes equal its CPU runtime on a whole request.
 
 The request covers three patches near the CT faces, several ray chunks per patch with
 a padded last chunk, and most tiles of a small region. CPU checks always run; Dawn
@@ -11,30 +11,40 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import onnx
-import onnxruntime as ort
 import SimpleITK as sitk
 from cuda_ort import cuda_device_available
-from model_p_bundle import EMBEDDING, Reference, reference_request, run, write_bundle
-from model_p_inference import pipeline
+from model_p_bundle import EMBEDDING, write_bundle
+from model_p_inference import cpu_runtime, pipeline
 from model_p_inference.accumulation import deposit
 from model_p_inference.constants import CHUNK_OUTPUTS, CONTEXT_FEATURES, VOXELS
 from model_p_inference.runtime import ModelPExecution, predict_model_p_image
 from onnx import TensorProto, helper
-from ray_patch_inference.constants import RAY_LENGTH
+from ray_patch_inference.constants import RAY_LENGTH, V6_RAY_GEOMETRY
+from ray_patch_inference.cpu import open_cpu_session, run_dense
 from ray_patch_inference.inputs import reference_patch_inputs
-from ray_patch_inference.patch_execution import CudaExecution, DawnExecution
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    DawnExecution,
+    Execution,
+)
+from ray_patch_inference.planning import V6_PATCH_SETTINGS, build_patch_plans
+from ray_patch_inference.preparation import prepare_ray_context
 from ray_patch_inference.schemas import RayPatchParameters
 from ray_patch_inference.stitching import mask_from_logits
+from vessel_rays.geometry import FIXED_POINT_SCALE
+from vessel_rays.sampling import physical_lengths
 
 _ASSETS = os.environ.get("DAWN_ORT_NATIVE_ASSETS")
 CHUNK, CORE = 48, 8
-# Device logits against the CPU reference: scatter sums differ in float32 order,
-# sampled context features by at most eight ulps of the atlas.
+# Device logits against the CPU: scatter sums differ in float32 order, sampled
+# context features by at most eight ulps of the atlas.
 RTOL, ATOL = 1e-5, 1e-5
 SPACING_ZYX = (1.0, 0.9, 1.1)
 PARAMETERS = RayPatchParameters(
@@ -54,48 +64,82 @@ def _volume() -> np.ndarray:
     return volume
 
 
+@dataclass(frozen=True)
+class Inference:
+    """A request's merged mask, each patch's logits in plan order and the metadata."""
+
+    mask: np.ndarray
+    logits: list[np.ndarray]
+    metadata: dict[str, object]
+
+
 class ModelPRuntimeTest(unittest.TestCase):
     directory: Path
+    volume: np.ndarray
     image: sitk.Image
-    reference: Reference
+    cpu: Inference
 
     @classmethod
     def setUpClass(cls) -> None:
         cls._temporary = tempfile.TemporaryDirectory()
         cls.directory = Path(cls._temporary.name)
         write_bundle(cls.directory)
-        volume = _volume()
-        cls.image = sitk.GetImageFromArray(volume)
+        cls.volume = _volume()
+        cls.image = sitk.GetImageFromArray(cls.volume)
         cls.image.SetSpacing(SPACING_ZYX[::-1])
-        cls.reference = reference_request(
-            volume, SPACING_ZYX, PARAMETERS, cls.directory, ray_chunk=CHUNK, tile_core=CORE
-        )
+        cls.cpu = cls._infer(CpuExecution())
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls._temporary.cleanup()
 
+    @classmethod
+    def _infer(cls, device: Execution, chunk: int = CHUNK, core: int = CORE) -> Inference:
+        logits: list[np.ndarray] = []
+
+        def record(values: np.ndarray) -> np.ndarray:
+            logits.append(values.copy())
+            return mask_from_logits(values)
+
+        execution = ModelPExecution(device, chunk, core)
+        with (
+            mock.patch.object(pipeline, "mask_from_logits", record),
+            mock.patch.object(cpu_runtime, "mask_from_logits", record),
+        ):
+            mask, metadata = predict_model_p_image(cls.image, cls.directory, PARAMETERS, execution)
+        return Inference(sitk.GetArrayFromImage(mask).astype(bool), logits, metadata)
+
     def test_request_covers_patches_chunks_tiles_and_faces(self) -> None:
-        rays = [len(plan.ray_indices) for plan in self.reference.plans]
-        self.assertEqual(len(rays), 3)
-        self.assertTrue(all(count > 2 * CHUNK for count in rays))
-        self.assertTrue(any(count % CHUNK for count in rays), "No patch pads its last chunk")
-        self.assertGreater(self.reference.layout.slots, 8)
+        metadata = self.cpu.metadata
+        self.assertEqual(metadata["capacity_groups"], [{"capacity": CHUNK, "patches": 3}])
+        self.assertEqual(len(self.cpu.logits), 3)
+        gathered, padded = metadata["gathered_ray_slots"], metadata["padded_ray_slots"]
+        assert isinstance(gathered, int) and isinstance(padded, int)
+        self.assertGreater(gathered, 3 * 2 * CHUNK)
+        self.assertGreater(padded, gathered, "No patch pads its last chunk")
+        self.assertEqual(metadata["ray_chunks"], padded // CHUNK)
+        assert isinstance(metadata["context_tiles"], int)
+        self.assertGreater(metadata["context_tiles"], 8)
+        self.assertEqual(
+            (metadata["backend"], metadata["provider"]), ("CPU", "CPUExecutionProvider")
+        )
         # Rays that leave the CT before their last sample.
-        self.assertGreater(int((self.reference.lengths < RAY_LENGTH).sum()), 1000)
-        self.assertTrue(self.reference.mask.any() and not self.reference.mask.all())
+        lattice = self._rays().ray_lattice_fp
+        lengths = physical_lengths(lattice, self.volume.shape, RAY_LENGTH, FIXED_POINT_SCALE)
+        self.assertGreater(int((lengths < RAY_LENGTH).sum()), 1000)
+        self.assertTrue(self.cpu.mask.any() and not self.cpu.mask.all())
 
     def test_rays_graph_deposits_its_embeddings_as_specified(self) -> None:
         model = onnx.load(self.directory / "rays.onnx")
         embedding = helper.make_tensor_value_info(EMBEDDING, TensorProto.FLOAT, None)
         model.graph.output.append(embedding)
-        session = ort.InferenceSession(
-            model.SerializeToString(), providers=["CPUExecutionProvider"]
-        )
-        rays, plan = self.reference.context, self.reference.plans[1]
+        session = open_cpu_session(model.SerializeToString(), "rays.onnx with embeddings")
+        rays = self._rays()
+        settings = replace(V6_PATCH_SETTINGS, overlap=PARAMETERS.overlap)
+        plan = build_patch_plans(rays, settings, polylines_zyx=PARAMETERS.polylines_zyx)[1]
         chunk_rays = plan.ray_indices[:CHUNK]
         inputs = reference_patch_inputs(
-            sitk.GetArrayFromImage(self.image),
+            self.volume,
             rays.ray_lattice_fp[chunk_rays],
             rays.ray_origin_hu[chunk_rays],
             plan.center_zyx,
@@ -104,59 +148,52 @@ class ModelPRuntimeTest(unittest.TestCase):
         del inputs["ct_patch"]
         rng = np.random.default_rng(32)
         inputs[CONTEXT_FEATURES] = rng.standard_normal((CHUNK, 6, RAY_LENGTH)).astype(np.float32)
-        *chunk, embeddings = run(session, [*CHUNK_OUTPUTS, EMBEDDING], inputs)
+        *chunk, embeddings = run_dense(session, [*CHUNK_OUTPUTS, EMBEDDING], inputs)
         expected = deposit(embeddings, inputs["voxel_indices"], inputs["ray_mask"], VOXELS)
         np.testing.assert_allclose(chunk[0], expected.total, rtol=1e-6, atol=1e-6)
         np.testing.assert_array_equal(chunk[1], expected.maximum)
         np.testing.assert_array_equal(chunk[2], expected.count)
         self.assertGreater(int(expected.count.sum()), 0)
 
-    def test_reference_is_independent_of_ray_chunk_and_tile_core(self) -> None:
-        volume = sitk.GetArrayFromImage(self.image)
-        other = reference_request(
-            volume, SPACING_ZYX, PARAMETERS, self.directory, ray_chunk=64, tile_core=12
-        )
-        np.testing.assert_array_equal(other.mask, self.reference.mask)
-        for actual, expected in zip(other.logits, self.reference.logits, strict=True):
+    def test_cpu_is_independent_of_ray_chunk_and_tile_core(self) -> None:
+        other = self._infer(CpuExecution(), chunk=64, core=12)
+        np.testing.assert_array_equal(other.mask, self.cpu.mask)
+        for actual, expected in zip(other.logits, self.cpu.logits, strict=True):
             np.testing.assert_allclose(actual, expected, rtol=RTOL, atol=ATOL)
 
     @unittest.skipIf(_ASSETS is None, "Set DAWN_ORT_NATIVE_ASSETS to run Dawn ModelP inference")
-    def test_dawn_equals_the_cpu_reference(self) -> None:
+    def test_dawn_equals_the_cpu(self) -> None:
         assert _ASSETS is not None
-        self._accept(
-            ModelPExecution(
-                DawnExecution(assets=Path(_ASSETS).resolve(), queue_depth=2), CHUNK, CORE
-            )
-        )
+        self._accept(DawnExecution(assets=Path(_ASSETS).resolve(), queue_depth=2))
 
     @unittest.skipUnless(cuda_device_available(), "No CUDA device")
-    def test_cuda_equals_the_cpu_reference(self) -> None:
-        self._accept(ModelPExecution(CudaExecution(queue_depth=2), CHUNK, CORE))
+    def test_cuda_equals_the_cpu(self) -> None:
+        self._accept(CudaExecution(queue_depth=2))
 
-    def _accept(self, execution: ModelPExecution) -> None:
-        logits: list[np.ndarray] = []
+    def _rays(self):
+        return prepare_ray_context(
+            polylines_zyx=PARAMETERS.polylines_zyx,
+            volume=self.volume,
+            geometry=V6_RAY_GEOMETRY,
+            spacing_zyx=SPACING_ZYX,
+        )
 
-        def record(values: np.ndarray) -> np.ndarray:
-            logits.append(values.copy())
-            return mask_from_logits(values)
-
-        with mock.patch.object(pipeline, "mask_from_logits", record):
-            mask, metadata = predict_model_p_image(
-                self.image, self.directory, PARAMETERS, execution
-            )
-        reference = self.reference
-        np.testing.assert_array_equal(sitk.GetArrayFromImage(mask).astype(bool), reference.mask)
-        self.assertEqual(len(logits), len(reference.logits))
+    def _accept(self, device: Execution) -> None:
+        actual = self._infer(device)
+        np.testing.assert_array_equal(actual.mask, self.cpu.mask)
+        self.assertEqual(len(actual.logits), len(self.cpu.logits))
         deviations = []
-        for index, (actual, expected) in enumerate(zip(logits, reference.logits, strict=True)):
+        for index, (logits, expected) in enumerate(
+            zip(actual.logits, self.cpu.logits, strict=True)
+        ):
             np.testing.assert_allclose(
-                actual, expected, rtol=RTOL, atol=ATOL, err_msg=f"patch {index}"
+                logits, expected, rtol=RTOL, atol=ATOL, err_msg=f"patch {index}"
             )
-            deviations.append(float(np.abs(actual - expected).max()))
-        padded = sum(-(-len(plan.ray_indices) // CHUNK) for plan in reference.plans)
-        self.assertEqual(metadata["context_tiles"], reference.layout.slots)
-        self.assertEqual(metadata["ray_chunks"], padded)
-        print(f"{metadata['backend']}: max |logit - reference| per patch {deviations}")
+            deviations.append(float(np.abs(logits - expected).max()))
+        for fact in ("ray_chunks", "context_tiles", "padded_ray_slots"):
+            self.assertEqual(actual.metadata[fact], self.cpu.metadata[fact], fact)
+        backend = actual.metadata["backend"]
+        print(f"{backend}: max |logit - CPU| per patch {deviations}")
 
 
 if __name__ == "__main__":

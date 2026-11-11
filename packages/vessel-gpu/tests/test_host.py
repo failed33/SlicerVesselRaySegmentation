@@ -1,7 +1,9 @@
-"""Dawn host feature negotiation and teardown after validation failures."""
+"""Dawn host feature negotiation, adapter probing and teardown after validation failures."""
 
 import ctypes as ct
 import gc
+import logging
+import os
 from contextlib import ExitStack
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -9,7 +11,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from dawn_ort.host import Buffer, DawnHost
+from dawn_ort.host import AdapterInfo, Buffer, DawnHost, hardware_adapter_available
 
 
 class _Limits(ct.Structure):
@@ -226,3 +228,82 @@ def test_synchronize_keeps_reporting_stored_validation_errors(setup):
     assert host.errors == ["invalid bind group"]
     assert not setup.buffer.closed
     assert host.queue is not None
+
+
+class _StringView(ct.Structure):
+    _fields_ = [("data", ct.c_char_p), ("length", ct.c_size_t)]
+
+
+class _AdapterInfoStruct(ct.Structure):
+    _fields_ = [
+        *((name, _StringView) for name in ("vendor", "device", "description")),
+        ("backendType", ct.c_uint),
+        ("adapterType", ct.c_uint),
+    ]
+
+
+@pytest.mark.parametrize(("adapter_type", "software"), [(1, False), (2, False), (3, True)])
+def test_adapter_info_marks_cpu_adapters_as_software_and_frees_dawn_strings(
+    adapter_type: int, software: bool
+) -> None:
+    def get_info(_adapter: Any, pointer: Any) -> int:
+        info = ct.cast(pointer, ct.POINTER(_AdapterInfoStruct)).contents
+        info.backendType, info.adapterType = 5, adapter_type
+        info.description = _StringView(b"llvmpipe", 8)
+        return 1
+
+    free = Mock()
+    host = object.__new__(DawnHost)
+    host.adapter = "adapter"
+    host.w = ModuleType("generated_webgpu")
+    for name, value in {
+        "WGPUAdapterInfo": _AdapterInfoStruct,
+        "WGPUStatus_Success": 1,
+        "WGPUAdapterType_CPU": 3,
+        "wgpuAdapterGetInfo": get_info,
+        "wgpuAdapterInfoFreeMembers": free,
+    }.items():
+        setattr(host.w, name, value)
+    info = host.adapter_info()
+    assert (info.backend_type, info.software, info.description) == (5, software, "llvmpipe")
+    free.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("failure", "software", "available"),
+    [(OSError("no libwebgpu_dawn"), False, False), (None, True, False), (None, False, True)],
+    ids=["unloadable", "software", "hardware"],
+)
+def test_probe_accepts_only_a_loadable_hardware_adapter(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure, software, available
+) -> None:
+    closed = []
+
+    class Host:
+        def __init__(self, generated: Path) -> None:
+            assert generated == Path("assets/webgpu.py")
+            if failure is not None:
+                raise failure
+
+        def adapter_info(self) -> AdapterInfo:
+            return AdapterInfo(4, software, "vendor", "device", "lavapipe")
+
+        def close(self) -> None:
+            closed.append(True)
+
+    monkeypatch.setattr("dawn_ort.host.DawnHost", Host)
+    with caplog.at_level(logging.INFO, logger="dawn_ort.host"):
+        assert hardware_adapter_available(Path("assets")) is available
+    assert closed == ([] if failure else [True])
+    assert bool(caplog.records) is not available
+
+
+@pytest.mark.skipif("DAWN_ORT_NATIVE_ASSETS" not in os.environ, reason="Set DAWN_ORT_NATIVE_ASSETS")
+def test_probe_reports_the_native_adapter_kind() -> None:
+    assets = Path(os.environ["DAWN_ORT_NATIVE_ASSETS"]).resolve()
+    host = DawnHost(assets / "webgpu.py")
+    try:
+        software = host.adapter_info().software
+    finally:
+        host.close()
+    assert hardware_adapter_available(assets) is not software

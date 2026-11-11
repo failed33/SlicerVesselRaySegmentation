@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import ctypes as ct
 import hashlib
 import json
 import tempfile
@@ -20,17 +19,13 @@ from dawn_ort import DeviceTensor, GpuSession, open_host
 def check_provider(assets: Path) -> dict:
     with ExitStack() as resources:
         host = resources.enter_context(open_host(assets))
-        info = host.w.WGPUAdapterInfo()
-        assert host.w.wgpuAdapterGetInfo(host.adapter, ct.byref(info)) == host.w.WGPUStatus_Success
-        try:
-            assert info.backendType == getattr(host.w, f"WGPUBackendType_{host.backend}")
-            adapter = {
-                "backend": host.backend,
-                "software": info.adapterType == host.w.WGPUAdapterType_CPU,
-                "description": host._message(info.description),
-            }
-        finally:
-            host.w.wgpuAdapterInfoFreeMembers(info)
+        info = host.adapter_info()
+        assert info.backend_type == getattr(host.w, f"WGPUBackendType_{host.backend}")
+        adapter = {
+            "backend": host.backend,
+            "software": info.software,
+            "description": info.description,
+        }
         shape = (1, 1, 2, 3, 4)
         graph = onnx.helper.make_graph(
             [onnx.helper.make_node("Add", ["x", "x"], ["y"])],

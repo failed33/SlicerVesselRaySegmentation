@@ -7,9 +7,10 @@ Callbacks stay alive until their future completes or the instance shuts down.
 from __future__ import annotations
 
 import ctypes as ct
+import logging
 import sys
 from collections.abc import Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import count
 from math import prod
@@ -23,11 +24,28 @@ from vessel_rays.shaders import Shader, ShaderTarget
 from ._bindings import load_bindings
 from .platforms import platform_config
 
+logger = logging.getLogger(__name__)
+
 _CONTEXT_IDS = count(1)
 
 
 def address(handle: Any) -> int:
     return ct.cast(handle, ct.c_void_p).value or 0
+
+
+@dataclass(frozen=True)
+class AdapterInfo:
+    """A host's adapter as Dawn reports it.
+
+    ``software`` marks a CPU-type adapter, a software rasterizer such as Lavapipe,
+    WARP or SwiftShader; ``backend_type`` is the generated ``WGPUBackendType`` value.
+    """
+
+    backend_type: int
+    software: bool
+    vendor: str
+    device: str
+    description: str
 
 
 @dataclass(eq=False)
@@ -184,6 +202,23 @@ class DawnHost:
             return ""
         length = -1 if view.length == 2**64 - 1 else view.length
         return ct.string_at(view.data, length).decode("utf-8", errors="replace")
+
+    def adapter_info(self) -> AdapterInfo:
+        """Query the adapter, copying the strings Dawn allocates before freeing them."""
+        w = self.w
+        info = w.WGPUAdapterInfo()
+        if w.wgpuAdapterGetInfo(self.adapter, ct.byref(info)) != w.WGPUStatus_Success:
+            raise RuntimeError("Dawn could not query its adapter")
+        try:
+            return AdapterInfo(
+                backend_type=info.backendType,
+                software=info.adapterType == w.WGPUAdapterType_CPU,
+                vendor=self._message(info.vendor),
+                device=self._message(info.device),
+                description=self._message(info.description),
+            )
+        finally:
+            w.wgpuAdapterInfoFreeMembers(info)
 
     def raise_errors(self) -> None:
         if self.errors:
@@ -343,3 +378,21 @@ class DawnHost:
         self.instance = self.adapter = self.device = self.queue = None
         self.callbacks.clear()
         self.raise_errors()
+
+
+def hardware_adapter_available(assets: Path) -> bool:
+    """Whether the Dawn library of an asset set loads and finds a hardware adapter.
+
+    Opens and closes one host without ONNX Runtime. A missing or unloadable library,
+    a missing adapter and a software adapter return False and log the reason at INFO.
+    """
+    try:
+        with closing(DawnHost(assets / "webgpu.py")) as host:
+            adapter = host.adapter_info()
+    except (OSError, RuntimeError) as error:
+        logger.info("No hardware Dawn adapter: %s", error)
+        return False
+    if adapter.software:
+        logger.info("No hardware Dawn adapter: %s is a software adapter", adapter.description)
+        return False
+    return True

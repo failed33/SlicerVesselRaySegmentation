@@ -1,9 +1,10 @@
-"""ModelO task and GPU worker.
+"""ModelO task and worker.
 
 Callers supply ordered polylines in the submitted CT's ZYX voxel grid; vertices
 outside it are rejected as invalid parameters. Shared preparation generates
-fixed-point rays and selects patches. Dawn and CUDA generate
-the seven ONNX inputs and consume logits on their shared device queue.
+fixed-point rays and selects patches. Dawn and CUDA generate the seven ONNX inputs
+and consume logits on their shared device queue; the CPU computes the inputs'
+NumPy specification and runs ONNX Runtime's CPU provider.
 """
 
 from __future__ import annotations

@@ -17,10 +17,18 @@ its Slang global parameter block binds exactly one buffer set.
 `dawn_ort.open_host(assets)` registers an asset set's WebGPU provider library and
 opens its `DawnHost`, closing the host before it unregisters the provider;
 `cuda_ort.initialize_cuda` and `CudaHost` are the CUDA counterparts.
+`DawnHost.adapter_info()` reports the adapter's backend, names and whether it is a
+CPU-type software adapter. `dawn_ort.hardware_adapter_available(assets)` opens and
+closes a host without ORT and is False, with an INFO log of the reason, when the
+library cannot load, no adapter exists or the adapter is a software one;
+`cuda_ort.cuda_device_available()` is its CUDA counterpart.
 `dawn_ort.GpuSession` and `cuda_ort.session.CudaSession` open an ONNX Runtime session
-on a host's device and bind its input and output buffers in their constructors; both
-apply their backend's fixed provider policy and require that provider to run the
-graph. A native session released after its device or Dawn provider library is gone
+on a host's device and bind its input and output buffers in their constructors and
+require their provider to be selected. CUDA sessions keep ONNX Runtime's default:
+nodes without a CUDA kernel run on the CPU provider. Dawn sessions refuse CPU
+fallback unless the caller's options state a policy, because on Metal a CPU node
+reading a graph input bound to a caller-owned Dawn buffer computed on zeros (see
+`dawn_ort/session.py`). A native session released after its device or Dawn provider library is gone
 crashes the process, and an ORT exception's traceback keeps the failed session
 alive. Rejected sessions and failed runs therefore raise plain `RuntimeError`s that
 hold no native object, so callers may report them after closing the host. `tests/test_native_session_errors.py` checks

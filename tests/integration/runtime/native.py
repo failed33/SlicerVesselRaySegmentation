@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import ctypes as ct
 import hashlib
 import json
 import os
@@ -23,24 +22,17 @@ from vessel_rays.shaders import Shader
 
 
 def adapter_info(host: DawnHost, allow_software: bool) -> dict[str, object]:
-    w = host.w
-    info = w.WGPUAdapterInfo()
-    if w.wgpuAdapterGetInfo(host.adapter, ct.byref(info)) != w.WGPUStatus_Success:
-        raise RuntimeError("Dawn could not query its actual adapter")
-    try:
-        assert info.backendType == getattr(w, f"WGPUBackendType_{host.backend}")
-        assert info.backendType != w.WGPUBackendType_Null
-        software = info.adapterType == w.WGPUAdapterType_CPU
-        assert allow_software or not software, "Software adapter requires --allow-software"
-        return {
-            "backend": host.backend,
-            "software": software,
-            "description": host._message(info.description),
-            "vendor": host._message(info.vendor),
-            "device": host._message(info.device),
-        }
-    finally:
-        w.wgpuAdapterInfoFreeMembers(info)
+    info = host.adapter_info()
+    assert info.backend_type == getattr(host.w, f"WGPUBackendType_{host.backend}")
+    assert info.backend_type != host.w.WGPUBackendType_Null
+    assert allow_software or not info.software, "Software adapter requires --allow-software"
+    return {
+        "backend": host.backend,
+        "software": info.software,
+        "description": info.description,
+        "vendor": info.vendor,
+        "device": info.device,
+    }
 
 
 def fixture_kernel(host: DawnHost, code: str, entry_point: str, buffers: list[Buffer]) -> Kernel:

@@ -1,4 +1,4 @@
-"""Validate the selected model contract before GPU allocation."""
+"""Validate the selected model contract before GPU allocation and run it on the CPU."""
 
 import json
 from typing import cast
@@ -7,11 +7,15 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 import pytest
+import SimpleITK as sitk
 from model_o_inference.graph import prepare_model_o, validate_model_o
+from model_o_inference.runtime import MODEL_FILE, predict_model_o_image
 from onnx import TensorProto, helper, numpy_helper
 from ray_patch_inference.constants import FEATURE_CHANNELS
 from ray_patch_inference.graph_preparation import _lower_group_norm
 from ray_patch_inference.metadata import V6_METADATA
+from ray_patch_inference.patch_execution import CpuExecution
+from ray_patch_inference.schemas import RayPatchParameters
 from ray_patch_inference.shader_contract import output_specs
 
 
@@ -247,3 +251,49 @@ def test_preparation_is_idempotent_and_keeps_dynamic_ray_inputs(tmp_path):
     assert prepared.graph.input[0].type.tensor_type.shape.dim[0].dim_param == "n_rays"
     assert prepared.metadata_props == candidate.metadata_props
     assert not any(node.op_type == "GroupNormalization" for node in prepared.graph.node)
+
+
+def _ct_image() -> tuple[sitk.Image, np.ndarray]:
+    z, y, x = np.indices((24, 24, 24))
+    volume = np.where((y - 12) ** 2 + (x - 12) ** 2 <= 16, 200, -100).astype(np.float32)
+    image = sitk.GetImageFromArray(volume)
+    image.SetSpacing((0.8, 0.8, 1.0))
+    return image, volume
+
+
+_POLYLINES = RayPatchParameters(polylines_zyx=[[[6.0, 12.0, 12.0], [18.0, 12.0, 12.0]]])
+
+
+def test_cpu_runtime_returns_the_mask_of_the_prepared_graph(tmp_path):
+    # A patch covers the 24-voxel CT, and the graph returns ct_patch / h0 as logits.
+    onnx.save(model(), tmp_path / MODEL_FILE)
+    image, volume = _ct_image()
+    progress = []
+    execution = CpuExecution(queue_depth=2, observer=progress.append)
+    mask, metadata = predict_model_o_image(image, tmp_path, _POLYLINES, execution)
+    np.testing.assert_array_equal(sitk.GetArrayFromImage(mask), volume > 0)
+    assert mask.GetSpacing() == image.GetSpacing()
+    assert (metadata["backend"], metadata["provider"]) == ("CPU", "CPUExecutionProvider")
+    assert len(progress) == metadata["patches"]
+
+
+def test_cpu_runtime_rejects_a_graph_its_provider_cannot_run_before_any_patch(tmp_path):
+    candidate = model()
+    (unsqueeze,) = candidate.graph.node
+    unsqueeze.input[0] = "patch"
+    del candidate.graph.node[:]
+    candidate.graph.node.extend(
+        [
+            helper.make_node("Cast", ["ct_patch"], ["bfloat"], to=TensorProto.BFLOAT16),
+            helper.make_node("Add", ["bfloat", "bfloat"], ["doubled"]),
+            helper.make_node("Cast", ["doubled"], ["patch"], to=TensorProto.FLOAT),
+            unsqueeze,
+        ]
+    )
+    onnx.save(candidate, tmp_path / MODEL_FILE)
+    progress = []
+    with pytest.raises(RuntimeError, match="CPU provider cannot run ModelO.*NOT_IMPLEMENTED"):
+        predict_model_o_image(
+            _ct_image()[0], tmp_path, _POLYLINES, CpuExecution(observer=progress.append)
+        )
+    assert not progress

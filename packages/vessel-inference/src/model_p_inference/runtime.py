@@ -1,4 +1,4 @@
-"""Native shared-device ModelP inference from CT and ordered ZYX polylines."""
+"""ModelP inference on Dawn, CUDA or the CPU from CT and ordered ZYX polylines."""
 
 from __future__ import annotations
 
@@ -13,7 +13,12 @@ import SimpleITK as sitk
 from numpy.typing import NDArray
 from ray_patch_inference.driver import predict_image, timed
 from ray_patch_inference.inputs import PackedRayCase
-from ray_patch_inference.patch_execution import CudaExecution, Execution, PatchBackend
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    Execution,
+    PatchBackend,
+)
 from ray_patch_inference.schemas import RayPatchParameters
 
 from .bundle import ModelPBundle, load_bundle
@@ -90,12 +95,12 @@ def predict_model_p_image(
         "graphs": dict(bundle.manifest.graphs),
         **metadata,
         "steps": [
-            "gpu_context_tiles",
-            "gpu_ray_inputs",
-            "gpu_context_sampling",
-            "gpu_model_p_rays",
-            "gpu_deposit_merge",
-            "gpu_model_p_decoder",
+            "context_tiles",
+            "ray_inputs",
+            "context_sampling",
+            "model_p_rays",
+            "deposit_merge",
+            "model_p_decoder",
             "logit_threshold",
             "binary_union",
         ],
@@ -109,6 +114,10 @@ def _open_backend(
         from .cuda_runtime import open_cuda
 
         return open_cuda(bundle, volume)
+    if isinstance(device, CpuExecution):
+        from .cpu_runtime import open_cpu
+
+        return open_cpu(bundle, volume)
     from .dawn_runtime import open_dawn
 
     return open_dawn(device.assets, bundle, volume)

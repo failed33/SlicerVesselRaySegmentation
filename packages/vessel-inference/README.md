@@ -3,10 +3,11 @@
 `vessel-inference` supplies shared ARG and ModelO inference. `ray_patch_inference`
 holds the model-agnostic part of ray-patch inference: v6 constants and geometry,
 request schema, CPU preparation and planning, the Slang patch-input kernel with its
-Dawn and CUDA builders, generic ONNX graph preparation, stitching and the request
-driver. `model_o_inference` adds the seven-input ModelO graph contract and its
-Dawn and CUDA pipelines. `model_p_inference` holds ModelP's CT-context rule, which
-training imports, its bundle contract, device kernels and Dawn and CUDA runtime. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
+Dawn and CUDA builders, generic ONNX graph preparation, stitching, the request
+driver and the automatic device policy. `model_o_inference` adds the seven-input
+ModelO graph contract and its Dawn, CUDA and CPU pipelines. `model_p_inference` holds
+ModelP's CT-context rule, which training imports, its bundle contract, device kernels
+and Dawn, CUDA and CPU runtimes. The base wheel depends only on [`vessel-rays`](../vessel-rays/README.md),
 [`vessel-gpu`](../vessel-gpu/README.md) (without its native extras), NumPy and SciPy and is
 tested on Python 3.12 and 3.14. Optional extras select `arg`, `model-o`, `schemas`,
 `dawn` or `cuda`. Native inference and the MONAI Label environment
@@ -14,7 +15,7 @@ use Python 3.12 and ONNX Runtime 1.30.0.
 
 ARG uses an exported ONNX graph, `plans.json` and `dataset.json`. It does not
 install Torch, nnU-Net or training code. ModelO consumes a CT and ordered ZYX
-polylines, generates ray inputs and executes through matched native Dawn assets.
+polylines, generates ray inputs and executes on Dawn, CUDA or the CPU.
 Models and patient data are supplied separately.
 
 ModelO uses exactly two ordered ray-feature channels, `hu_normalized` and
@@ -56,9 +57,25 @@ model registry access belong to the service; neither is part of the desktop bund
 `predict_model_o_image` accepts a scalar 3D SimpleITK image and returns a binary
 image and execution metadata. Polylines use continuous ZYX voxel coordinates on
 that image's grid. The input is not modified; the output preserves its spacing,
-origin and direction. GPU resources are scoped to the call. The device policy is
-`ray_patch_inference.patch_execution.DawnExecution(assets=...)` or `CudaExecution()`,
-each with a queue depth and an optional progress observer.
+origin and direction. Device resources are scoped to the call. The device policy is
+`ray_patch_inference.patch_execution.DawnExecution(assets=...)`, `CudaExecution()` or
+`CpuExecution()`, each with a queue depth and an optional progress observer. An
+explicit policy requires its device; nothing falls back to another one.
+
+`ray_patch_inference.device_selection.select_execution(assets)` is the automatic
+policy. Run it in the process that will own the device: it returns CUDA when CUDA
+Python finds a device and ONNX Runtime offers `CUDAExecutionProvider`, else Dawn when
+native assets are given and `dawn_ort.hardware_adapter_available` finds a hardware
+adapter, else the CPU, and logs the choice and each skipped device's reason at INFO.
+A software adapter such as Lavapipe, WARP or SwiftShader is skipped because the CPU
+provider is faster; explicit `DawnExecution` still runs on one. A request that fails
+on the selected device is not rerun elsewhere. Result metadata names the device used
+in `backend` and `provider`.
+
+The CPU runtimes compute every kernel's NumPy specification and run the same
+prepared graphs on ONNX Runtime's CPU provider (`CPUExecutionProvider`), with the
+device pipelines' patch schedule, chunking and readback order. A graph that provider
+cannot run fails with a `RuntimeError` naming it before any patch runs.
 
 ```python
 from model_o_inference.runtime import predict_model_o_image
@@ -99,7 +116,11 @@ per chunk the shared ray kernel at `rayStart`, the context sampling kernel, the 
 session with its in-graph partial scatter and the merge kernel, and finally the
 decoder session and one logits readback. Pending readbacks are closed on errors and
 when the consumer stops. Results add the tile and chunk counts to ModelO's metadata.
-ModelP has no capacity groups.
+ModelP has no capacity groups. The CPU runtime keeps this structure: `prepare` crops
+and encodes one touched tile at a time with `context.crop_context` and
+`atlas.build_atlas`, and each patch runs its fixed-size chunks through
+`reference_patch_inputs`, `atlas.sample_atlas`, the rays session and
+`accumulation.merge_partials` before the decoder session.
 
 ## Build and test
 

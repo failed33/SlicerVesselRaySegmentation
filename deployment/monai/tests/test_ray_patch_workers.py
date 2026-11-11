@@ -19,7 +19,13 @@ from model_o_inference import runtime as model_o_runtime
 from model_p_inference import runtime as model_p_runtime
 from model_p_inference.constants import RAY_CHUNK_SIZE, TILE_CORE
 from pydantic import ValidationError
-from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, Execution
+from ray_patch_inference import device_selection
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    DawnExecution,
+    Execution,
+)
 from ray_patch_inference.progress import PatchProgress
 from ray_patch_inference.schemas import RayPatchParameters
 
@@ -69,7 +75,7 @@ def _device(execution: object) -> Execution:
     """The device policy inside the execution a library predictor receives."""
     if isinstance(execution, model_p_runtime.ModelPExecution):
         return execution.device
-    assert isinstance(execution, (CudaExecution, DawnExecution))
+    assert isinstance(execution, (CudaExecution, DawnExecution, CpuExecution))
     return execution
 
 
@@ -149,14 +155,19 @@ def test_workflow_binds_the_model_assets_and_polylines(
     assert bindings["assets"].path == tmp_path / "assets"
     arguments = invocation.arguments
     assert arguments[arguments.index("--queue-depth") + 1] == str(queue_depth)
-    assert arguments[arguments.index("--backend") + 1] == "dawn"
+    assert arguments[arguments.index("--backend") + 1] == "auto"
     for name, value in model.default_sizes.items():
         assert arguments[arguments.index("--" + name.replace("_", "-")) + 1] == str(value)
     assert "--progress" not in arguments
 
 
-def test_cuda_workflow_needs_no_native_assets(tmp_path, ct_path, artifact, model) -> None:
-    invocation = model.workflow(backend="cuda").prepare(_request(ct_path), artifact, tmp_path)
+@pytest.mark.parametrize("backend", ["auto", "cuda", "cpu"])
+def test_workflows_without_dawn_need_no_native_assets_and_probe_no_device(
+    tmp_path, ct_path, artifact, model, monkeypatch, backend
+) -> None:
+    monkeypatch.setattr(device_selection, "select_execution", lambda *_a, **_k: pytest.fail())
+    invocation = model.workflow(backend=backend).prepare(_request(ct_path), artifact, tmp_path)
+    assert invocation.arguments[invocation.arguments.index("--backend") + 1] == backend
     assert "--assets" not in invocation.arguments
     assert "assets" not in {binding.name for binding in invocation.bindings}
 
@@ -191,8 +202,9 @@ def test_settings_come_from_the_task_environment(monkeypatch, model, environment
 
 
 def test_dawn_settings_require_native_assets(model) -> None:
+    assert model.settings().backend == "auto"
     with pytest.raises(ValidationError, match="requires native assets"):
-        model.settings()
+        model.settings(backend="dawn")
 
 
 def test_direct_inference_passes_the_settings_and_model(
@@ -317,6 +329,29 @@ def test_worker_cli_runs_dawn_with_the_staged_assets_and_keeps_the_runtime_metad
     assert json.loads(capsys.readouterr().out) == metadata
 
 
+@pytest.mark.parametrize("backend", ["auto", "cpu"])
+def test_worker_cli_resolves_the_device_in_the_worker(tmp_path, model, monkeypatch, backend):
+    selections = []
+
+    def select(assets, *, queue_depth, observer):
+        selections.append((assets, queue_depth, observer))
+        return CpuExecution(queue_depth=queue_depth, observer=observer)
+
+    def predict(_image, _model_path, output, _received, execution):
+        assert execution == model.execution(CpuExecution(queue_depth=2), **model.cli_sizes)
+        output.write_bytes(b"mask")
+        return {"backend": "CPU"}
+
+    monkeypatch.setattr(device_selection, "select_execution", select)
+    model.fake_runtime(monkeypatch, predict)
+    argv = _worker_argv(tmp_path, model)
+    argv[argv.index("--backend") + 1] = backend
+    monkeypatch.setattr(sys, "argv", argv)
+    model.module.main()
+    assert selections == ([(None, 2, None)] if backend == "auto" else [])
+    assert json.loads((tmp_path / "metadata.json").read_text()) == {"backend": "CPU"}
+
+
 def test_worker_requires_every_option_the_coordinator_passes(tmp_path, model, monkeypatch) -> None:
     model.fake_runtime(monkeypatch, lambda *_args: pytest.fail("Ran inference"))
     argv = _worker_argv(tmp_path, model)
@@ -354,7 +389,7 @@ def test_process_execution_runs_the_worker_with_the_staged_request(
     options = result.metadata["options"]
     assert isinstance(options, dict)
     assert Path(options["--model"]) == artifact.path and Path(options["--assets"]) == tmp_path
-    assert (options["--backend"], options["--queue-depth"]) == ("dawn", "2")
+    assert (options["--backend"], options["--queue-depth"]) == ("auto", "2")
     for name, value in model.default_sizes.items():
         assert options["--" + name.replace("_", "-")] == str(value)
     assert result.metadata["parameters"] == RayPatchParameters.model_validate(POLYLINES).model_dump(

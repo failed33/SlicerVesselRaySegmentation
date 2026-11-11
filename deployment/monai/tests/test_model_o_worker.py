@@ -18,7 +18,12 @@ from model_o_inference.runtime import predict_model_o, predict_model_o_image
 from pydantic import ValidationError
 from ray_patch_inference import driver
 from ray_patch_inference.driver import _volume_from_image
-from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, PatchBackend
+from ray_patch_inference.patch_execution import (
+    CpuExecution,
+    CudaExecution,
+    DawnExecution,
+    PatchBackend,
+)
 from ray_patch_inference.planning import V6_PATCH_SETTINGS, PatchPlan
 from ray_patch_inference.preparation import PolylineOutsideVolume
 from ray_patch_inference.schemas import RayPatchParameters
@@ -484,7 +489,7 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
     assert [(value.completed, value.total) for value in progress_updates] == [(1, 2), (2, 2)]
 
 
-@pytest.mark.parametrize("backend", ["dawn", "cuda"])
+@pytest.mark.parametrize("backend", ["dawn", "cuda", "cpu"])
 def test_image_inference_preserves_input_and_grid_without_file_io(
     polyline_data, tmp_path, monkeypatch, backend
 ) -> None:
@@ -520,9 +525,11 @@ def test_image_inference_preserves_input_and_grid_without_file_io(
         image,
         tmp_path / "model",
         RayPatchParameters.model_validate(polyline_data),
-        DawnExecution(assets=tmp_path, queue_depth=2)
-        if backend == "dawn"
-        else CudaExecution(queue_depth=2),
+        {
+            "dawn": DawnExecution(assets=tmp_path, queue_depth=2),
+            "cuda": CudaExecution(queue_depth=2),
+            "cpu": CpuExecution(queue_depth=2),
+        }[backend],
     )
     np.testing.assert_array_equal(sitk.GetArrayFromImage(mask), expected)
     np.testing.assert_array_equal(sitk.GetArrayFromImage(image), voxels)

@@ -29,14 +29,10 @@ def native_gpu() -> Iterator[tuple[DawnHost, Any, Path]]:
 
     assets = Path(assets_value).resolve()
     with open_host(assets) as host:
-        info = host.w.WGPUAdapterInfo()
-        assert host.w.wgpuAdapterGetInfo(host.adapter, ct.byref(info)) == host.w.WGPUStatus_Success
-        try:
-            assert info.backendType == getattr(host.w, f"WGPUBackendType_{host.backend}")
-            assert info.backendType != host.w.WGPUBackendType_Null
-            assert info.adapterType != host.w.WGPUAdapterType_CPU
-        finally:
-            host.w.wgpuAdapterInfoFreeMembers(info)
+        info = host.adapter_info()
+        assert info.backend_type == getattr(host.w, f"WGPUBackendType_{host.backend}")
+        assert info.backend_type != host.w.WGPUBackendType_Null
+        assert not info.software
         devices = [
             device for device in ort.get_ep_devices() if device.ep_name == "WebGpuExecutionProvider"
         ]

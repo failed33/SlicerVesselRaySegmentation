@@ -14,7 +14,7 @@ _FALLBACK = "session.disable_cpu_ep_fallback"
 
 
 @pytest.mark.parametrize("policy", [None, "0", "1"])
-def test_sessions_refuse_cpu_fallback_unless_the_caller_states_a_policy(monkeypatch, policy):
+def test_sessions_keep_ort_cpu_fallback_unless_the_caller_states_a_policy(monkeypatch, policy):
     native = Mock(get_providers=lambda: [backend.PROVIDER])
     create = Mock(return_value=native)
     monkeypatch.setattr(backend.ort, "InferenceSession", create)
@@ -25,7 +25,11 @@ def test_sessions_refuse_cpu_fallback_unless_the_caller_states_a_policy(monkeypa
     host = Mock(spec=CudaHost, stream=7)
     assert backend.create_cuda_session(host, b"model", options) is native
     forwarded = create.call_args.kwargs["sess_options"]
-    assert forwarded.get_session_config_entry(_FALLBACK) == ("1" if policy is None else policy)
+    if policy is None:
+        with pytest.raises(RuntimeError):
+            forwarded.get_session_config_entry(_FALLBACK)
+    else:
+        assert forwarded.get_session_config_entry(_FALLBACK) == policy
 
 
 def test_a_failed_run_raises_an_error_that_retains_no_native_object(monkeypatch):

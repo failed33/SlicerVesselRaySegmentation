@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 from ray_patch_inference.constants import PATCH_SIZE
-from ray_patch_inference.inputs import reference_patch_inputs
+from ray_patch_inference.inputs import reference_patch_inputs, unpack_ray_geometry
 from ray_patch_inference.shader_contract import config_record, output_specs
 from vessel_rays.geometry import FIXED_POINT_SCALE
 
@@ -36,6 +36,92 @@ def make_tensor_bridge(output: Path, rays: int) -> None:
     )
     onnx.checker.check_model(model)
     (output / "tensor_bridge.onnx").write_bytes(model.SerializeToString())
+
+
+def synthetic_model() -> Any:
+    """A ModelO export with deterministic weights that reads all seven inputs.
+
+    Each valid in-patch sample deposits a value of its features, HU and ray geometry
+    into its voxel. Occupied voxels get logits above 0.25 and empty voxels below
+    -0.25, so masks compare exactly while the logits carry every numerical step.
+    """
+    import json
+
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+    from ray_patch_inference.constants import FEATURE_CHANNELS
+    from ray_patch_inference.metadata import V6_METADATA
+
+    voxels = PATCH_SIZE**3
+    rng = np.random.default_rng(41)
+    nodes, initializers = [], []
+
+    def node(op: str, *inputs: str, **attributes: Any) -> str:
+        name = f"{op}_{len(nodes)}"
+        nodes.append(helper.make_node(op, inputs, [name], **attributes))
+        return name
+
+    def constant(value: Any) -> str:
+        initializers.append(numpy_helper.from_array(np.asarray(value), f"c{len(initializers)}"))
+        return initializers[-1].name
+
+    def scatter(rows: str, updates: str) -> str:
+        target = constant(np.zeros(voxels + 1, np.float32))
+        deposited = node("ScatterElements", target, rows, updates, axis=0, reduction="add")
+        return node("Slice", deposited, constant([0]), constant([voxels]), constant([0]))
+
+    features = node("MatMul", "ray_features", constant(rng.normal(0, 0.8, (2, 1)).astype("f4")))
+    hu = node("Unsqueeze", node("Mul", "ray_hu", constant(np.float32(1e-3))), constant([2]))
+    geometry = node("Concat", "origin_zyx_norm", "direction_zyx_norm", axis=1)
+    weighted = node("MatMul", geometry, constant(rng.normal(0, 0.8, (6, 1)).astype("f4")))
+    ray = node("Unsqueeze", weighted, constant([1]))
+    value = node("Reshape", node("Add", node("Add", features, hu), ray), constant([-1]))
+    index = node("Reshape", "voxel_indices", constant([-1]))
+    in_patch = node(
+        "And",
+        node("GreaterOrEqual", index, constant(np.int64(0))),
+        node("Less", index, constant(np.int64(voxels))),
+    )
+    valid = node("And", node("Reshape", "ray_mask", constant([-1])), in_patch)
+    safe = node("Where", valid, index, constant(np.int64(voxels)))
+    total = scatter(safe, node("Where", valid, value, constant(np.float32(0))))
+    count = scatter(safe, node("Cast", valid, to=TensorProto.FLOAT))
+    ct = node("Reshape", "ct_patch", constant([-1]))
+    occupied = node("Greater", count, constant(np.float32(0)))
+    latent = node("Add", total, node("Mul", ct, constant(np.float32(0.5))))
+    positive = node("Add", node("Sigmoid", latent), constant(np.float32(0.25)))
+    empty = node("Sigmoid", node("Mul", ct, constant(np.float32(0.7))))
+    negative = node("Sub", constant(np.float32(-0.25)), empty)
+    logits = node("Where", occupied, positive, negative)
+    nodes.append(
+        helper.make_node(
+            "Reshape",
+            [logits, constant([1, 1, PATCH_SIZE, PATCH_SIZE, PATCH_SIZE])],
+            ["mask_logits"],
+        )
+    )
+    types = {"float32": TensorProto.FLOAT, "bool": TensorProto.BOOL, "int64": TensorProto.INT64}
+    inputs = [
+        helper.make_tensor_value_info(
+            spec.name,
+            types[str(spec.dtype)],
+            spec.shape if spec.name == "ct_patch" else ["n_rays", *spec.shape[1:]],
+        )
+        for spec in output_specs(1)
+    ]
+    output = helper.make_tensor_value_info(
+        "mask_logits", TensorProto.FLOAT, [1, 1, PATCH_SIZE, PATCH_SIZE, PATCH_SIZE]
+    )
+    graph = helper.make_graph(nodes, "synthetic_model_o", inputs, [output], initializers)
+    opsets = [helper.make_opsetid("", 24)]
+    model = helper.make_model(
+        graph, opset_imports=opsets, ir_version=helper.find_min_ir_version_for(opsets)
+    )
+    helper.set_model_props(
+        model, {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **V6_METADATA}
+    )
+    onnx.checker.check_model(model, full_check=True)
+    return model
 
 
 def generate(output: Path) -> dict[str, Any]:
@@ -119,7 +205,7 @@ def write_case(
     )
     config.tofile(output / f"{name}-config.bin")
     specs = []
-    lattice, origin_hu = geometry[:, 1:].view(np.int32), geometry[:, 0].view(np.float32)
+    lattice, origin_hu = unpack_ray_geometry(geometry)
     expected = reference_patch_inputs(data, lattice, origin_hu, center, h0)
     for spec in output_specs(len(geometry)):
         filename = f"{name}-{spec.name}.bin"

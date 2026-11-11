@@ -1,4 +1,4 @@
-"""Shared-device ray-patch inference from CT and ordered ZYX polylines.
+"""Ray-patch inference on one device from CT and ordered ZYX polylines.
 
 The caller opens the model's device backend; this driver prepares rays, plans
 patches, keeps a bounded submission window and merges binary patch masks.
@@ -230,7 +230,8 @@ def _infer(
         progress = _ProgressReporter(run.patch_count, observer)
         for index, (capacity, plans) in enumerate(run.groups.items(), start=1):
             logger.info(
-                "Ray-patch GPU group %s/%s: %s patches, %s-ray capacity",
+                "Ray-patch %s group %s/%s: %s patches, %s-ray capacity",
+                backend.name,
                 index,
                 len(run.groups),
                 len(plans),
