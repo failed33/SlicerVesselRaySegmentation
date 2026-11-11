@@ -6,7 +6,6 @@ Changes are held in memory. The trained artifact is never overwritten.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
 
 import onnx
 from onnx import TensorProto, helper
@@ -16,9 +15,6 @@ from ray_patch_inference.metadata import require_v6_metadata
 from ray_patch_inference.shader_contract import output_specs
 
 from .constants import OUTPUT_NAME, OUTPUT_SHAPE
-
-if TYPE_CHECKING:
-    from dawn_ort import DawnHost, GpuSession
 
 
 def prepare_model_o(path: str, n_rays: int | None) -> bytes:
@@ -66,10 +62,3 @@ def validate_model_o(model: onnx.ModelProto, n_rays: int | None) -> None:
     if json.loads(metadata["feature_channels"]) != list(FEATURE_CHANNELS):
         raise ValueError("ModelO feature channel order does not match normalized HU, position")
     require_v6_metadata(metadata, "ModelO")
-
-
-def create_model_o_session(host: DawnHost, path: str, n_rays: int) -> GpuSession:
-    from dawn_ort import GpuSession
-    from dawn_ort.session import DAWN_PROVIDER_OPTIONS
-
-    return GpuSession(host, prepare_model_o(path, n_rays), provider_options=DAWN_PROVIDER_OPTIONS)

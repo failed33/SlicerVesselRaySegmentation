@@ -1,38 +1,39 @@
-"""Named ONNX input/output bindings backed by caller-owned Dawn buffers.
+"""ONNX Runtime WebGPU sessions bound to caller-owned Dawn buffers.
 
 Releasing a native session after its Dawn device or provider library is gone
 crashes the process, and an ORT exception's traceback keeps the failed session and
-the frames' session options alive. Session creation and submission therefore
-report ORT failures as plain ``RuntimeError``s raised from frames that hold only
-the caller's arguments: the original exception and the native objects it retains
-are released before the error leaves this module, while the device still exists.
+the frames' session options alive. Opening a bound session and submitting it
+therefore report failures as plain ``RuntimeError``s raised from frames that hold
+only the caller's arguments: the original exception and the native objects it
+retains are released before the error leaves this module, while the device still
+exists.
 """
 
 from __future__ import annotations
 
+import ctypes as ct
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
-from types import MappingProxyType
-from typing import Final
 
 import onnxruntime as ort
 
-from ._ort import create_session, run
-from .host import DawnHost
+from .host import DawnHost, address
 from .platforms import platform_config
 from .tensors import DeviceTensor
 
-# WebGPU provider options of every session on a Dawn host.
-DAWN_PROVIDER_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "preferredLayout": "NCHW",
-        "enableInt64": "1",
-        # Ray intermediates exceed the bucket cache's 160 MiB limit.
-        "storageBufferCacheMode": "simple",
-    }
-)
+PROVIDER = "WebGpuExecutionProvider"
+# Provider options of every session besides the host's device handles.
+_PROVIDER_OPTIONS = {
+    "preserveDevice": "0",
+    "enableGraphCapture": "0",
+    "validationMode": "wgpuOnly",
+    "preferredLayout": "NCHW",
+    "enableInt64": "1",
+    # Ray intermediates exceed the bucket cache's 160 MiB limit.
+    "storageBufferCacheMode": "simple",
+}
 
 
 @contextmanager
@@ -52,46 +53,32 @@ def open_host(assets: Path) -> Iterator[DawnHost]:
 
 
 class GpuSession:
-    """One ONNX session and reusable binding, with completion before release.
+    """One WebGPU session bound to caller-owned buffers, with completion before release.
 
-    Initialization completes uploads/prepacking before caller shaders can run.
-    Submissions and consumers use the host's ordered queue. ORT failures raise
+    Construction completes ORT's initializer uploads and prepacking before caller
+    shaders can run, and retains every bound buffer until ``close``. Submissions and
+    consumers use the host's ordered queue. ``options`` replaces the default session
+    options; an explicit CPU fallback policy in them is kept. ORT failures raise
     ``RuntimeError``s that callers may keep past device teardown.
     """
+
+    _session: ort.InferenceSession | None
+    _binding: ort.IOBinding | None
 
     def __init__(
         self,
         host: DawnHost,
         model: bytes | str | Path,
+        inputs: Mapping[str, DeviceTensor],
+        outputs: Mapping[str, DeviceTensor],
         *,
         options: ort.SessionOptions | None = None,
-        provider_options: Mapping[str, str] | None = None,
     ) -> None:
-        settings = dict(provider_options or {})
-        managed = {
-            "deviceId",
-            "webgpuInstance",
-            "webgpuDevice",
-            "dawnProcTable",
-            "preserveDevice",
-            "enableGraphCapture",
-            "validationMode",
-        }
-        if managed.intersection(settings):
-            raise ValueError("Device, lifetime and queue policy are managed by the runtime")
+        _validate(host, inputs, outputs)
         self.host = host
-        self._session: ort.InferenceSession | None = _create(host, model, options, settings)
-        # ORT initialization queues initializer uploads and weight prepacking.
-        # Finish this phase before exposing the shared device to caller kernels.
-        try:
-            host.synchronize()
-        except BaseException:
-            # Release the native session while its device exists; the error retains self.
-            self._session = None
-            raise
-        self._binding = None
-        self._outputs: Mapping[str, DeviceTensor] = MappingProxyType({})
-        self._resources = ExitStack()
+        self._session, self._binding, self._resources = _open(host, model, inputs, outputs, options)
+        self._run_options = ort.RunOptions()
+        self._run_options.add_run_config_entry("disable_synchronize_execution_providers", "1")
 
     @property
     def native_session(self) -> ort.InferenceSession:
@@ -99,56 +86,15 @@ class GpuSession:
             raise RuntimeError("GPU session has been closed")
         return self._session
 
-    def bind(
-        self, inputs: Mapping[str, DeviceTensor], *, outputs: Mapping[str, DeviceTensor]
-    ) -> GpuSession:
-        session = self.native_session
-        if self._binding is not None:
-            raise RuntimeError("The session is already bound")
-        self._validate(inputs, outputs)
-        binding, retained_outputs = session.io_binding(), {}
-        with ExitStack() as resources:
-            try:
-                for is_output, tensors in ((False, inputs), (True, outputs)):
-                    method = binding.bind_output if is_output else binding.bind_input
-                    for name, value in tensors.items():
-                        owner = value.owner.retain()
-                        resources.callback(owner.close)
-                        method(name, "webgpu", 0, value.dtype, value.shape, owner.address)
-                        if is_output:
-                            retained_outputs[name] = DeviceTensor(owner, value.shape, value.dtype)
-            finally:
-                resources.callback(binding.clear_binding_inputs)
-                resources.callback(binding.clear_binding_outputs)
-            self._resources = resources.pop_all()
-        self._binding, self._outputs = binding, MappingProxyType(retained_outputs)
-        return self
-
-    def _validate(
-        self, inputs: Mapping[str, DeviceTensor], outputs: Mapping[str, DeviceTensor]
-    ) -> None:
-        if not outputs:
-            raise ValueError("Bind at least one output")
-        for value in (*inputs.values(), *outputs.values()):
-            value.validate(self.host)
-        input_handles = {value.owner.address for value in inputs.values()}
-        output_handles = [value.owner.address for value in outputs.values()]
-        if input_handles.intersection(output_handles) or len(set(output_handles)) != len(
-            output_handles
-        ):
-            raise ValueError("Output buffers must not alias inputs or other outputs")
-
-    def submit(self) -> Mapping[str, DeviceTensor]:
+    def submit(self) -> None:
         if self._binding is None:
-            raise RuntimeError("GPU binding has been closed or has not been created")
-        for output in self._outputs.values():
-            output.validate(self.host)
+            raise RuntimeError("GPU session has been closed")
         try:
-            run(self.native_session, self._binding)
+            self.native_session.run_with_iobinding(self._binding, self._run_options)
         except Exception as error:
             failure = f"{type(error).__name__}: {error}"
         else:
-            return self._outputs
+            return
         raise RuntimeError(f"ONNX Runtime run failed: {failure}")
 
     def close(self) -> None:
@@ -156,26 +102,65 @@ class GpuSession:
             self.host._wait_for_completion()
             self._resources.close()
             self._binding = self._session = None
-            self._outputs = MappingProxyType({})
             self.host.raise_errors()
 
 
-def _create(
+def _validate(
+    host: DawnHost, inputs: Mapping[str, DeviceTensor], outputs: Mapping[str, DeviceTensor]
+) -> None:
+    if not outputs:
+        raise ValueError("Bind at least one output")
+    for value in (*inputs.values(), *outputs.values()):
+        value.validate(host)
+    input_handles = {value.owner.address for value in inputs.values()}
+    output_handles = [value.owner.address for value in outputs.values()]
+    if input_handles.intersection(output_handles) or len(set(output_handles)) != len(
+        output_handles
+    ):
+        raise ValueError("Output buffers must not alias inputs or other outputs")
+
+
+def _open(
     host: DawnHost,
     model: bytes | str | Path,
+    inputs: Mapping[str, DeviceTensor],
+    outputs: Mapping[str, DeviceTensor],
     options: ort.SessionOptions | None,
-    provider_options: dict[str, str],
-) -> ort.InferenceSession:
+) -> tuple[ort.InferenceSession, ort.IOBinding, ExitStack]:
     try:
-        return create_session(
-            host,
-            str(model) if isinstance(model, Path) else model,
-            options=_gpu_options(options),
-            **provider_options,
-        )
+        return _bind(_create_session(host, model, _gpu_options(options)), inputs, outputs)
     except Exception as error:
         failure = f"{type(error).__name__}: {error}"
     raise RuntimeError(f"ONNX Runtime rejected the session: {failure}")
+
+
+def _create_session(
+    host: DawnHost, model: bytes | str | Path, options: ort.SessionOptions
+) -> ort.InferenceSession:
+    host.library.dawn_ort_get_native_procs.restype = ct.c_void_p
+    table = host.library.dawn_ort_get_native_procs()
+    if not table:
+        raise RuntimeError("Dawn returned a null procedure table")
+    devices = [device for device in ort.get_ep_devices() if device.ep_name == PROVIDER]
+    options.add_provider_for_devices(
+        devices[:1],
+        {
+            "deviceId": str(host.context_id),
+            "webgpuInstance": str(address(host.instance)),
+            "webgpuDevice": str(address(host.device)),
+            "dawnProcTable": str(table),
+            **_PROVIDER_OPTIONS,
+        },
+    )
+    session = ort.InferenceSession(
+        str(model) if isinstance(model, Path) else model, sess_options=options
+    )
+    # ORT initialization queues initializer uploads and weight prepacking.
+    # Finish this phase before exposing the shared device to caller kernels.
+    host.synchronize()
+    if PROVIDER not in session.get_providers():
+        raise RuntimeError(f"ONNX Runtime did not select {PROVIDER}")
+    return session
 
 
 def _gpu_options(options: ort.SessionOptions | None) -> ort.SessionOptions:
@@ -191,3 +176,23 @@ def _gpu_options(options: ort.SessionOptions | None) -> ort.SessionOptions:
     # prepacking. Keep original initializers alive and use its direct path.
     options.add_session_config_entry("session.disable_prepacking", "1")
     return options
+
+
+def _bind(
+    session: ort.InferenceSession,
+    inputs: Mapping[str, DeviceTensor],
+    outputs: Mapping[str, DeviceTensor],
+) -> tuple[ort.InferenceSession, ort.IOBinding, ExitStack]:
+    """Bind retained references; clearing the binding precedes releasing them."""
+    binding = session.io_binding()
+    with ExitStack() as resources:
+        try:
+            for method, tensors in ((binding.bind_input, inputs), (binding.bind_output, outputs)):
+                for name, value in tensors.items():
+                    owner = value.owner.retain()
+                    resources.callback(owner.close)
+                    method(name, "webgpu", 0, value.dtype, value.shape, owner.address)
+        finally:
+            resources.callback(binding.clear_binding_inputs)
+            resources.callback(binding.clear_binding_outputs)
+        return session, binding, resources.pop_all()

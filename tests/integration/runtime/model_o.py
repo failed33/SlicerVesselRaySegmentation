@@ -191,20 +191,20 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
         addresses = {name: tensor.owner.address for name, tensor in builder.gpu_inputs.items()}
         options = ort.SessionOptions()
         options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-        session = GpuSession(
-            host,
-            (directory / "tensor_bridge.onnx").read_bytes(),
-            options=options,
-            provider_options={"enableInt64": "1"},
-        )
-        resources.callback(session.close)
-        session.native_session.disable_fallback()
         totals = {}
         for spec in builder.specs:
             buffer = host.empty((), np.float32)
             resources.callback(buffer.close)
             totals[spec.name + "_total"] = DeviceTensor(buffer, (), np.float32)
-        session.bind(builder.gpu_inputs, outputs=totals)
+        session = GpuSession(
+            host,
+            (directory / "tensor_bridge.onnx").read_bytes(),
+            builder.gpu_inputs,
+            totals,
+            options=options,
+        )
+        resources.callback(session.close)
+        session.native_session.disable_fallback()
         for spec in manifest["cases"]:
             host.upload(ct, np.fromfile(directory / spec["volume"], np.float32))
             builder.write_geometry(geometry)

@@ -8,8 +8,9 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from dawn_ort import DawnHost, DeviceTensor, open_host
+from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
 from dawn_ort.host import Buffer
+from dawn_ort.session import PROVIDER
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.dawn_inputs import DawnPatchInputs
 from ray_patch_inference.inputs import PackedRayCase
@@ -17,9 +18,7 @@ from ray_patch_inference.patch_execution import PatchBackend
 from ray_patch_inference.stitching import mask_from_logits
 
 from .constants import OUTPUT_NAME, OUTPUT_SHAPE
-from .graph import create_model_o_session
-
-_PROVIDER = "WebGpuExecutionProvider"
+from .graph import prepare_model_o
 
 
 class DawnPatchInference:
@@ -34,12 +33,13 @@ class DawnPatchInference:
             resources.callback(self.logits.close)
             self._inputs = DawnPatchInputs(host, case, ct_buffer=volume, initialize=False)
             resources.callback(self._inputs.close)
-            self.session = create_model_o_session(host, str(model_path), case.n_rays)
+            self.session = GpuSession(
+                host,
+                prepare_model_o(str(model_path), case.n_rays),
+                self._inputs.gpu_inputs,
+                {OUTPUT_NAME: DeviceTensor(self.logits, OUTPUT_SHAPE, np.float32)},
+            )
             resources.callback(self.session.close)
-            logits = DeviceTensor(self.logits, OUTPUT_SHAPE, np.float32)
-            self.session.bind(self._inputs.gpu_inputs, outputs={OUTPUT_NAME: logits})
-            if _PROVIDER not in self.session.native_session.get_providers():
-                raise RuntimeError("ModelO session did not select a supported GPU provider")
             self._resources = resources.pop_all()
 
     def submit(self, case: PackedRayCase) -> Buffer:
@@ -65,4 +65,4 @@ def open_dawn(
     with open_host(assets) as host, closing(host.empty(volume.shape, volume.dtype)) as ct:
         host.upload(ct, volume)
         open_pipeline = partial(DawnPatchInference, host, model_path, volume=ct)
-        yield PatchBackend(host.backend, _PROVIDER, open_pipeline)
+        yield PatchBackend(host.backend, PROVIDER, open_pipeline)

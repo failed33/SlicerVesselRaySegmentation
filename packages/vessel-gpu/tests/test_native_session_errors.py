@@ -42,11 +42,13 @@ _DAWN = f"""
 import sys
 from pathlib import Path
 
-from dawn_ort import GpuSession, open_host
+import numpy as np
+from dawn_ort import DeviceTensor, GpuSession, open_host
 {_MODEL}
 with open_host(Path(sys.argv[1])) as host:
+    x, y = (DeviceTensor(host.empty((2,), np.float32), (2,), np.float32) for _ in range(2))
     try:
-        GpuSession(host, model)
+        GpuSession(host, model, {{"x": x}}, {{"y": y}})
     except Exception as rejected:
         error = rejected
 {_CHECK}

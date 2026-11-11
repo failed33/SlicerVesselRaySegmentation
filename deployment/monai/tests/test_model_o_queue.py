@@ -76,9 +76,7 @@ def _patch_dawn_group(monkeypatch, host: _Host, *, nonfinite: float | None = Non
         current[0] = h0
 
     class Session:
-        native_session = SimpleNamespace(get_providers=lambda: ["WebGpuExecutionProvider"])
-
-        def bind(self, _inputs, *, outputs):
+        def __init__(self, _host, _model, _inputs, outputs):
             self.logits = outputs["mask_logits"].owner
 
         def submit(self):
@@ -102,7 +100,8 @@ def _patch_dawn_group(monkeypatch, host: _Host, *, nonfinite: float | None = Non
         )
 
     monkeypatch.setattr(dawn_runtime, "DawnPatchInputs", inputs)
-    monkeypatch.setattr(dawn_runtime, "create_model_o_session", lambda *_args: Session())
+    monkeypatch.setattr(dawn_runtime, "prepare_model_o", lambda *_args: b"model")
+    monkeypatch.setattr(dawn_runtime, "GpuSession", Session)
     return borrowed_ct
 
 
@@ -236,17 +235,15 @@ def test_each_prediction_reads_current_logits_without_stale_invalid_state(monkey
         np.testing.assert_array_equal(pipeline.collect(pending), np.zeros((48,) * 3, bool))
 
 
-_ACQUIRED = ["logits", "inputs", "session"]
-_RELEASED = ["close session", "close inputs", "close logits"]
+_ACQUIRED = ["logits", "inputs"]
+_RELEASED = ["close inputs", "close logits"]
 
 
 @pytest.mark.parametrize(
     ("stage", "expected"),
     [
-        ("inputs", _ACQUIRED[:1] + _RELEASED[2:]),
-        ("session", _ACQUIRED[:2] + _RELEASED[1:]),
-        ("bind", _ACQUIRED + _RELEASED),
-        ("provider", _ACQUIRED + _RELEASED),
+        ("inputs", _ACQUIRED[:1] + _RELEASED[1:]),
+        ("session", _ACQUIRED + _RELEASED),
     ],
 )
 def test_dawn_pipeline_construction_failure_releases_acquired_resources_in_reverse(
@@ -260,24 +257,14 @@ def test_dawn_pipeline_construction_failure_releases_acquired_resources_in_rever
         events.append(name)
         return SimpleNamespace(close=lambda: events.append(f"close {name}"), **members)
 
-    def bind(_inputs, *, outputs):
-        if stage == "bind":
-            raise RuntimeError("bind failed")
-
-    providers = [] if stage == "provider" else ["WebGpuExecutionProvider"]
-    native_session = SimpleNamespace(get_providers=lambda: providers)
     monkeypatch.setattr(
         dawn_runtime, "DawnPatchInputs", lambda *_args, **_kwargs: acquire("inputs", gpu_inputs={})
     )
-    monkeypatch.setattr(
-        dawn_runtime,
-        "create_model_o_session",
-        lambda *_args: acquire("session", bind=bind, native_session=native_session),
-    )
+    monkeypatch.setattr(dawn_runtime, "prepare_model_o", lambda *_args: b"model")
+    monkeypatch.setattr(dawn_runtime, "GpuSession", lambda *_args: acquire("session"))
     host = SimpleNamespace(empty=lambda _shape, _dtype: acquire("logits"))
     case = next(_cases(1))[1]
-    message = "did not select" if stage == "provider" else f"{stage} failed"
-    with pytest.raises(RuntimeError, match=message):
+    with pytest.raises(RuntimeError, match=f"{stage} failed"):
         dawn_runtime.DawnPatchInference(host, Path("unused.onnx"), case, _Buffer(np.zeros(1)))
     assert events == expected
 

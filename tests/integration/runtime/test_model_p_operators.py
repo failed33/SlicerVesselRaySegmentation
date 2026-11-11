@@ -26,7 +26,6 @@ from cuda_ort.host import CudaHost
 from cuda_ort.session import create_cuda_session
 from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
 from dawn_ort.host import Buffer
-from dawn_ort.session import DAWN_PROVIDER_OPTIONS
 from numpy.typing import ArrayLike
 from onnx import TensorProto, helper, numpy_helper
 from ray_patch_inference.graph_preparation import OPSET, prepare_graph
@@ -358,13 +357,20 @@ def _fallback_policy(options: ort.SessionOptions, cpu_fallback: bool) -> ort.Ses
     return options
 
 
-def _dawn_session(host: DawnHost, model: bytes, *, cpu_fallback: bool) -> GpuSession:
+def _dawn_session(
+    host: DawnHost,
+    model: bytes,
+    inputs: Mapping[str, DeviceTensor],
+    outputs: Mapping[str, DeviceTensor],
+    *,
+    cpu_fallback: bool,
+) -> GpuSession:
     """GpuSession's default policy, recording node placement."""
     options = ort.SessionOptions()
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     options.add_session_config_entry("session.record_ep_graph_assignment_info", "1")
     options = _fallback_policy(options, cpu_fallback)
-    return GpuSession(host, model, options=options, provider_options=DAWN_PROVIDER_OPTIONS)
+    return GpuSession(host, model, inputs, outputs, options=options)
 
 
 def _run_dawn(
@@ -387,17 +393,17 @@ def _run_dawn(
         sources, targets = allocate(inputs), allocate(expected)
         for name, buffer in sources.items():
             host.upload(buffer, inputs[name])
+        bound = tensors(sources, inputs), tensors(targets, expected)
         try:
-            session = _dawn_session(host, model, cpu_fallback=False)
+            session = _dawn_session(host, model, *bound, cpu_fallback=False)
         except RuntimeError:
             # Name the nodes the provider leaves to the CPU.
-            with closing(_dawn_session(host, model, cpu_fallback=True)) as diagnosis:
+            with closing(_dawn_session(host, model, *bound, cpu_fallback=True)) as diagnosis:
                 elsewhere = _nodes_elsewhere(diagnosis.native_session, _WEBGPU)
             _require_device_only(elsewhere, _WEBGPU)
             raise
         owned.callback(session.close)
         _require_device_only(_nodes_elsewhere(session.native_session, _WEBGPU), _WEBGPU)
-        session.bind(tensors(sources, inputs), outputs=tensors(targets, expected))
         session.submit()
         return {
             name: host.read(buffer, expected[name].dtype).reshape(expected[name].shape)

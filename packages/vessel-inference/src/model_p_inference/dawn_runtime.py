@@ -9,15 +9,13 @@ from pathlib import Path
 import numpy as np
 from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
 from dawn_ort.host import Buffer
-from dawn_ort.session import DAWN_PROVIDER_OPTIONS
+from dawn_ort.session import PROVIDER
 from ray_patch_inference.inputs import PackedRayCase
 from ray_patch_inference.patch_execution import PatchBackend
 
 from .bundle import ModelPBundle
 from .request import ModelPRequest
 from .sessions import Tensor
-
-PROVIDER = "WebGpuExecutionProvider"
 
 
 class DawnSessions:
@@ -32,15 +30,7 @@ class DawnSessions:
         inputs: Mapping[str, Tensor[Buffer]],
         outputs: Mapping[str, Tensor[Buffer]],
     ) -> GpuSession:
-        session = GpuSession(self._host, model, provider_options=DAWN_PROVIDER_OPTIONS)
-        try:
-            if PROVIDER not in session.native_session.get_providers():
-                raise RuntimeError("ModelP session did not select the WebGPU provider")
-            session.bind(_device_tensors(inputs), outputs=_device_tensors(outputs))
-        except BaseException:
-            session.close()
-            raise
-        return session
+        return GpuSession(self._host, model, _device_tensors(inputs), _device_tensors(outputs))
 
     def stage(self, tensor: Tensor[Buffer]) -> Buffer:
         return self._host.stage_readback(tensor.buffer)

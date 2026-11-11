@@ -79,22 +79,21 @@ def run_case(host: DawnHost, fixtures: Path, spec: dict[str, Any]) -> dict[str, 
         options.enable_profiling = True
         options.profile_file_prefix = str(fixtures / spec["name"])
         session = GpuSession(
-            host, model, options=options, provider_options={"preferredLayout": "NCHW"}
+            host,
+            model,
+            {"x": DeviceTensor(x, tuple(spec["input_shape"]), dtype)},
+            {"y": DeviceTensor(y, tuple(spec["output_shape"]), dtype)},
+            options=options,
         )
         resources.callback(session.close)
         session.native_session.disable_fallback()
-        session.bind(
-            {"x": DeviceTensor(x, tuple(spec["input_shape"]), dtype)},
-            outputs={"y": DeviceTensor(y, tuple(spec["output_shape"]), dtype)},
-        )
         providers = session.native_session.get_providers()
         assert "WebGpuExecutionProvider" in providers
         # These counters observe DawnHost's Python calls, not ORT/Dawn internals.
         before = (host.wait_count, host.write_bytes, host.readback_count)
         for _ in range(spec["iterations"]):
             producer.dispatch(spec["input_elements"])
-            outputs = session.submit()
-            assert outputs["y"].owner.address == y.address, "ORT replaced the caller-owned output"
+            session.submit()
             consumer.dispatch(spec["output_elements"])
         assert host.wait_count == before[0], "Intermediate GPU completion wait"
         assert host.write_bytes == before[1], "Shader-owned input was uploaded from the CPU"
