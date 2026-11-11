@@ -254,9 +254,10 @@ def test_abandoned_consumer_closes_pending_readbacks(queue_depth, error):
     _assert_released(device, sessions)
 
 
-def test_execution_rejects_an_unsupported_queue_depth():
+@pytest.mark.parametrize("queue_depth", [0, 3, 8])
+def test_execution_rejects_an_unsupported_queue_depth(queue_depth):
     with pytest.raises(ValueError, match="Queue depth"):
-        CudaExecution(queue_depth=3)  # type: ignore[arg-type]
+        CudaExecution(queue_depth=queue_depth)
 
 
 @pytest.mark.parametrize(

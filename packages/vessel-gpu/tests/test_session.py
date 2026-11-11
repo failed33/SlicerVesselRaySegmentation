@@ -6,6 +6,7 @@ Real queue ordering and buffer retention are checked by tests/integration/runtim
 from __future__ import annotations
 
 import ctypes as ct
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -283,6 +284,48 @@ def test_sessions_use_the_host_device_and_complete_initialization_before_binding
         "enableInt64": "1",
         "storageBufferCacheMode": "simple",
     }
+
+
+@pytest.mark.parametrize("stage", ["complete", "bind"])
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_a_kept_opening_error_does_not_keep_the_native_session(monkeypatch, stage, failure):
+    # The mocks raise a new instance of the class, as ORT does: nothing else holds it.
+    class Native:
+        def __init__(self) -> None:
+            self.binding = Mock()
+            if stage == "bind":
+                self.binding.bind_input.side_effect = failure
+
+        def get_providers(self) -> list[str]:
+            return [backend.PROVIDER]
+
+        def io_binding(self) -> Mock:
+            return self.binding
+
+    sessions: list[weakref.ref[Native]] = []
+
+    def create(_model, *, sess_options):
+        native = Native()
+        sessions.append(weakref.ref(native))
+        return native
+
+    host = _native_host([])
+    if stage == "complete":
+        host.synchronize.side_effect = failure
+    monkeypatch.setattr(
+        backend.ort, "get_ep_devices", lambda: [SimpleNamespace(ep_name=backend.PROVIDER)]
+    )
+    monkeypatch.setattr(backend.ort, "InferenceSession", create)
+    refs: list[Owner] = []
+    inputs, outputs = _tensors(host, refs)
+    with pytest.raises(failure) as kept:
+        backend.GpuSession(host, b"model", inputs, outputs, options=Mock())
+    # The device closes after this point; the error the caller still holds must not
+    # be what keeps the native session alive.
+    (session,) = sessions
+    assert session() is None
+    assert kept.value.__cause__ is None and kept.value.__context__ is None
+    assert all(reference.closed for reference in refs)
 
 
 def test_a_session_without_the_webgpu_provider_is_rejected_before_binding(monkeypatch):

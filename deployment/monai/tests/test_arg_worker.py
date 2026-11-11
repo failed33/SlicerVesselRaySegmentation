@@ -256,16 +256,16 @@ def test_unspecified_precision_is_reported_without_inventing_fp16(
 
 
 @pytest.mark.parametrize("precision", ["not-json", "16"])
-def test_malformed_precision_metadata_is_rejected(
-    tiny_model: Path, tmp_path: Path, precision: str
-) -> None:
+def test_malformed_precision_metadata_is_rejected(tiny_model: Path, precision: str) -> None:
     model = onnx.load(tiny_model / "model.onnx")
     properties = {item.key: item.value for item in model.metadata_props}
     properties["precision"] = precision
     helper.set_model_props(model, properties)
     onnx.save(model, tiny_model / "model.onnx")
     with pytest.raises(ValueError, match="precision metadata must be a JSON string"):
-        predict_arg(_write_ct(tmp_path), tiny_model, tmp_path / "mask.nrrd", ArgPolicy())
+        create_session(
+            tiny_model / "model.onnx", load_plan(tiny_model / "plans.json"), device="cpu"
+        )
 
 
 def test_missing_graph_metadata_is_rejected(tiny_model: Path) -> None:

@@ -235,6 +235,8 @@ def create_session(
     options.inter_op_num_threads = 1
     session = create_provider_session(str(model), device=device, options=options)
     _validate_session(session, plan)
+    # Reject malformed precision metadata with the other session checks.
+    _model_precision(session)
     return session
 
 

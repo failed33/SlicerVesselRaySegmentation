@@ -131,6 +131,9 @@ def _open(
         return _bind(_create_session(host, model, _gpu_options(options)), inputs, outputs)
     except Exception as error:
         failure = f"{type(error).__name__}: {error}"
+    except BaseException as interruption:
+        # An interruption keeps its type but not the frames that hold the native session.
+        raise interruption.with_traceback(None)
     raise RuntimeError(f"ONNX Runtime rejected the session: {failure}")
 
 
