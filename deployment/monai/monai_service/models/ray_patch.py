@@ -147,8 +147,7 @@ class RayPatchWorkflow[S: RayPatchSettings]:
     def read_result(
         self, request: InferenceRequest[RayPatchParameters], workspace: Path
     ) -> InferenceResult:
-        result = read_worker_result(workspace)
-        return InferenceResult(result.path, {**result.metadata, "test_only": False})
+        return read_worker_result(workspace)
 
     def infer(
         self,
@@ -163,7 +162,7 @@ class RayPatchWorkflow[S: RayPatchSettings]:
         metadata = self.predict(
             request.image, artifact.path, output, request.parameters, self.settings, observer
         )
-        return InferenceResult(output, {**metadata, "test_only": False})
+        return InferenceResult(output, metadata)
 
 
 class _ProgressLines:

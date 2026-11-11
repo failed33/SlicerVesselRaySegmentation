@@ -415,7 +415,7 @@ def test_arg_handoff_uses_captured_artifact_and_fixed_policy(
         tmp_path / "requests",
     )
     result = service.infer(InferenceRequest(input_path, NoParameters()))
-    assert result.metadata["test_only"] is False and result.metadata["worker"] == "arg"
+    assert result.metadata["worker"] == "arg"
     assert result.metadata["preprocessing"] == "native-plans"
     assert result.metadata["device_preference"] == "auto"
     assert result.metadata["model_file"] == "model.onnx"
@@ -454,7 +454,7 @@ def test_model_o_stages_polylines_and_executor_supplies_runtime_environment(
     )
     result = service.infer(InferenceRequest(input_path, _model_o_parameters()))
     assert result.metadata["fixture_marker"] == 7 and result.metadata["worker"] == "model_o"
-    assert result.metadata["test_only"] is False and result.metadata["telemetry_disabled"] == "0"
+    assert result.metadata["telemetry_disabled"] == "0"
     assert list(service.work_dir.iterdir()) == [result.path]
     result.path.unlink()
 
@@ -483,7 +483,7 @@ def test_workflow_preserves_worker_metadata(model: str, tmp_path: Path) -> None:
     result = workflow.read_result(InferenceRequest(tmp_path / "ct.nii.gz", parameters), tmp_path)
 
     assert result.path == output / "mask.nii.gz"
-    assert result.metadata == {**metadata, "test_only": False}
+    assert result.metadata == metadata
 
 
 def test_failure_logs_only_bounded_stderr_tail(

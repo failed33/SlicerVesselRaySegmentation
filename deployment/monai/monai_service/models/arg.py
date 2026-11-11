@@ -88,15 +88,14 @@ class ArgWorkflow:
     ) -> InferenceResult:
         output = workspace / "mask.nii.gz"
         metadata = predict_arg(request.image, artifact.path, output, self.policy)
-        return InferenceResult(output, {**metadata, "test_only": False})
+        return InferenceResult(output, metadata)
 
     def read_result(
         self, request: InferenceRequest[NoParameters], workspace: Path
     ) -> InferenceResult:
         from monai_service.worker_io import read_worker_result
 
-        result = read_worker_result(workspace)
-        return InferenceResult(result.path, {**result.metadata, "test_only": False})
+        return read_worker_result(workspace)
 
 
 def build_workflow() -> ArgWorkflow:

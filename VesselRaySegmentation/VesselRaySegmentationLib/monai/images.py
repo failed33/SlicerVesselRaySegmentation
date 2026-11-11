@@ -162,7 +162,6 @@ _PROVENANCE_FIELDS = (
     "model_artifact",
     "runtime",
     "runtime_reference",
-    "test_only",
 )
 
 

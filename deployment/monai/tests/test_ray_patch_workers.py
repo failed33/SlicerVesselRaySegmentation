@@ -212,11 +212,7 @@ def test_direct_inference_passes_the_settings_and_model(
     assert (image, model_path, output) == (ct_path, artifact.path, tmp_path / "mask.nii.gz")
     assert parameters == RayPatchParameters.model_validate(POLYLINES)
     assert execution == model.execution(CudaExecution(queue_depth=2))
-    assert result.path == output and result.metadata == {
-        "worker": "fixture",
-        "patches": 2,
-        "test_only": False,
-    }
+    assert result.path == output and result.metadata == {"worker": "fixture", "patches": 2}
 
 
 def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
@@ -332,7 +328,6 @@ def test_process_execution_runs_the_worker_with_the_staged_request(
     assert result.metadata["parameters"] == RayPatchParameters.model_validate(POLYLINES).model_dump(
         mode="json"
     )
-    assert result.metadata["test_only"] is False
     result.path.unlink()
 
 
