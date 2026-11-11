@@ -18,16 +18,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ModelSource:
-    """Server-controlled registry settings for one inference task."""
+    """Server-controlled registry selection for one task, validated where it is configured.
+
+    Without ``registry_uri`` the tracking server is also the model registry.
+    """
 
     name: str
     alias: str
     tracking_uri: str
     registry_uri: str | None = None
-
-    def __post_init__(self) -> None:
-        if not all(value.strip() for value in (self.name, self.alias, self.tracking_uri)):
-            raise ValueError("Model requires a name, alias and MLflow tracking URI")
 
 
 @dataclass(frozen=True)
@@ -51,7 +50,7 @@ class SelectedModel:
 
 def select_model(source: ModelSource) -> SelectedModel:
     """Resolve the alias once. Never register, promote or modify a model."""
-    registry_uri = source.registry_uri or source.tracking_uri
+    registry_uri = source.tracking_uri if source.registry_uri is None else source.registry_uri
     client = MlflowClient(tracking_uri=source.tracking_uri, registry_uri=registry_uri)
     version = client.get_model_version_by_alias(source.name, source.alias)
     # SQL registries report integer versions; REST registries report strings.

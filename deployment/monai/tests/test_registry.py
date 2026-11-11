@@ -156,6 +156,23 @@ def test_missing_source_is_rejected_before_workflow_factory(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize(
+    "variable",
+    [
+        "MONAI_SERVICE_THIRD_MODEL_NAME",
+        "MONAI_SERVICE_THIRD_MODEL_ALIAS",
+        "MONAI_SERVICE_MLFLOW_TRACKING_URI",
+        "MONAI_SERVICE_MLFLOW_REGISTRY_URI",
+    ],
+)
+def test_blank_source_is_rejected_at_startup(variable, tmp_path, monkeypatch):
+    task = definition()
+    enable(monkeypatch, task.key)
+    monkeypatch.setenv(variable, " \t")
+    with pytest.raises(ValidationError):
+        from_env((task,), default_work_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
     "value, expected",
     [("true", True), ("yes", True), ("1", True), ("false", False), ("no", False), ("0", False)],
 )
