@@ -232,6 +232,8 @@ def check_worker_container(root: Path, case: ArgCase, image: str) -> dict:
             str(metadata),
             "--device",
             "cpu",
+            "--model-file",
+            "model.onnx",
         ],
         check=True,
         timeout=90,

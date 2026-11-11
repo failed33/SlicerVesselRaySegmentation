@@ -8,7 +8,6 @@ the CT context once per request and run every patch in ray chunks on one device.
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 
 from model_p_inference.constants import RAY_CHUNK_SIZE, TILE_CORE
@@ -29,16 +28,6 @@ class ModelPSettings(RayPatchSettings):
     )
     ray_chunk_size: PositiveInt = RAY_CHUNK_SIZE
     tile_core: PositiveInt = TILE_CORE
-
-    def worker_arguments(self) -> tuple[str, ...]:
-        sizes = ("--ray-chunk-size", str(self.ray_chunk_size), "--tile-core", str(self.tile_core))
-        return (*super().worker_arguments(), *sizes)
-
-    @classmethod
-    def add_worker_arguments(cls, parser: argparse.ArgumentParser) -> None:
-        super().add_worker_arguments(parser)
-        parser.add_argument("--ray-chunk-size", required=True, type=int)
-        parser.add_argument("--tile-core", required=True, type=int)
 
 
 DESCRIPTOR = ModelDescriptor(

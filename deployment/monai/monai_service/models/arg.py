@@ -6,7 +6,6 @@ is exported separately; serving does not load checkpoints or training code.
 
 from __future__ import annotations
 
-import argparse
 import json
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -26,6 +25,14 @@ from monai_service.contracts import (
     TaskDefinition,
 )
 from monai_service.schemas.base import FrozenParameters, NoParameters
+from monai_service.worker_io import (
+    policy_arguments,
+    prepare_worker_files,
+    read_worker_result,
+    worker_parser,
+    worker_policy,
+    write_worker_metadata,
+)
 
 
 class ArgPolicy(FrozenParameters):
@@ -67,18 +74,13 @@ class ArgWorkflow:
     def prepare(
         self, request: InferenceRequest[NoParameters], artifact: ResolvedArtifact, workspace: Path
     ) -> Invocation:
-        from monai_service.worker_io import prepare_worker_files
-
         invocation = prepare_worker_files(request.image, workspace)
         return Invocation(
             arguments=(
                 *invocation.arguments,
                 "--model",
                 FileArgument("model"),
-                "--device",
-                self.policy.device,
-                "--model-file",
-                self.policy.model_file,
+                *policy_arguments(self.policy),
             ),
             bindings=(*invocation.bindings, FileBinding("model", artifact.path)),
         )
@@ -93,8 +95,6 @@ class ArgWorkflow:
     def read_result(
         self, request: InferenceRequest[NoParameters], workspace: Path
     ) -> InferenceResult:
-        from monai_service.worker_io import read_worker_result
-
         return read_worker_result(workspace)
 
 
@@ -149,24 +149,13 @@ def predict_arg(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, type=Path)
+    parser = worker_parser(ArgPolicy, __doc__)
     parser.add_argument("--model", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--metadata", type=Path)
-    parser.add_argument("--device", choices=("auto", "cpu", "gpu", "npu"), default="auto")
-    parser.add_argument("--model-file", default="model.onnx")
     arguments = parser.parse_args()
     metadata = predict_arg(
-        arguments.input,
-        arguments.model,
-        arguments.output,
-        ArgPolicy(device=arguments.device, model_file=arguments.model_file),
+        arguments.input, arguments.model, arguments.output, worker_policy(ArgPolicy, arguments)
     )
-    encoded_metadata = json.dumps(metadata)
-    if arguments.metadata is not None:
-        arguments.metadata.write_text(encoded_metadata)
-    print(encoded_metadata)
+    write_worker_metadata(arguments.metadata, metadata, echo=True)
 
 
 if __name__ == "__main__":

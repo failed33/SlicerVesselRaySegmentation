@@ -248,13 +248,23 @@ def test_polylines_outside_the_ct_are_rejected_before_running(
             stage(_request(ct_path, polylines), artifact, tmp_path)
 
 
+def _worker_argv(tmp_path: Path, model: Model) -> list[str]:
+    """The options a coordinator passes, with policy values that differ from the defaults."""
+    parameters = tmp_path / "parameters.json"
+    parameters.write_text(json.dumps(POLYLINES))
+    return [
+        model.module.TASK.identifier,
+        *("--input", str(tmp_path / "ct.nrrd"), "--model", str(tmp_path / "model")),
+        *("--backend", "cuda", "--queue-depth", "2", "--parameters", str(parameters)),
+        *_options(model.cli_sizes),
+        *("--output", str(tmp_path / "mask.nrrd"), "--metadata", str(tmp_path / "metadata.json")),
+    ]
+
+
 @pytest.mark.parametrize("progress_enabled", [False, True])
 def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
     progress_enabled, tmp_path, model, monkeypatch, capsys
 ) -> None:
-    parameters = tmp_path / "parameters.json"
-    parameters.write_text(json.dumps(POLYLINES))
-    metadata_path = tmp_path / "metadata.json"
     metadata = {"worker": "fixture", "patches": 2}
 
     def predict(_image, model_path, output, received, execution):
@@ -262,7 +272,7 @@ def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
         assert received == RayPatchParameters.model_validate(POLYLINES)
         device = _device(execution)
         assert execution == model.execution(
-            CudaExecution(observer=device.observer), **model.cli_sizes
+            CudaExecution(queue_depth=2, observer=device.observer), **model.cli_sizes
         )
         output.write_bytes(b"mask")
         if device.observer is not None:
@@ -271,21 +281,11 @@ def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
         return metadata
 
     model.fake_runtime(monkeypatch, predict)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            model.module.TASK.identifier,
-            *("--input", str(tmp_path / "ct.nrrd"), "--model", str(tmp_path / "model")),
-            *("--backend", "cuda", "--parameters", str(parameters)),
-            *_options(model.cli_sizes),
-            *("--output", str(tmp_path / "mask.nrrd"), "--metadata", str(metadata_path)),
-            *(("--progress",) if progress_enabled else ()),
-        ],
-    )
+    argv = _worker_argv(tmp_path, model)
+    monkeypatch.setattr(sys, "argv", [*argv, *(("--progress",) if progress_enabled else ())])
     model.module.main()
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert json.loads(metadata_path.read_text()) == metadata
+    assert json.loads((tmp_path / "metadata.json").read_text()) == metadata
     if progress_enabled:
         assert records == [
             {"completed": 1, "total": 2, "elapsed_seconds": 0.25},
@@ -293,6 +293,16 @@ def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
         ]
     else:
         assert records == [metadata]
+
+
+def test_worker_requires_every_option_the_coordinator_passes(tmp_path, model, monkeypatch) -> None:
+    model.fake_runtime(monkeypatch, lambda *_args: pytest.fail("Ran inference"))
+    argv = _worker_argv(tmp_path, model)
+    for index in range(1, len(argv), 2):
+        monkeypatch.setattr(sys, "argv", [*argv[:index], *argv[index + 2 :]])
+        with pytest.raises(SystemExit) as exit_info:
+            model.module.main()
+        assert exit_info.value.code == 2, argv[index]
 
 
 def test_process_execution_runs_the_worker_with_the_staged_request(

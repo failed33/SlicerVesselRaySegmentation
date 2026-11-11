@@ -69,6 +69,8 @@ def test_direct_arg_and_portable_cli_use_the_same_predictor(
             str(cli_metadata),
             "--device",
             "cpu",
+            "--model-file",
+            "model.onnx",
         ],
         env=environment,
         capture_output=True,
