@@ -295,6 +295,28 @@ def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
         assert records == [metadata]
 
 
+def test_worker_cli_runs_dawn_with_the_staged_assets_and_keeps_the_runtime_metadata(
+    tmp_path, model, monkeypatch, capsys
+) -> None:
+    metadata = {"provider": "WebGpuExecutionProvider", "patches": 2, "context_tiles": 9}
+
+    def predict(_image, _model_path, output, _received, execution):
+        assert execution == model.execution(
+            DawnExecution(assets=tmp_path / "assets", queue_depth=4), **model.cli_sizes
+        )
+        output.write_bytes(b"mask")
+        return metadata
+
+    model.fake_runtime(monkeypatch, predict)
+    argv = _worker_argv(tmp_path, model)
+    for option, value in (("--backend", "dawn"), ("--queue-depth", "4")):
+        argv[argv.index(option) + 1] = value
+    monkeypatch.setattr(sys, "argv", [*argv, "--assets", str(tmp_path / "assets")])
+    model.module.main()
+    assert json.loads((tmp_path / "metadata.json").read_text()) == metadata
+    assert json.loads(capsys.readouterr().out) == metadata
+
+
 def test_worker_requires_every_option_the_coordinator_passes(tmp_path, model, monkeypatch) -> None:
     model.fake_runtime(monkeypatch, lambda *_args: pytest.fail("Ran inference"))
     argv = _worker_argv(tmp_path, model)
