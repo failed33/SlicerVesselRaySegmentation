@@ -69,6 +69,7 @@ class ArgWorkflow:
         description="ARG binary vessel segmentation using ONNX and native nnU-Net plans.",
         labels={"background": 0, "vessel": 1},
         dimension=3,
+        input_profile="image",
     )
 
     def prepare(

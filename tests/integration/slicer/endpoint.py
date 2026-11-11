@@ -142,6 +142,7 @@ def create_application(
         ArtifactIdentity,
         FileArgument,
         FileBinding,
+        InputProfile,
         ModelDeployment,
         ModelDescriptor,
         ResolvedArtifact,
@@ -168,7 +169,7 @@ def create_application(
 
     @dataclass(frozen=True)
     class SyntheticWorkflow(SmokeWorkflow):
-        profile: str
+        profile: InputProfile
 
         @property
         def descriptor(self):

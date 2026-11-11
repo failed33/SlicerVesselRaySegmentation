@@ -18,7 +18,9 @@ from monai_service.schemas.base import NoParameters
 
 
 class OrdinaryImageWorkflow:
-    descriptor = ModelDescriptor("Another image model", "Registry fixture", {"target": 1}, 3)
+    descriptor = ModelDescriptor(
+        "Another image model", "Registry fixture", {"target": 1}, 3, "image"
+    )
 
     def prepare(self, request, artifact, workspace):
         raise AssertionError("Configuration must not execute inference")

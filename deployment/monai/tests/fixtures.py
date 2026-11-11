@@ -52,6 +52,7 @@ class SmokeWorkflow:
             description="Test-only fixture; thresholds the input at zero.",
             labels={"background": 0, "test_foreground": 1},
             dimension=3,
+            input_profile="image",
         )
 
     def prepare(

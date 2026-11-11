@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Generic, Protocol, TypeVar
+from typing import Generic, Literal, Protocol, TypeVar
 
 Parameters = TypeVar("Parameters")
+
+# The inputs a task needs besides the CT, advertised to clients by these names.
+type InputProfile = Literal["image", "polylines"]
 
 
 class InferenceError(RuntimeError):
@@ -36,7 +39,7 @@ class ModelDescriptor:
     description: str
     labels: Mapping[str, int]
     dimension: int
-    input_profile: str = "image"
+    input_profile: InputProfile
     task_type: str = "segmentation"
     progress: bool = False
     cancellable: bool = False

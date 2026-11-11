@@ -70,6 +70,7 @@ class ThreeLabelWorkflow:
         "Extensibility acceptance fixture",
         {"background": 0, "a": 1, "b": 2},
         3,
+        "image",
     )
 
     def prepare(

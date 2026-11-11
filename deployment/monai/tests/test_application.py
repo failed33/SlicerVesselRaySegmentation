@@ -38,7 +38,7 @@ class DocumentParameters(BaseModel):
 
 
 class DocumentWorkflow:
-    descriptor = ModelDescriptor("Example", "Non-image output", {}, 0, "document", "other")
+    descriptor = ModelDescriptor("Example", "Non-image output", {}, 0, "image", "other")
 
     def prepare(self, request: InferenceRequest[DocumentParameters], artifact, workspace):
         return Invocation(
