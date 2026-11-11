@@ -23,7 +23,7 @@ from model_p_inference.sessions import Tensor
 from numpy.typing import DTypeLike
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.driver import predict_image
-from ray_patch_inference.patch_execution import PatchBackend
+from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, PatchBackend
 from ray_patch_inference.progress import PatchProgress
 from ray_patch_inference.schemas import RayPatchParameters
 from vessel_rays.shaders import Shader, ShaderTarget
@@ -254,19 +254,18 @@ def test_abandoned_consumer_closes_pending_readbacks(queue_depth, error):
     _assert_released(device, sessions)
 
 
+def test_execution_rejects_an_unsupported_queue_depth():
+    with pytest.raises(ValueError, match="Queue depth"):
+        CudaExecution(queue_depth=3)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
-    ("execution", "message"),
-    [
-        ({"backend": "dawn"}, "requires native assets"),
-        ({"backend": "rocm"}, "Unknown ModelP backend"),
-        ({"backend": "cuda", "queue_depth": 3}, "queue depth"),
-        ({"backend": "cuda", "ray_chunk_size": 0}, "ray_chunk_size"),
-        ({"backend": "cuda", "tile_core": 8.0}, "tile_core"),
-    ],
+    ("sizes", "message"),
+    [((0, CORE), "ray_chunk_size"), ((CHUNK, 8.0), "tile_core")],
 )
-def test_execution_rejects_invalid_policy(execution, message):
+def test_execution_rejects_invalid_session_sizes(sizes, message):
     with pytest.raises(ValueError, match=message):
-        runtime.ModelPExecution(**execution)
+        runtime.ModelPExecution(CudaExecution(), *sizes)
 
 
 @pytest.mark.parametrize("backend", ["dawn", "cuda"])
@@ -293,9 +292,8 @@ def test_image_inference_opens_the_selected_backend_with_the_prepared_bundle(
 
     monkeypatch.setattr(runtime, "load_bundle", load_bundle)
     monkeypatch.setattr(f"model_p_inference.{backend}_runtime.open_{backend}", open_backend)
-    execution = runtime.ModelPExecution(
-        backend=backend, assets=tmp_path, ray_chunk_size=CHUNK, tile_core=CORE
-    )
+    policy = DawnExecution(assets=tmp_path) if backend == "dawn" else CudaExecution()
+    execution = runtime.ModelPExecution(policy, CHUNK, CORE)
     mask, metadata = runtime.predict_model_p_image(image, tmp_path, POLYLINES, execution)
     assert metadata["worker"] == "model_p" and metadata["backend"] == "Fake"
     assert metadata["ray_chunk_size"] == CHUNK and metadata["graphs"] == {"rays.onnx": "0" * 64}

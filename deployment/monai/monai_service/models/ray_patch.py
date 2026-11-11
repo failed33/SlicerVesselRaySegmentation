@@ -15,7 +15,8 @@ from typing import Annotated, Literal
 from label_inference.control import ProgressSink, check_cancelled, current_progress
 from pydantic import BeforeValidator, TypeAdapter, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from ray_patch_inference.progress import PatchProgress
+from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, Execution
+from ray_patch_inference.progress import PatchProgress, ProgressObserver
 from ray_patch_inference.schemas import RayPatchParameters
 
 from monai_service.contracts import (
@@ -46,6 +47,13 @@ class RayPatchSettings(BaseSettings):
         if self.backend == "dawn" and self.assets is None:
             raise ValueError("Dawn backend requires native assets")
         return self
+
+    def execution(self, observer: ProgressObserver | None) -> Execution:
+        """Return the device policy these settings select, reporting to ``observer``."""
+        if self.backend == "cuda":
+            return CudaExecution(queue_depth=self.queue_depth, observer=observer)
+        assert self.assets is not None  # Enforced by native_assets_are_explicit.
+        return DawnExecution(assets=self.assets, queue_depth=self.queue_depth, observer=observer)
 
 
 def require_polylines_inside(request: InferenceRequest[RayPatchParameters], model: str) -> None:

@@ -14,20 +14,12 @@ from pathlib import Path
 import numpy as np
 import onnx
 import onnxruntime as ort
-from dawn_ort import DawnHost, DeviceTensor, GpuSession
-from dawn_ort.platforms import platform_config
+from dawn_ort import DeviceTensor, GpuSession, open_host
 
 
 def check_provider(assets: Path) -> dict:
-    import sys
-
     with ExitStack() as resources:
-        ort.register_execution_provider_library(
-            "bundle_acceptance", str(assets / platform_config(sys.platform).provider_library)
-        )
-        resources.callback(ort.unregister_execution_provider_library, "bundle_acceptance")
-        host = DawnHost(assets / "webgpu.py")
-        resources.callback(host.close)
+        host = resources.enter_context(open_host(assets))
         info = host.w.WGPUAdapterInfo()
         assert host.w.wgpuAdapterGetInfo(host.adapter, ct.byref(info)) == host.w.WGPUStatus_Success
         try:

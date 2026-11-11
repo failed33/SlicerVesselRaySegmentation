@@ -14,6 +14,9 @@ Dawn compiles the generated WGSL. CUDA compiles the generated CUDA and its packa
 Slang prelude with NVRTC and `--fmad=false`; each kernel loads its own module, so
 its Slang global parameter block binds exactly one buffer set.
 
+`dawn_ort.open_host(assets)` registers an asset set's WebGPU provider library and
+opens its `DawnHost`, closing the host before it unregisters the provider;
+`cuda_ort.initialize_cuda` and `CudaHost` are the CUDA counterparts.
 `dawn_ort.GpuSession` and `cuda_ort.session.create_cuda_session` open ONNX Runtime
 sessions on a host's device. A native session released after its device or Dawn
 provider library is gone crashes the process, and an ORT exception's traceback

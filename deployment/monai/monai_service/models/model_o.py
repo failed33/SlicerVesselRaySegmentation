@@ -78,7 +78,7 @@ class ModelOWorkflow:
         artifact: ResolvedArtifact,
         workspace: Path,
     ) -> InferenceResult:
-        from model_o_inference.runtime import ModelOExecution, predict_model_o
+        from model_o_inference.runtime import predict_model_o
 
         require_polylines_inside(request, "ModelO")
         sink = current_progress.get()
@@ -89,12 +89,7 @@ class ModelOWorkflow:
             artifact.path,
             output,
             request.parameters,
-            ModelOExecution(
-                assets=self.settings.assets,
-                backend=self.settings.backend,
-                queue_depth=self.settings.queue_depth,
-                observer=observer,
-            ),
+            self.settings.execution(observer),
         )
         return InferenceResult(output, {**metadata, "test_only": False})
 
@@ -117,19 +112,16 @@ def main() -> None:
     )
     arguments = worker_parser(__doc__).parse_args()
     parameters = RayPatchParameters.model_validate_json(arguments.parameters.read_bytes())
-    from model_o_inference.runtime import ModelOExecution, predict_model_o
+    from model_o_inference.runtime import predict_model_o
 
     metadata = predict_model_o(
         arguments.input,
         arguments.model,
         arguments.output,
         parameters,
-        ModelOExecution(
-            assets=arguments.assets,
-            backend=arguments.backend,
-            queue_depth=arguments.queue_depth,
-            observer=ProgressLines() if arguments.progress else None,
-        ),
+        ModelOSettings(
+            backend=arguments.backend, assets=arguments.assets, queue_depth=arguments.queue_depth
+        ).execution(ProgressLines() if arguments.progress else None),
     )
     report_result(arguments, metadata)
 

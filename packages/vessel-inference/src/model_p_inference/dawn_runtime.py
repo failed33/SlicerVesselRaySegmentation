@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import numpy as np
-import onnxruntime as ort
-from dawn_ort import DawnHost, DeviceTensor, GpuSession
+from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
 from dawn_ort.host import Buffer
-from dawn_ort.platforms import platform_config
 from dawn_ort.session import DAWN_PROVIDER_OPTIONS
 from ray_patch_inference.inputs import PackedRayCase
 from ray_patch_inference.patch_execution import PatchBackend
@@ -63,13 +60,8 @@ def _device_tensors(tensors: Mapping[str, Tensor[Buffer]]) -> dict[str, DeviceTe
 def open_dawn(
     assets: Path, bundle: ModelPBundle, volume: np.ndarray
 ) -> Iterator[PatchBackend[PackedRayCase]]:
-    """Register the Dawn provider, open its host and keep the CT resident for one request."""
-    provider_library = assets / platform_config(sys.platform).provider_library
-    with ExitStack() as resources:
-        ort.register_execution_provider_library("dawn", str(provider_library.resolve()))
-        resources.callback(ort.unregister_execution_provider_library, "dawn")
-        host = DawnHost(assets / "webgpu.py")
-        resources.callback(host.close)
+    """Open the Dawn host of ``assets`` and keep the CT resident for one request."""
+    with open_host(assets) as host, ExitStack() as resources:
         ct = host.empty(volume.shape, volume.dtype)
         resources.callback(ct.close)
         host.upload(ct, volume)

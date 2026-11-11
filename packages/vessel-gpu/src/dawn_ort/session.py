@@ -10,8 +10,9 @@ are released before the error leaves this module, while the device still exists.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from contextlib import ExitStack
+import sys
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -20,6 +21,7 @@ import onnxruntime as ort
 
 from ._ort import create_session, run
 from .host import DawnHost
+from .platforms import platform_config
 from .tensors import DeviceTensor
 
 # WebGPU provider options of every session on a Dawn host.
@@ -31,6 +33,22 @@ DAWN_PROVIDER_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
         "storageBufferCacheMode": "simple",
     }
 )
+
+
+@contextmanager
+def open_host(assets: Path) -> Iterator[DawnHost]:
+    """Register the WebGPU provider library of ``assets`` and open its Dawn host.
+
+    The host closes before the provider library is unregistered; sessions on it
+    must be closed inside this context.
+    """
+    library = assets / platform_config(sys.platform).provider_library
+    ort.register_execution_provider_library("dawn", str(library.resolve()))
+    try:
+        with closing(DawnHost(assets / "webgpu.py")) as host:
+            yield host
+    finally:
+        ort.unregister_execution_provider_library("dawn")
 
 
 class GpuSession:

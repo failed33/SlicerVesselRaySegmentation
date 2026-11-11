@@ -27,6 +27,7 @@ from model_p_inference.runtime import ModelPExecution, predict_model_p_image
 from onnx import TensorProto, helper
 from ray_patch_inference.constants import RAY_LENGTH
 from ray_patch_inference.inputs import reference_patch_inputs
+from ray_patch_inference.patch_execution import CudaExecution, DawnExecution
 from ray_patch_inference.schemas import RayPatchParameters
 from ray_patch_inference.stitching import mask_from_logits
 
@@ -124,19 +125,13 @@ class ModelPRuntimeTest(unittest.TestCase):
         assert _ASSETS is not None
         self._accept(
             ModelPExecution(
-                backend="dawn",
-                assets=Path(_ASSETS).resolve(),
-                queue_depth=2,
-                ray_chunk_size=CHUNK,
-                tile_core=CORE,
+                DawnExecution(assets=Path(_ASSETS).resolve(), queue_depth=2), CHUNK, CORE
             )
         )
 
     @unittest.skipUnless(cuda_device_available(), "No CUDA device")
     def test_cuda_equals_the_cpu_reference(self) -> None:
-        self._accept(
-            ModelPExecution(backend="cuda", queue_depth=2, ray_chunk_size=CHUNK, tile_core=CORE)
-        )
+        self._accept(ModelPExecution(CudaExecution(queue_depth=2), CHUNK, CORE))
 
     def _accept(self, execution: ModelPExecution) -> None:
         logits: list[np.ndarray] = []
@@ -161,7 +156,7 @@ class ModelPRuntimeTest(unittest.TestCase):
         padded = sum(-(-len(plan.ray_indices) // CHUNK) for plan in reference.plans)
         self.assertEqual(metadata["context_tiles"], reference.layout.slots)
         self.assertEqual(metadata["ray_chunks"], padded)
-        print(f"{execution.backend}: max |logit - reference| per patch {deviations}")
+        print(f"{metadata['backend']}: max |logit - reference| per patch {deviations}")
 
 
 if __name__ == "__main__":

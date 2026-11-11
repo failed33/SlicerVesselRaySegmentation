@@ -46,7 +46,9 @@ ModelP is a separate, opt-in `polylines` task (`MONAI_SERVICE_ENABLE_MODEL_P`)
 with the same request schema and the same environment as ModelO: the `model-o`
 extra or the `model-o`/`model-o-cuda` groups. Its settings are
 `MONAI_SERVICE_MODEL_P_BACKEND` (`dawn` or `cuda`), `MONAI_SERVICE_MODEL_P_ASSETS`
-for Dawn and `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH`. Its model artifact is a bundle
+for Dawn, `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH` and the session sizes
+`MONAI_SERVICE_MODEL_P_RAY_CHUNK_SIZE` and `MONAI_SERVICE_MODEL_P_TILE_CORE`, whose
+defaults are `model_p_inference.constants.RAY_CHUNK_SIZE` and `TILE_CORE`. Its model artifact is a bundle
 directory holding `manifest.json`, `context.onnx`, `rays.onnx` and `decoder.onnx`;
 the worker validates it before opening a device. Process workers run
 `python -m monai_service.models.model_p`. ModelO and ModelP share their polyline

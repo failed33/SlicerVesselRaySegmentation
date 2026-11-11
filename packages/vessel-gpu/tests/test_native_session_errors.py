@@ -42,20 +42,13 @@ _DAWN = f"""
 import sys
 from pathlib import Path
 
-import onnxruntime as ort
-from dawn_ort import DawnHost, GpuSession
-from dawn_ort.platforms import platform_config
+from dawn_ort import GpuSession, open_host
 {_MODEL}
-assets = Path(sys.argv[1])
-library = assets / platform_config(sys.platform).provider_library
-ort.register_execution_provider_library("rejection", str(library))
-host = DawnHost(assets / "webgpu.py")
-try:
-    GpuSession(host, model)
-except Exception as rejected:
-    error = rejected
-host.close()
-ort.unregister_execution_provider_library("rejection")
+with open_host(Path(sys.argv[1])) as host:
+    try:
+        GpuSession(host, model)
+    except Exception as rejected:
+        error = rejected
 {_CHECK}
 """
 

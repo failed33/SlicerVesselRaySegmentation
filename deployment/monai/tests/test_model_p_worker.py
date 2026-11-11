@@ -13,7 +13,9 @@ from pathlib import Path
 import pytest
 import SimpleITK as sitk
 from model_p_inference import runtime
+from model_p_inference.constants import RAY_CHUNK_SIZE, TILE_CORE
 from pydantic import ValidationError
+from ray_patch_inference.patch_execution import CudaExecution
 from ray_patch_inference.progress import PatchProgress
 from ray_patch_inference.schemas import RayPatchParameters
 
@@ -66,6 +68,8 @@ def test_workflow_binds_the_bundle_directory_assets_and_polylines(
     arguments = invocation.arguments
     assert arguments[arguments.index("--queue-depth") + 1] == str(queue_depth)
     assert arguments[arguments.index("--backend") + 1] == "dawn"
+    assert arguments[arguments.index("--ray-chunk-size") + 1] == str(RAY_CHUNK_SIZE)
+    assert arguments[arguments.index("--tile-core") + 1] == str(TILE_CORE)
     assert "--progress" not in arguments
 
 
@@ -111,9 +115,9 @@ def test_direct_inference_passes_the_settings_and_bundle(
     ((image, model, output, parameters, execution),) = calls
     assert (image, model, output) == (ct_path, artifact.path, tmp_path / "mask.nii.gz")
     assert parameters == TASK.parse_parameters(POLYLINES)
-    assert (execution.backend, execution.queue_depth, execution.observer) == ("cuda", 2, None)
-    assert execution.ray_chunk_size == runtime.RAY_CHUNK_SIZE
-    assert execution.tile_core == runtime.TILE_CORE
+    assert execution == runtime.ModelPExecution(
+        CudaExecution(queue_depth=2), RAY_CHUNK_SIZE, TILE_CORE
+    )
     assert result.path == output and result.metadata == {
         "worker": "model_p",
         "patches": 2,
@@ -127,11 +131,12 @@ def test_direct_workflow_reports_counts_and_stops_at_cancelled_patch_boundary(
     native = NativeRequestHarness()
 
     def predict(_image, _model, _output, _parameters, execution):
-        assert execution.observer is not None
-        execution.observer(PatchProgress(1, 2))
+        observer = execution.device.observer
+        assert observer is not None
+        observer(PatchProgress(1, 2))
         assert native.progress.counts == [(1, 2)]
         native.cancel()
-        execution.observer(PatchProgress(2, 2))
+        observer(PatchProgress(2, 2))
         pytest.fail("Continued after cancellation")
 
     monkeypatch.setattr(runtime, "predict_model_p", predict)
@@ -167,11 +172,14 @@ def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
     metadata = {"worker": "model_p", "patches": 2, "context_tiles": 9}
 
     def predict(_image, model, output, _parameters, execution):
-        assert model == tmp_path / "bundle" and execution.backend == "cuda"
+        assert model == tmp_path / "bundle"
+        assert (execution.ray_chunk_size, execution.tile_core) == (64, 8)
+        device = execution.device
+        assert isinstance(device, CudaExecution)
         output.write_bytes(b"mask")
-        if execution.observer is not None:
-            execution.observer(PatchProgress(1, 2, 0.25))
-            execution.observer(PatchProgress(2, 2, 0.5))
+        if device.observer is not None:
+            device.observer(PatchProgress(1, 2, 0.25))
+            device.observer(PatchProgress(2, 2, 0.5))
         return metadata
 
     monkeypatch.setattr(runtime, "predict_model_p", predict)
@@ -182,6 +190,7 @@ def test_worker_cli_progress_is_opt_in_and_metadata_stays_in_result_file(
             "model_p",
             *("--input", str(tmp_path / "ct.nrrd"), "--model", str(tmp_path / "bundle")),
             *("--backend", "cuda", "--parameters", str(parameters)),
+            *("--ray-chunk-size", "64", "--tile-core", "8"),
             *("--output", str(tmp_path / "mask.nrrd"), "--metadata", str(metadata_path)),
             *(("--progress",) if progress_enabled else ()),
         ],
@@ -205,8 +214,9 @@ def test_process_execution_runs_the_worker_with_the_staged_request(
     worker.write_text(
         "import argparse,json\nfrom pathlib import Path\nimport SimpleITK as sitk\n"
         "p=argparse.ArgumentParser()\n"
-        "for key in ('input','output','model','metadata','parameters','assets','queue-depth','backend'): p.add_argument('--'+key)\n"
+        "for key in ('input','output','model','metadata','parameters','assets','queue-depth','backend','ray-chunk-size','tile-core'): p.add_argument('--'+key)\n"
         "a=p.parse_args()\n"
+        f"assert (int(a.ray_chunk_size),int(a.tile_core))==({RAY_CHUNK_SIZE},{TILE_CORE})\n"
         f"assert json.loads(Path(a.parameters).read_text())=={TASK.parse_parameters(POLYLINES).model_dump(mode='json')!r}\n"
         f"assert Path(a.model)==Path({str(artifact.path)!r}) and a.backend=='dawn'\n"
         "sitk.WriteImage(sitk.Cast(sitk.ReadImage(a.input)>0,sitk.sitkUInt8),a.output)\n"

@@ -56,17 +56,20 @@ model registry access belong to the service; neither is part of the desktop bund
 `predict_model_o_image` accepts a scalar 3D SimpleITK image and returns a binary
 image and execution metadata. Polylines use continuous ZYX voxel coordinates on
 that image's grid. The input is not modified; the output preserves its spacing,
-origin and direction. GPU resources are scoped to the call.
+origin and direction. GPU resources are scoped to the call. The device policy is
+`ray_patch_inference.patch_execution.DawnExecution(assets=...)` or `CudaExecution()`,
+each with a queue depth and an optional progress observer.
 
 ```python
-from model_o_inference.runtime import ModelOExecution, predict_model_o_image
+from model_o_inference.runtime import predict_model_o_image
+from ray_patch_inference.patch_execution import CudaExecution
 from ray_patch_inference.schemas import RayPatchParameters
 
 mask, metadata = predict_model_o_image(
     image,
     model_directory,
     RayPatchParameters(polylines_zyx=polylines),
-    ModelOExecution(backend="cuda"),
+    CudaExecution(),
 )
 ```
 
@@ -79,9 +82,10 @@ reports computation timings without a `ct_read` measurement.
 A ModelP bundle is a directory holding `manifest.json` and three graphs whose
 SHA-256 digests it records: `context.onnx`, `rays.onnx` and `decoder.onnx`.
 `predict_model_p_image` and `predict_model_p` mirror the ModelO entry points with a
-frozen `ModelPExecution` policy: backend, native assets, queue depth, observer, the
-ray chunk size (`RAY_CHUNK_SIZE`, 4096) and the context tile core (`TILE_CORE`, 64).
-Both sizes are runtime choices that bound device memory, not model contracts.
+frozen `ModelPExecution`: the same device policy, the ray chunk size and the
+context tile core. Both sizes are required runtime choices that bound device memory,
+not model contracts; `RAY_CHUNK_SIZE` (4096) and `TILE_CORE` (64) document the
+defaults the service uses.
 `model_p_inference.bundle.load_bundle` validates the manifest, hashes, graph names,
 dtypes, shapes and operators and fixes each session's static shapes before any
 device opens; a tile core must be a multiple of the manifest's grid alignment.

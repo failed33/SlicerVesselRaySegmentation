@@ -5,7 +5,6 @@ from __future__ import annotations
 import ctypes as ct
 import json
 import os
-import sys
 from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
@@ -26,18 +25,10 @@ def native_gpu() -> Iterator[tuple[DawnHost, Any, Path]]:
         pytest.skip("Set DAWN_ORT_NATIVE_ASSETS to run native GPU regressions")
     os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     import onnxruntime as ort
-    from dawn_ort import DawnHost
-    from dawn_ort.platforms import platform_config
+    from dawn_ort import open_host
 
     assets = Path(assets_value).resolve()
-    with ExitStack() as resources:
-        ort.register_execution_provider_library(
-            "native_convtranspose_test",
-            str(assets / platform_config(sys.platform).provider_library),
-        )
-        resources.callback(ort.unregister_execution_provider_library, "native_convtranspose_test")
-        host = DawnHost(assets / "webgpu.py")
-        resources.callback(host.close)
+    with open_host(assets) as host:
         info = host.w.WGPUAdapterInfo()
         assert host.w.wgpuAdapterGetInfo(host.adapter, ct.byref(info)) == host.w.WGPUStatus_Success
         try:

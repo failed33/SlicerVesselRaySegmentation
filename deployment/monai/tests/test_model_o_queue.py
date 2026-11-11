@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from model_o_inference import dawn_runtime, runtime
 from ray_patch_inference import driver
+from ray_patch_inference.patch_execution import DawnExecution
 from ray_patch_inference.planning import PatchPlan
 
 
@@ -200,9 +201,7 @@ def test_consumer_failure_closes_uncollected_stages_before_group_and_ct(
         raise RuntimeError("consumer failed")
 
     borrowed_ct = _patch_dawn_group(monkeypatch, host, on_close=close_group)
-    monkeypatch.setattr(dawn_runtime, "DawnHost", lambda _path: host)
-    monkeypatch.setattr(dawn_runtime.ort, "register_execution_provider_library", lambda *_: None)
-    monkeypatch.setattr(dawn_runtime.ort, "unregister_execution_provider_library", lambda *_: None)
+    monkeypatch.setattr(dawn_runtime, "open_host", lambda _assets: closing(host))
     monkeypatch.setattr(driver, "_ray_case", lambda _volume, _context, plan, _capacity: _case(plan))
     if failure == "merge":
         from ray_patch_inference.stitching import MaskMerger
@@ -211,8 +210,7 @@ def test_consumer_failure_closes_uncollected_stages_before_group_and_ct(
     run = driver._PatchRun(
         SimpleNamespace(array=volume), None, driver._capacity_groups(plans), queue_depth
     )
-    execution = runtime.ModelOExecution(
-        backend="dawn",
+    execution = DawnExecution(
         assets=tmp_path,
         queue_depth=queue_depth,
         observer=fail if failure == "observer" else None,

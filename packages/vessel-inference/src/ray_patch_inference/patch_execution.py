@@ -1,16 +1,47 @@
-"""Device-independent patch submission and collection boundary."""
+"""Device execution policy and the device-independent patch submission boundary."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, Protocol
+
+from .progress import ProgressObserver
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
     from .preparation import RayContext
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Execution:
+    """Patch submissions kept in flight and an optional progress observer."""
+
+    queue_depth: Literal[1, 2, 4] = 1
+    observer: ProgressObserver | None = None
+
+    def __post_init__(self) -> None:
+        if self.queue_depth not in (1, 2, 4):
+            raise ValueError("Queue depth must be 1, 2 or 4")
+
+
+@dataclass(frozen=True, kw_only=True)
+class DawnExecution(_Execution):
+    """Run on Dawn with the native WebGPU assets in ``assets``."""
+
+    assets: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class CudaExecution(_Execution):
+    """Run on CUDA device zero with ONNX Runtime's CUDA provider."""
+
+
+# The caller-owned device policy of one ray-patch inference.
+type Execution = DawnExecution | CudaExecution
 
 
 class SupportsClose(Protocol):

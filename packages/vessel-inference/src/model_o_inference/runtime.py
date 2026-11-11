@@ -4,41 +4,20 @@ from __future__ import annotations
 
 import logging
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 import SimpleITK as sitk
 from numpy.typing import NDArray
 from ray_patch_inference.driver import predict_image, timed
 from ray_patch_inference.inputs import PackedRayCase
-from ray_patch_inference.patch_execution import PatchBackend
-from ray_patch_inference.progress import ProgressObserver
+from ray_patch_inference.patch_execution import CudaExecution, Execution, PatchBackend
 from ray_patch_inference.schemas import RayPatchParameters
 
 logger = logging.getLogger(__name__)
 
 MODEL_FILE = "modelo.onnx"
-
-
-@dataclass(frozen=True)
-class ModelOExecution:
-    """Caller-owned device policy and optional progress observer."""
-
-    backend: Literal["dawn", "cuda"]
-    assets: Path | None = None
-    queue_depth: Literal[1, 2, 4] = 1
-    observer: ProgressObserver | None = None
-
-    def __post_init__(self) -> None:
-        if self.backend not in ("dawn", "cuda"):
-            raise ValueError(f"Unknown ModelO backend: {self.backend}")
-        if self.backend == "dawn" and self.assets is None:
-            raise ValueError("ModelO Dawn backend requires native assets")
-        if self.queue_depth not in (1, 2, 4):
-            raise ValueError("ModelO queue depth must be 1, 2 or 4")
 
 
 @timed
@@ -47,7 +26,7 @@ def predict_model_o(
     model_directory: Path,
     output_path: Path,
     parameters: RayPatchParameters,
-    execution: ModelOExecution,
+    execution: Execution,
 ) -> dict[str, object]:
     """Read a CT, run image inference and write its mask on the original grid."""
     logger.info("ModelO reading submitted CT")
@@ -63,7 +42,7 @@ def predict_model_o_image(
     image: sitk.Image,
     model_directory: Path,
     parameters: RayPatchParameters,
-    execution: ModelOExecution,
+    execution: Execution,
 ) -> tuple[sitk.Image, dict[str, object]]:
     """Infer an in-memory CT without file I/O or input mutation.
 
@@ -85,13 +64,12 @@ def predict_model_o_image(
 
 
 def _open_backend(
-    execution: ModelOExecution, model_path: Path, volume: NDArray[np.float32]
+    execution: Execution, model_path: Path, volume: NDArray[np.float32]
 ) -> AbstractContextManager[PatchBackend[PackedRayCase]]:
-    if execution.backend == "cuda":
+    if isinstance(execution, CudaExecution):
         from .cuda_runtime import open_cuda
 
         return open_cuda(model_path, volume)
     from .dawn_runtime import open_dawn
 
-    assert execution.assets is not None  # Enforced by ModelOExecution.
     return open_dawn(execution.assets, model_path, volume)

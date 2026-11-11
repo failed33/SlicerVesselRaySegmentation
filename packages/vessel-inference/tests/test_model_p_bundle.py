@@ -16,6 +16,7 @@ from model_p_inference.constants import (
     CONTEXT_FEATURES,
     LEVELS,
     RAY_CHUNK_SIZE,
+    TILE_CORE,
     VOXELS,
 )
 from model_p_inference.graphs import (
@@ -32,6 +33,7 @@ from onnx import TensorProto, helper, numpy_helper
 from ray_patch_inference.constants import FEATURE_CHANNELS, RAY_LENGTH
 from ray_patch_inference.graph_preparation import OPSET, prepare_graph
 from ray_patch_inference.metadata import V6_METADATA
+from ray_patch_inference.patch_execution import CudaExecution
 
 PROJECTION, HIDDEN = 2, 4
 STRIDES = ((1, 2, 2), (2, 2, 2))
@@ -342,5 +344,5 @@ def test_inference_rejects_a_bundle_before_reading_rays_or_opening_a_device(tmp_
             sitk.GetImageFromArray(np.zeros((8,) * 3, np.float32)),
             tmp_path,
             RayPatchParameters(polylines_zyx=[[[2, 2, 2], [4, 4, 4]]]),
-            runtime.ModelPExecution(backend="cuda"),
+            runtime.ModelPExecution(CudaExecution(), RAY_CHUNK_SIZE, TILE_CORE),
         )

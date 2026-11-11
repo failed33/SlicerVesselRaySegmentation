@@ -9,11 +9,13 @@ the CT context once per request and run every patch in ray chunks on one device.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
 from label_inference.control import current_progress
+from model_p_inference.constants import RAY_CHUNK_SIZE, TILE_CORE
+from pydantic import PositiveInt
 from pydantic_settings import SettingsConfigDict
 from ray_patch_inference.schemas import RayPatchParameters
 
@@ -38,11 +40,13 @@ from monai_service.models.ray_patch import (
 
 
 class ModelPSettings(RayPatchSettings):
-    """Server-owned backend, assets and queue policy for the selected worker."""
+    """Server-owned backend, assets, queue policy and session sizes for the selected worker."""
 
     model_config = SettingsConfigDict(
         env_prefix="MONAI_SERVICE_MODEL_P_", frozen=True, extra="forbid"
     )
+    ray_chunk_size: PositiveInt = RAY_CHUNK_SIZE
+    tile_core: PositiveInt = TILE_CORE
 
 
 @dataclass(frozen=True)
@@ -65,7 +69,10 @@ class ModelPWorkflow:
         workspace: Path,
     ) -> Invocation:
         require_polylines_inside(request, "ModelP")
-        return worker_invocation(request, artifact, workspace, self.settings)
+        invocation = worker_invocation(request, artifact, workspace, self.settings)
+        sizes = ("--ray-chunk-size", str(self.settings.ray_chunk_size))
+        sizes += ("--tile-core", str(self.settings.tile_core))
+        return replace(invocation, arguments=(*invocation.arguments, *sizes))
 
     def read_result(
         self, request: InferenceRequest[RayPatchParameters], workspace: Path
@@ -90,10 +97,9 @@ class ModelPWorkflow:
             output,
             request.parameters,
             ModelPExecution(
-                assets=self.settings.assets,
-                backend=self.settings.backend,
-                queue_depth=self.settings.queue_depth,
-                observer=observer,
+                self.settings.execution(observer),
+                self.settings.ray_chunk_size,
+                self.settings.tile_core,
             ),
         )
         return InferenceResult(output, {**metadata, "test_only": False})
@@ -115,7 +121,17 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    arguments = worker_parser(__doc__).parse_args()
+    parser = worker_parser(__doc__)
+    parser.add_argument("--ray-chunk-size", required=True, type=int)
+    parser.add_argument("--tile-core", required=True, type=int)
+    arguments = parser.parse_args()
+    settings = ModelPSettings(
+        backend=arguments.backend,
+        assets=arguments.assets,
+        queue_depth=arguments.queue_depth,
+        ray_chunk_size=arguments.ray_chunk_size,
+        tile_core=arguments.tile_core,
+    )
     parameters = RayPatchParameters.model_validate_json(arguments.parameters.read_bytes())
     from model_p_inference.runtime import ModelPExecution, predict_model_p
 
@@ -125,10 +141,9 @@ def main() -> None:
         arguments.output,
         parameters,
         ModelPExecution(
-            assets=arguments.assets,
-            backend=arguments.backend,
-            queue_depth=arguments.queue_depth,
-            observer=ProgressLines() if arguments.progress else None,
+            settings.execution(ProgressLines() if arguments.progress else None),
+            settings.ray_chunk_size,
+            settings.tile_core,
         ),
     )
     report_result(arguments, metadata)

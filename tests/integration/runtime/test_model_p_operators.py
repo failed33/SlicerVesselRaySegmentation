@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 import unittest
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
@@ -25,9 +24,8 @@ import onnxruntime as ort
 from cuda_ort import cuda_device_available, initialize_cuda
 from cuda_ort.host import CudaHost
 from cuda_ort.session import create_cuda_session
-from dawn_ort import DawnHost, DeviceTensor, GpuSession
+from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
 from dawn_ort.host import Buffer
-from dawn_ort.platforms import platform_config
 from dawn_ort.session import DAWN_PROVIDER_OPTIONS
 from numpy.typing import ArrayLike
 from onnx import TensorProto, helper, numpy_helper
@@ -429,12 +427,7 @@ def _run_cuda(
 @contextmanager
 def dawn_runner(assets: Path) -> Iterator[Runner]:
     """Run patterns on caller-owned buffers of one Dawn device."""
-    with ExitStack() as resources:
-        library = assets / platform_config(sys.platform).provider_library
-        ort.register_execution_provider_library("model_p_operators", str(library))
-        resources.callback(ort.unregister_execution_provider_library, "model_p_operators")
-        host = DawnHost(assets / "webgpu.py")
-        resources.callback(host.close)
+    with open_host(assets) as host:
         yield partial(_run_dawn, host)
 
 

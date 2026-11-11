@@ -7,7 +7,6 @@ import ctypes as ct
 import hashlib
 import json
 import os
-import sys
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -17,9 +16,8 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 import numpy as np
 import onnxruntime as ort
 from application import application_summary
-from dawn_ort import DawnHost, DeviceTensor, GpuSession
+from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
 from dawn_ort.host import Buffer, Kernel
-from dawn_ort.platforms import platform_config
 from model_o import run_native as run_model_o
 from vessel_rays.shaders import Shader
 
@@ -140,13 +138,7 @@ def run(fixtures: Path, assets: Path, *, allow_software: bool, require_f16: bool
         os.environ["ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER"] = "1"
     cases = json.loads((fixtures / "cases.json").read_text())
     assert len(cases) == 4
-    with ExitStack() as resources:
-        ort.register_execution_provider_library(
-            "runtime_acceptance", str(assets / platform_config(sys.platform).provider_library)
-        )
-        resources.callback(ort.unregister_execution_provider_library, "runtime_acceptance")
-        host = DawnHost(assets / "webgpu.py")
-        resources.callback(host.close)
+    with open_host(assets) as host:
         adapter = adapter_info(host, allow_software)
         supports_f16 = bool(
             host.w.wgpuDeviceHasFeature(host.device, host.w.WGPUFeatureName_ShaderF16)

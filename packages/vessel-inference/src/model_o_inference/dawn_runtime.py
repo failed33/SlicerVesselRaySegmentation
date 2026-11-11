@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from functools import partial
 from pathlib import Path
 
 import numpy as np
-import onnxruntime as ort
-from dawn_ort import DawnHost, DeviceTensor
+from dawn_ort import DawnHost, DeviceTensor, open_host
 from dawn_ort.host import Buffer
-from dawn_ort.platforms import platform_config
 from ray_patch_inference.constants import PATCH_SIZE
 from ray_patch_inference.dawn_inputs import DawnPatchInputs
 from ray_patch_inference.inputs import PackedRayCase
@@ -64,15 +61,8 @@ class DawnPatchInference:
 def open_dawn(
     assets: Path, model_path: Path, volume: np.ndarray
 ) -> Iterator[PatchBackend[PackedRayCase]]:
-    """Register the Dawn provider, open its host and keep the CT resident."""
-    provider_library = assets / platform_config(sys.platform).provider_library
-    with ExitStack() as resources:
-        ort.register_execution_provider_library("dawn", str(provider_library.resolve()))
-        resources.callback(ort.unregister_execution_provider_library, "dawn")
-        host = DawnHost(assets / "webgpu.py")
-        resources.callback(host.close)
-        ct = host.empty(volume.shape, volume.dtype)
-        resources.callback(ct.close)
+    """Open the Dawn host of ``assets`` and keep the CT resident."""
+    with open_host(assets) as host, closing(host.empty(volume.shape, volume.dtype)) as ct:
         host.upload(ct, volume)
         open_pipeline = partial(DawnPatchInference, host, model_path, volume=ct)
         yield PatchBackend(host.backend, _PROVIDER, open_pipeline)

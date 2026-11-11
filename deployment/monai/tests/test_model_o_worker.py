@@ -7,7 +7,7 @@ import os
 import shutil
 import sys
 from asyncio import CancelledError
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,11 +16,11 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 from model_o_inference import runtime
-from model_o_inference.runtime import ModelOExecution, predict_model_o, predict_model_o_image
+from model_o_inference.runtime import predict_model_o, predict_model_o_image
 from pydantic import ValidationError
 from ray_patch_inference import driver
 from ray_patch_inference.driver import _volume_from_image
-from ray_patch_inference.patch_execution import PatchBackend
+from ray_patch_inference.patch_execution import CudaExecution, DawnExecution, PatchBackend
 from ray_patch_inference.planning import V6_PATCH_SETTINGS, PatchPlan
 from ray_patch_inference.preparation import PolylineOutsideVolume
 from ray_patch_inference.progress import PatchProgress
@@ -77,7 +77,7 @@ def _pipeline_double(predict, close=lambda: None):
 def _infer_patches(monkeypatch, open_pipeline, plans, volume, *, context=None, **execution):
     """Run the shared group loop on a fake backend with every capacity group."""
     backend = PatchBackend("Vulkan", "WebGpuExecutionProvider", open_pipeline)
-    execution = ModelOExecution(backend="dawn", assets=Path("unused"), **execution)
+    execution = DawnExecution(assets=Path("unused"), **execution)
     groups = driver._capacity_groups(plans)
     run = driver._PatchRun(volume, context, groups, execution.queue_depth)
     return driver._infer(run, lambda _volume: nullcontext(backend), execution.observer)
@@ -253,7 +253,7 @@ def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
             tmp_path / "model",
             output_path,
             parameters,
-            ModelOExecution(backend="dawn", assets=tmp_path / "assets"),
+            DawnExecution(assets=tmp_path / "assets"),
         )
     assert len(captured) == 1
     assert not output_path.exists()
@@ -274,7 +274,7 @@ def test_worker_rejects_non_scalar_or_nonfinite_ct(kind: str, tmp_path: Path) ->
             image,
             tmp_path / "model",
             RayPatchParameters(polylines_zyx=[[[0, 0, 0], [1, 1, 1]]]),
-            ModelOExecution(backend="dawn", assets=tmp_path),
+            DawnExecution(assets=tmp_path),
         )
 
 
@@ -490,16 +490,13 @@ def test_progress_observer_failure_stops_patches_and_releases_gpu_group(
 def test_runtime_reports_sparse_planning_counts_and_output_grid(
     polyline_data: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:
-    import onnxruntime as ort
     from model_o_inference import dawn_runtime
 
     image = sitk.GetImageFromArray(np.full((12,) * 3, 250, dtype=np.float32))
     image.SetSpacing((0.8, 1.1, 1.4))
     input_path, output_path = tmp_path / "ct.nrrd", tmp_path / "mask.nrrd"
     sitk.WriteImage(image, str(input_path))
-    monkeypatch.setattr(ort, "register_execution_provider_library", lambda *_args: None)
-    monkeypatch.setattr(ort, "unregister_execution_provider_library", lambda *_args: None)
-    monkeypatch.setattr(dawn_runtime, "DawnHost", lambda _path: _host_double())
+    monkeypatch.setattr(dawn_runtime, "open_host", lambda _assets: closing(_host_double()))
 
     def pipeline(_host, _model, _case, *, volume):
         return _pipeline_double(lambda _case: np.ones((48,) * 3, dtype=bool))
@@ -511,7 +508,7 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
         tmp_path / "model",
         tmp_path / "baseline.nrrd",
         RayPatchParameters.model_validate(polyline_data),
-        ModelOExecution(backend="dawn", assets=tmp_path / "assets"),
+        DawnExecution(assets=tmp_path / "assets"),
     )
     progress_updates = []
     observer = progress_updates.append
@@ -520,7 +517,7 @@ def test_runtime_reports_sparse_planning_counts_and_output_grid(
         tmp_path / "model",
         output_path,
         RayPatchParameters.model_validate(polyline_data),
-        ModelOExecution(backend="dawn", assets=tmp_path / "assets", observer=observer),
+        DawnExecution(assets=tmp_path / "assets", observer=observer),
     )
     assert metadata == baseline
     assert metadata["patches"] == 2
@@ -588,7 +585,9 @@ def test_image_inference_preserves_input_and_grid_without_file_io(
         image,
         tmp_path / "model",
         RayPatchParameters.model_validate(polyline_data),
-        ModelOExecution(backend=backend, assets=tmp_path, queue_depth=2),
+        DawnExecution(assets=tmp_path, queue_depth=2)
+        if backend == "dawn"
+        else CudaExecution(queue_depth=2),
     )
     np.testing.assert_array_equal(sitk.GetArrayFromImage(mask), expected)
     np.testing.assert_array_equal(sitk.GetArrayFromImage(image), voxels)
@@ -611,21 +610,8 @@ def test_empty_patch_plan_fails_before_opening_a_device(polyline_data, monkeypat
             sitk.GetImageFromArray(np.zeros((12,) * 3, dtype=np.float32)),
             Path("unused"),
             RayPatchParameters.model_validate(polyline_data),
-            ModelOExecution(backend="dawn", assets=Path("unused")),
+            DawnExecution(assets=Path("unused")),
         )
-
-
-@pytest.mark.parametrize(
-    ("execution", "message"),
-    [
-        ({"backend": "dawn"}, "requires native assets"),
-        ({"backend": "rocm"}, "Unknown ModelO backend"),
-        ({"backend": "cuda", "queue_depth": 3}, "queue depth"),
-    ],
-)
-def test_execution_rejects_invalid_policy_before_inference(execution, message) -> None:
-    with pytest.raises(ValueError, match=message):
-        ModelOExecution(**execution)
 
 
 @pytest.mark.skipif(
@@ -660,7 +646,7 @@ def test_real_native_model_o_preserves_binary_output_and_physical_geometry(tmp_p
     )
 
     metadata = predict_model_o(
-        input_path, model, output_path, parameters, ModelOExecution(backend="dawn", assets=assets)
+        input_path, model, output_path, parameters, DawnExecution(assets=assets)
     )
     mask = sitk.ReadImage(str(output_path))
     assert mask.GetSize() == image.GetSize()
@@ -774,5 +760,5 @@ def test_workflow_rejects_polylines_outside_the_ct_before_running(
             sitk.ReadImage(str(ct_path)),
             tmp_path / "model",
             parameters,
-            ModelOExecution(backend="dawn", assets=tmp_path),
+            DawnExecution(assets=tmp_path),
         )
