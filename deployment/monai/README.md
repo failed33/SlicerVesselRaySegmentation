@@ -91,16 +91,18 @@ uses the matching backend. The existing `model_o` target supplies Dawn.
 
 ## Local model files
 
-For a CUDA deployment with `models/arg` and `models/model_o` beneath one root,
-the installed application entry point configures both process workers and starts
-the service on localhost:
+For a deployment directory with model links beneath `models/` (`arg`, `model_o`,
+`model_p`; each a `<registered-model-name>/<version>` directory or a link to one),
+the installed entry point configures a process worker for every linked model and
+starts the service:
 
 ```sh
-.venv/bin/slicerray-serve --root /absolute/deployment-directory
+.venv/bin/slicerray-serve --root /absolute/deployment-directory --host 0.0.0.0
 ```
 
 It uses `runtime` beneath that directory for work and native sessions. The
-workers use the same Python environment as the entry point. `--port` defaults
+workers use the same Python environment as the entry point, and every task
+selects its device automatically. `--host` defaults to `127.0.0.1` and `--port`
 to 8000. Environment activation and scheduler resource selection belong to the
 deployment that invokes this command.
 
