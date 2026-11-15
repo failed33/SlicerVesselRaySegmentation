@@ -115,8 +115,7 @@ def test_patch_plans_preserve_branch_identity_and_same_branch_gathers(
         np.array([-12.3, 100, 9]),
         [np.array([0, 1]), np.array([2, 3]), np.array([4, 5])],
     )
-    paths = [positions[:2], np.empty((0, 3)), positions[2:]]
-    plans = build_patch_plans(context, PatchSettings(4, overlap, 0, 0), polylines_zyx=paths)
+    plans = build_patch_plans(context, PatchSettings(4, overlap, 0, 0))
     assert [p.branch_id for p in plans] == ([0, 0, 2] if overlap is None else [0, 2])
     for plan in plans:
         np.testing.assert_array_equal(plan.center_zyx, [1, 2, 3] if plan.h0 != 100 else [2, 2, 3])
@@ -168,10 +167,9 @@ def test_inner_core_matches_independent_smaller_box_selection_with_full_width_ga
     curved = np.column_stack([np.arange(51), 0.25 * np.arange(51), np.zeros(51)]) + 0.375
     positions = np.concatenate([straight, curved])
     context = _planner_context(positions, np.repeat([0, 2], [len(straight), len(curved)]))
-    paths = [straight, np.empty((0, 3)), curved]
-    baseline = build_patch_plans(context, _sparse(0.5), polylines_zyx=paths)
-    core = build_patch_plans(context, _sparse(0.0, 24), polylines_zyx=paths)
-    actual = build_patch_plans(context, _sparse(0.5, context=12), polylines_zyx=paths)
+    baseline = build_patch_plans(context, _sparse(0.5))
+    core = build_patch_plans(context, _sparse(0.0, 24))
+    actual = build_patch_plans(context, _sparse(0.5, context=12))
     dense = {plan.h0: plan for plan in build_patch_plans(context, _dense())}
     assert sum(plan.branch_id == 0 for plan in baseline) == 1
     assert sum(plan.branch_id == 0 for plan in actual) == 3
@@ -233,30 +231,6 @@ def test_gather_halo_uses_continuous_center_and_signed_half_open_boundaries() ->
     np.testing.assert_array_equal(plans[0].center_zyx, [0, 0, 0])
     np.testing.assert_array_equal(plans[0].ray_indices, np.arange(6))
     np.testing.assert_array_equal(plans[-1].ray_indices, [10, 11])
-
-
-@pytest.mark.parametrize(
-    "endpoint,covered",
-    [
-        (-12.0, True),
-        (12.0 - 1 / FIXED_POINT_SCALE, True),
-        (12.0, False),
-        (-12.0 - 1 / FIXED_POINT_SCALE, False),
-    ],
-)
-def test_sparse_core_endpoint_coverage_uses_existing_origins_and_half_open_output_box(
-    endpoint: float, covered: bool
-) -> None:
-    context = _planner_context(np.array([[0.0, 0, 0]]))
-    path = [np.array([[0.0, 0, 0], [endpoint, 0, 0]])]
-    assert len(build_patch_plans(context, _sparse(0.5), polylines_zyx=path)) == 1
-    if covered:
-        plans = build_patch_plans(context, _sparse(0.5, context=12), polylines_zyx=path)
-        assert len(plans) == 1
-        np.testing.assert_array_equal(plans[0].center_zyx, [0, 0, 0])
-    else:
-        with pytest.raises(ValueError, match="endpoint cannot be covered"):
-            build_patch_plans(context, _sparse(0.5, context=12), polylines_zyx=path)
 
 
 @pytest.mark.parametrize("value", [-1, 0.5, 1.0, True, float("nan"), float("inf"), "1", None])

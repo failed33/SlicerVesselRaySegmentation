@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 
@@ -55,9 +54,9 @@ def _covered(points: np.ndarray, centers: np.ndarray, patch_size: int) -> np.nda
 
 
 def _complete_coverage(
-    positions: np.ndarray, indices: list[int], endpoints: np.ndarray, patch_size: int
+    positions: np.ndarray, indices: list[int], patch_size: int
 ) -> list[int]:
-    """Retain every origin in a gather and cover origins/endpoints on the output grid."""
+    """Add centers where a retained origin still falls outside the planning core."""
     gathered = _covered(positions, positions[indices], patch_size)
     placed = _covered(positions, positions[indices].astype(np.int64), patch_size)
     for index in range(len(positions)):
@@ -65,26 +64,17 @@ def _complete_coverage(
             indices.append(index)
             gathered |= _in_box(positions, positions[index], patch_size)
             placed |= _in_box(positions, positions[index].astype(np.int64), patch_size)
-    for endpoint in endpoints:
-        centers = positions[indices].astype(np.int64)
-        if not _covered(endpoint[None], centers, patch_size)[0]:
-            candidates = np.flatnonzero(_in_box(endpoint, positions.astype(np.int64), patch_size))
-            if not len(candidates):
-                raise ValueError("Polyline endpoint cannot be covered by a sampled-origin patch")
-            indices.append(int(candidates[0]))
-    return sorted(set(indices))
+    return sorted(indices)
 
 
-def _sparse_centers(
-    positions: np.ndarray, polyline: np.ndarray, core_size: int, stride: float
-) -> list[int]:
+def _sparse_centers(positions: np.ndarray, core_size: int, stride: float) -> list[int]:
     """Choose existing origins by voxel arc length, independently for each branch."""
     distances = np.concatenate(
         [[0.0], np.cumsum(np.linalg.norm(np.diff(positions, axis=0), axis=1))]
     )
     midpoint = int(np.argmin(np.abs(distances - distances[-1] / 2.0)))
     if (
-        _in_box(polyline, positions[midpoint].astype(np.int64), core_size).all()
+        _in_box(positions, positions[midpoint].astype(np.int64), core_size).all()
         and _in_box(positions, positions[midpoint], core_size).all()
     ):
         return [midpoint]
@@ -93,7 +83,7 @@ def _sparse_centers(
     while indices[-1] < len(positions) - 1:
         following = int(np.searchsorted(distances, distances[indices[-1]] + stride, side="right"))
         indices.append(max(following - 1, indices[-1] + 1))
-    return _complete_coverage(positions, indices, polyline[[0, -1]], core_size)
+    return _complete_coverage(positions, indices, core_size)
 
 
 @dataclass(frozen=True)
@@ -141,16 +131,13 @@ V6_PATCH_SETTINGS: Final = PatchSettings(
 def build_patch_plans(
     rays: PatchSamples,
     settings: PatchSettings,
-    *,
-    polylines_zyx: Sequence[np.ndarray | Sequence[Sequence[float]]] | None = None,
 ) -> list[PatchPlan]:
     """Group rays into patches by same-branch spatial proximity.
 
     Dense settings mirror ``build_spatial_index`` with one patch per sample.
     Sparse settings select centers among existing origins while retaining all
-    sampled rays; original polylines supply endpoint coverage and the
-    short-branch fit test, and coverage can add centers beyond the nominal
-    schedule. Gathers are centered on the continuous origin, while the output
+    sampled rays. Coverage can add centers beyond the nominal schedule.
+    Gathers are centered on the continuous origin, while the output
     center truncates that origin to the integer grid.
     """
     n_samples = len(rays.sample_positions)
@@ -168,10 +155,9 @@ def build_patch_plans(
     if settings.overlap is not None:
         stride = settings.patch_size * (1.0 - settings.overlap)
         centers = []
-        for edge, samples in edge_to_samples.items():
+        for samples in edge_to_samples.values():
             branch = positions[samples]
-            polyline = branch if polylines_zyx is None else np.asarray(polylines_zyx[edge])
-            centers.extend(samples[_sparse_centers(branch, polyline, settings.core_size, stride)])
+            centers.extend(samples[_sparse_centers(branch, settings.core_size, stride)])
         centers.sort()
 
     plans: list[PatchPlan] = []

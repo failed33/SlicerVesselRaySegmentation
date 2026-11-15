@@ -136,7 +136,7 @@ class ModelPRuntimeTest(unittest.TestCase):
         session = open_cpu_session(model.SerializeToString(), "rays.onnx with embeddings")
         rays = self._rays()
         settings = replace(V6_PATCH_SETTINGS, overlap=PARAMETERS.overlap)
-        plan = build_patch_plans(rays, settings, polylines_zyx=PARAMETERS.polylines_zyx)[1]
+        plan = build_patch_plans(rays, settings)[1]
         chunk_rays = plan.ray_indices[:CHUNK]
         inputs = reference_patch_inputs(
             self.volume,

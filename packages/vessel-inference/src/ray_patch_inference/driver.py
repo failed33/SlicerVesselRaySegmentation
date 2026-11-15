@@ -186,7 +186,7 @@ def _prepare_rays(volume: _Volume, parameters: RayPatchParameters) -> RayContext
 @timed
 def _plan_patches(context: RayContext, parameters: RayPatchParameters) -> list[PatchPlan]:
     settings = replace(V6_PATCH_SETTINGS, overlap=parameters.overlap)
-    plans = build_patch_plans(context, settings, polylines_zyx=parameters.polylines_zyx)
+    plans = build_patch_plans(context, settings)
     if not plans:
         raise ValueError("Ray-patch polylines produced no patches")
     logger.info(

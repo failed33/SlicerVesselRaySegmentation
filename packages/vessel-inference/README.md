@@ -43,8 +43,8 @@ sets the nominal voxel-arclength stride `patch_size * (1 - overlap)`.
 `gather_margin_voxels` widens the same-branch origin gather without expanding the
 output crop. `overlap=None` keeps one patch per origin and ignores the context
 margin; the gather margin also applies to that dense schedule. Core coverage may
-add existing centers beyond the nominal stride, and fails if sampled origins cannot
-cover an endpoint. `V6_PATCH_SETTINGS` holds the training values 0.5, 12 and 1;
+add centers to cover retained origins between the nominal centers.
+`V6_PATCH_SETTINGS` holds the training values 0.5, 12 and 1;
 the hosted request may choose `overlap` (default 0.5, `null` for dense), while the
 margins stay fixed. Dataset generation imports these same settings.
 
