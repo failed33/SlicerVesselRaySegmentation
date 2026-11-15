@@ -53,9 +53,7 @@ def _covered(points: np.ndarray, centers: np.ndarray, patch_size: int) -> np.nda
     return covered
 
 
-def _complete_coverage(
-    positions: np.ndarray, indices: list[int], patch_size: int
-) -> list[int]:
+def _complete_coverage(positions: np.ndarray, indices: list[int], patch_size: int) -> list[int]:
     """Add centers where a retained origin still falls outside the planning core."""
     gathered = _covered(positions, positions[indices], patch_size)
     placed = _covered(positions, positions[indices].astype(np.int64), patch_size)
