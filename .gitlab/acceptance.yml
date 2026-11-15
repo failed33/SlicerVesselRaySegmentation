@@ -14,8 +14,7 @@
   before_script:
     - bash tools/ci/bootstrap.sh "$ACCEPTANCE_ENV"
     - !reference [.mise, before_script]
-  after_script:
-    - mise exec -- uv cache prune --ci
+  after_script: !reference [.mise, after_script]
   cache:
     - key:
         files: [uv.lock]

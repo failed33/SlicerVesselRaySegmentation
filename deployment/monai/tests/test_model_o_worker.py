@@ -176,11 +176,10 @@ def test_worker_passes_submitted_ct_and_polylines_to_shared_preparation(
         captured.append(context)
         return context
 
-    def reach_planner(context, settings, *, polylines_zyx):
+    def reach_planner(context, settings):
         assert context is captured[0]
         assert settings == replace(V6_PATCH_SETTINGS, overlap=parameters.overlap)
         assert (settings.context_margin_voxels, settings.gather_margin_voxels) == (12, 1)
-        assert polylines_zyx == parameters.polylines_zyx
         assert context.n_rays > 0
         assert set(context.sample_edges) == {0, 1}
         raise PlanningReached
