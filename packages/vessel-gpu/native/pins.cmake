@@ -2,6 +2,9 @@
 # release.
 set(DAWN_COMMIT b0dde004842f35ae3ee86706724318a4086c9a80)
 set(ORT_COMMIT f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7)
+# The pinned commit, served from a fork while github.com/microsoft/onnxruntime is
+# unavailable (#4).
+set(ORT_REPOSITORY https://github.com/ROCm/onnxruntime.git)
 set(DAWN_RELEASE v20260818.211311)
 set(DAWN_RELEASE_URL
     https://github.com/google/dawn/releases/download/${DAWN_RELEASE})

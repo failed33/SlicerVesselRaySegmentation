@@ -186,7 +186,7 @@ ExternalProject_Add(
   BINARY_DIR "${_provider_build}"
   DOWNLOAD_COMMAND "${GIT_EXECUTABLE}" init <SOURCE_DIR>
   COMMAND "${GIT_EXECUTABLE}" -C <SOURCE_DIR> fetch --depth 1
-          https://github.com/microsoft/onnxruntime.git "${ORT_COMMIT}"
+          "${ORT_REPOSITORY}" "${ORT_COMMIT}"
   COMMAND "${GIT_EXECUTABLE}" -C <SOURCE_DIR> checkout --detach FETCH_HEAD
   PATCH_COMMAND
     "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
