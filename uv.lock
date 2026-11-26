@@ -63,6 +63,7 @@ members = [
     "slicer-vessel-ray-segmentation-dev",
     "vessel-gpu",
     "vessel-inference",
+    "vessel-ray-segmentation",
     "vessel-rays",
 ]
 constraints = [
@@ -3326,6 +3327,25 @@ test = [
     { name = "onnxruntime", specifier = "==1.30.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "vessel-inference", extras = ["schemas"] },
+]
+
+[[package]]
+name = "vessel-ray-segmentation"
+version = "0.1.0"
+source = { editable = "VesselRaySegmentation" }
+dependencies = [
+    { name = "httpx" },
+    { name = "httpx-sse" },
+    { name = "numpy" },
+    { name = "scipy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1,<1" },
+    { name = "httpx-sse", specifier = "==0.4.*" },
+    { name = "numpy" },
+    { name = "scipy" },
 ]
 
 [[package]]

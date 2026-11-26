@@ -39,7 +39,7 @@ conflicts = [
 ]
 
 [tool.uv.workspace]
-members = ["packages/*", "deployment/monai"]
+members = ["packages/*", "deployment/monai", "VesselRaySegmentation"]
 
 # The three packages name some test modules alike; importlib mode keeps them apart.
 [tool.pytest.ini_options]

@@ -27,7 +27,7 @@ from .vessels.islands import ISLANDS_EFFECT
 # main-thread scene capture or result import blocks the event loop.
 ACKNOWLEDGE_DELAY_MS = 50
 ENDPOINT_SETTING = "VesselRaySegmentation/endpoint"
-REQUIREMENTS = Path(__file__).parent / "Resources" / "requirements.txt"
+PYPROJECT = Path(__file__).parents[1] / "pyproject.toml"  # the library's dependencies
 
 
 @dataclass(frozen=True)
@@ -297,9 +297,11 @@ class WorkflowPanel:
             connection = self.connection()
             self._begin("Checking server", self.refresh_button, "Refreshing models...")
             if sys.platform != "emscripten":
-                from slicer.packaging import load_requirements, pip_ensure
+                from slicer.packaging import load_pyproject_dependencies, pip_ensure
 
-                pip_ensure(load_requirements(REQUIREMENTS), requester="Vessel Ray Segmentation")
+                pip_ensure(
+                    load_pyproject_dependencies(PYPROJECT), requester="Vessel Ray Segmentation"
+                )
             self.tasks.discover(connection, self._models_ready, self.failed)
         except Exception as error:
             self.feedback = self._feedback_for(self.refresh_button)

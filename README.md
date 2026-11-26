@@ -16,7 +16,7 @@ The rest is AI generated slop, as I haven't cleaned it up.
 
 | Path | Contents |
 | --- | --- |
-| `VesselRaySegmentation/` | Production Slicer workflow and scene/client helpers |
+| `VesselRaySegmentation/` | Production Slicer workflow; its library installs as `vessel-ray-segmentation` |
 | `packages/vessel-rays/` | Installable ray lattice and CT profile sampling library |
 | `packages/vessel-gpu/` | Installable Dawn/CUDA device hosts and pinned native/WASM builds |
 | `packages/vessel-inference/` | Installable ARG/ModelO runtime |
@@ -116,7 +116,7 @@ that dependency is installed. Browser inference uses fetch and requires an
 endpoint accessible over HTTPS with CORS permission for the application's origin.
 Bearer tokens stay in the current widget and are not saved into scenes or settings.
 Desktop MONAI requests use HTTPX. At first endpoint discovery, Slicer's native
-package manager checks `VesselRaySegmentationLib/Resources/requirements.txt`
+package manager checks the dependencies in `VesselRaySegmentation/pyproject.toml`
 and offers to install missing dependencies. SlicerWeb uses browser Fetch and
 FormData and does not load HTTPX. Both transports retain native Label image
 sessions and reject redirects.

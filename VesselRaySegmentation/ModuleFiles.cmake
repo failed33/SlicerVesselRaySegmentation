@@ -24,6 +24,6 @@ set(MODULE_PYTHON_SCRIPTS
 set(MODULE_PYTHON_RESOURCES Resources/Icons/${MODULE_NAME}.png
                             Resources/UI/${MODULE_NAME}.ui
                             SegmentEditorVesselIslandsLib/SegmentEditorEffect.png
-                            VesselRaySegmentationLib/Resources/requirements.txt
+                            pyproject.toml
                             VesselRaySegmentationLib/Resources/eventsource.js
                             VesselRaySegmentationLib/Resources/eventsource.LICENSE)

@@ -21,7 +21,7 @@ class ScriptedPackageTest(unittest.TestCase):
                 "Resources/Icons/VesselRaySegmentation.png",
                 "Resources/UI/VesselRaySegmentation.ui",
                 "SegmentEditorVesselIslandsLib/SegmentEditorEffect.png",
-                "VesselRaySegmentationLib/Resources/requirements.txt",
+                "pyproject.toml",
                 "VesselRaySegmentationLib/Resources/eventsource.js",
                 "VesselRaySegmentationLib/Resources/eventsource.LICENSE",
             }

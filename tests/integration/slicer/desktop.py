@@ -16,11 +16,10 @@ from module import test_hosted_workflow, test_installed_module
 
 report = Path(os.environ["TEST_REPORT"])
 try:
-    from slicer.packaging import load_requirements, pip_install
+    from slicer.packaging import load_pyproject_dependencies, pip_install
 
     modules = list(Path(os.environ["PACKAGE_ROOT"]).glob("lib/Slicer-*/qt-scripted-modules"))
-    requirements = modules[0] / "VesselRaySegmentationLib/Resources/requirements.txt"
-    declared = load_requirements(requirements)
+    declared = load_pyproject_dependencies(modules[0] / "pyproject.toml")
     preinstalled = os.environ.get("VRS_TEST_PREINSTALLED_REQUIREMENTS") == "1"
     if preinstalled:
         for requirement in declared:
