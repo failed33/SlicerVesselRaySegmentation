@@ -49,7 +49,7 @@ def _missing_centerline(centerline: Any) -> str:
 
 def missing_volume(volume: Any) -> str:
     if volume is None:
-        return "Select a CT volume in step 1."
+        return "Select a CT volume."
     if volume.GetParentTransformNode():
         return "Harden the CT volume's transform."
     return ""
