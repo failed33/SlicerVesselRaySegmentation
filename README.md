@@ -43,8 +43,8 @@ on Sunday at 04:27 UTC. It uses standard public GitHub-hosted Ubuntu runners:
 
 Artifacts include the small packages, test reports and upstream runtime provenance.
 They expire after seven days. Application downloads and runtime wheels are not
-uploaded or cached. Slicer downloads are checked against the size and SHA-512 in
-the official download metadata. SlicerWeb application sources are checked out at
+uploaded or cached. Slicer downloads resume after a cut connection and are checked
+against the size and SHA-512 of the file on Slicer's package server. SlicerWeb application sources are checked out at
 the exact unmodified commit recorded by its published runtime wheels.
 
 These jobs validate packaging and real application integration with synthetic

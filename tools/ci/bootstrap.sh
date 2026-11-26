@@ -12,7 +12,7 @@ case "$1" in
   wasm|web)
     apt-get install -y --no-install-recommends xz-utils ;;
   desktop)
-    apt-get install -y --no-install-recommends xvfb libglu1-mesa libopengl0 libpulse-mainloop-glib0 \
+    apt-get install -y --no-install-recommends wget xvfb libglu1-mesa libopengl0 libpulse-mainloop-glib0 \
       libnss3 libasound2t64 qt5dxcb-plugin libsm6 libxcb-cursor0 libvulkan1 mesa-vulkan-drivers libegl1 libxext6 \
       libxcomposite1 libxcursor1 libxdamage1 libxfixes3 libxtst6 ;;
   packages)

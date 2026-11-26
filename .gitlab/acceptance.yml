@@ -214,7 +214,7 @@ acceptance:desktop:
   artifacts:
     when: always
     expire_in: 1 week
-    paths: [build/desktop-package/*.json, build/desktop-package/*.log, build/slicer/download.json]
+    paths: [build/desktop-package/*.json, build/desktop-package/*.log, build/slicer/download.json, build/slicer/files.json]
 
 acceptance:web:
   extends: .acceptance

@@ -189,7 +189,7 @@ which both provide; mise shims do not.
 | Python interpreters | uv (`requires-python`, `uv python`) | The workspace selects its interpreter; mise pins only the `uv` binary |
 | Ruff, Pyrefly, Import Linter, pytest and other Python tools | `uv.lock` | Resolved with the workspace |
 | Dawn, ONNX Runtime, their patches and the Emscripten SDK | `packages/vessel-gpu/native/pins.cmake`, `packages/vessel-gpu/wasm/toolchain.json` | Fetched or built from pinned commits |
-| Compilers, Make, Git, Vulkan/Mesa, Xvfb, GUI libraries, Docker | apt (`tools/ci/bootstrap.sh`, workflow steps) | System packages tied to the OS image |
+| Compilers, Make, Git, wget, Vulkan/Mesa, Xvfb, GUI libraries, Docker | apt (`tools/ci/bootstrap.sh`, workflow steps) | System packages tied to the OS image |
 | uv and CMake inside images | `deployment/monai/Dockerfile.workers` | Container builds pin their own build tools |
 
 To change a tool, edit its version in `mise.toml`, run `mise lock` to record all
