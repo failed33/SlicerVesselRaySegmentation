@@ -3,9 +3,11 @@ set -euo pipefail
 # shellcheck source=tools/ci/common.sh
 source "$(dirname "$0")/common.sh"
 
-# The real MONAI Label test endpoint runs in the workspace environment.
-uv sync --frozen --all-packages --all-extras
-export VRS_TEST_ENDPOINT_PYTHON="$PWD/.venv/bin/python"
+# The real MONAI Label test endpoint runs in its own environment, as for desktop and web.
+# Its imports are compiled at install: compiling them at startup outlasts the endpoint's
+# start deadline on CPU-limited runners.
+UV_PROJECT_ENVIRONMENT="$PWD/build/workflow-endpoint" uv sync --frozen --package monai-label-service --group dev --compile-bytecode
+export VRS_TEST_ENDPOINT_PYTHON="$PWD/build/workflow-endpoint/bin/python"
 
 # Accept the workflow library in a host with the slicer-core wheel and without Qt
 uv build VesselRaySegmentation --out-dir build/mrml/dist
