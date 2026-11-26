@@ -98,8 +98,6 @@ class VesselRaySegmentationLogic:
         self, volume: Any, model: ModelDescriptor, connection: ConnectionSettings, centerline: Any
     ) -> InferenceRequest:
         """Capture the inputs ``model`` declares; polylines are read in the CT's voxel grid."""
-        import slicer
-
         if model.input_profile not in {"image", "polylines"}:
             raise ValueError(f"Unsupported model: {model.title}")
         snapshot = self.capture(volume)
@@ -109,9 +107,10 @@ class VesselRaySegmentationLogic:
             )
         if centerline is None:
             raise ValueError("Select the centerlines.")
-        hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(self.scene)
         polylines = centerlines.collect_polylines(
-            self.scene, hierarchy.GetItemByDataNode(centerline), snapshot.geometry.ijk_to_ras()
+            self.scene,
+            centerlines.subject_hierarchy_item(centerline),
+            snapshot.geometry.ijk_to_ras(),
         )
         return InferenceRequest(
             snapshot,

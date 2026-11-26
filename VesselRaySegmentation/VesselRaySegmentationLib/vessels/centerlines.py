@@ -14,6 +14,20 @@ PolylineZYX = tuple[PositionZYX, ...]
 MARKUP_TYPES = ("vtkMRMLMarkupsCurveNode", "vtkMRMLMarkupsLineNode")
 
 
+def subject_hierarchy_item(node: Any) -> int:
+    """The node's subject hierarchy item, created below the scene when it has none.
+
+    Desktop Slicer's subject hierarchy plugins give every data node an item; a host
+    without them does not, and Markups groups are kept in the hierarchy.
+    """
+    import slicer
+
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(node.GetScene())
+    return hierarchy.GetItemByDataNode(node) or hierarchy.CreateItem(
+        hierarchy.GetSceneItemID(), node
+    )
+
+
 def _has_populated_markup_descendants(item_id: int, hierarchy: Any) -> bool:
     import vtk
 
@@ -123,7 +137,7 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
 
     scene = parent_curve.GetScene()
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
-    parent_item = hierarchy.GetItemByDataNode(parent_curve)
+    parent_item = subject_hierarchy_item(parent_curve)
     markups_logic = slicer.vtkSlicerMarkupsLogic()
     scene.StartState(slicer.vtkMRMLScene.BatchProcessState)
     try:
@@ -137,7 +151,7 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
                 curve.SetNumberOfPointsPerInterpolatingSegment(1)
                 curve.SetControlPointPositionsWorld(network.GetCell(cell_id).GetPoints())
                 markups_logic.SetAllControlPointsVisibility(curve, False)
-            hierarchy.SetItemParent(hierarchy.GetItemByDataNode(curve), parent_item)
+            hierarchy.SetItemParent(subject_hierarchy_item(curve), parent_item)
     finally:
         scene.EndState(slicer.vtkMRMLScene.BatchProcessState)
 
