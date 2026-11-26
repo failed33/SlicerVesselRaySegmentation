@@ -96,7 +96,7 @@ def prepare_ray_context(
             origin_hu.append(np.float32(sample["initial_hu"]))
             edges.append(sample["edge_index"])
 
-    counts = np.array([len(lattice) for lattice in lattices], dtype=np.int64)
+    counts = np.array([len(lattice) for lattice in lattices], dtype=np.intp)
     starts = np.cumsum(counts) - counts
     ray_lattice_fp = np.concatenate(lattices) if lattices else np.empty((0, 6), np.int32)
     return RayContext(
