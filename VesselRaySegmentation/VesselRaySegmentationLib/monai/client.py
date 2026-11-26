@@ -1,6 +1,6 @@
 """Desktop HTTPX transport for the native Label exchanges defined in ``contracts``.
 
-HTTPX is imported lazily: ``tasks.TaskController.discover`` installs it on first use.
+HTTPX is imported lazily: the desktop panel installs it before its first discovery.
 """
 
 from __future__ import annotations

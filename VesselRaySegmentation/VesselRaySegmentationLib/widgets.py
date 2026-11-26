@@ -11,6 +11,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import qt
@@ -18,6 +19,7 @@ import qt
 from .logic import missing_centerline_source, missing_segment, missing_volume
 from .monai.contracts import ConnectionSettings
 from .tasks import TaskController
+from .ui.background import run_in_background
 from .ui.feedback import RequestFeedback
 from .vessels.islands import ISLANDS_EFFECT
 
@@ -25,6 +27,7 @@ from .vessels.islands import ISLANDS_EFFECT
 # main-thread scene capture or result import blocks the event loop.
 ACKNOWLEDGE_DELAY_MS = 50
 ENDPOINT_SETTING = "VesselRaySegmentation/endpoint"
+REQUIREMENTS = Path(__file__).parent / "Resources" / "requirements.txt"
 
 
 @dataclass(frozen=True)
@@ -68,7 +71,7 @@ class WorkflowPanel:
 
     def __init__(self, ui, logic) -> None:
         self.logic = logic
-        self.tasks = TaskController()
+        self.tasks = TaskController(run_in_background)
         self.pending = False
         self.running_button: tuple[Any, str] | None = None
         self.arg_models = []
@@ -293,6 +296,10 @@ class WorkflowPanel:
         try:
             connection = self.connection()
             self._begin("Checking server", self.refresh_button, "Refreshing models...")
+            if sys.platform != "emscripten":
+                from slicer.packaging import load_requirements, pip_ensure
+
+                pip_ensure(load_requirements(REQUIREMENTS), requester="Vessel Ray Segmentation")
             self.tasks.discover(connection, self._models_ready, self.failed)
         except Exception as error:
             self.feedback = self._feedback_for(self.refresh_button)

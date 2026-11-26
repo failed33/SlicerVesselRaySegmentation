@@ -1,4 +1,4 @@
-"""Run server requests off the desktop UI thread, or on SlicerWeb's asyncio loop."""
+"""Run server requests off the host's event loop, or on SlicerWeb's asyncio loop."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import sys
 from collections.abc import Callable
 from concurrent.futures import Future
 from functools import partial
-from pathlib import Path
 from typing import Any
 
 from .monai import browser, client
@@ -18,11 +17,10 @@ from .monai.contracts import ConnectionSettings, ModelDescriptor, MonaiClientErr
 from .monai.images import InferenceRequest, InferenceResult
 from .monai.progress import InferenceControl, ReportProgress, RequestProgress, ignore_progress
 from .monai.sessions import VolumeSession
-from .ui.background import run_in_background
 
 logger = logging.getLogger(__name__)
 
-REQUIREMENTS = Path(__file__).parent / "Resources" / "requirements.txt"
+Schedule = Callable[[Callable[[], Any], Callable[[Future[Any]], None], Callable[[], None]], None]
 
 
 def _log_close_failure(future: Future[None] | asyncio.Task[None]) -> None:
@@ -39,10 +37,16 @@ class TaskController:
     the controller busy until it settles; it then fails with the reason its result was
     dropped. The session is reused while requests submit the same snapshot to the same
     server and is released when they stop doing so.
+
+    ``run(operation, on_finished, on_tick)`` is the host's scheduler for blocking
+    requests: it runs ``operation`` off the event loop, then calls ``on_finished`` with
+    its future on that loop, and ``on_tick`` there while it runs. SlicerWeb's requests
+    use the browser's Fetch and run as tasks on its asyncio loop instead.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, run: Schedule) -> None:
         self.browser = sys.platform == "emscripten"
+        self._run = run
         self.busy = False
         self.cancelled = False
         self.disposed = False
@@ -61,14 +65,8 @@ class TaskController:
     ) -> None:
         self._require_idle()
         self.control = None
-        if self.browser:
-            operation = partial(browser.fetch_models, connection)
-        else:
-            from slicer.packaging import load_requirements, pip_ensure
-
-            pip_ensure(load_requirements(REQUIREMENTS), requester="Vessel Ray Segmentation")
-            operation = partial(client.fetch_models, connection)
-        self._start(operation, on_done, on_failed)
+        fetch_models = browser.fetch_models if self.browser else client.fetch_models
+        self._start(partial(fetch_models, connection), on_done, on_failed)
 
     def prepare_inference(self) -> None:
         """Begin UI-thread capture without retaining the previous request's control."""
@@ -120,7 +118,7 @@ class TaskController:
         if isinstance(session, BrowserSession):
             self._keep(asyncio.create_task(session.close())).add_done_callback(_log_close_failure)
         else:
-            run_in_background(session.close, _log_close_failure)
+            self._run(session.close, _log_close_failure, lambda: None)
 
     def dispose(self) -> None:
         self.disposed = True
@@ -151,7 +149,7 @@ class TaskController:
             self._keep(asyncio.create_task(self._run_async(operation)))
             return
         try:
-            run_in_background(operation, self._finished, self._drain_progress)
+            self._run(operation, self._finished, self._drain_progress)
         except BaseException:
             self.busy = False
             self._callbacks = None

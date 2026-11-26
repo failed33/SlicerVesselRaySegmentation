@@ -183,7 +183,7 @@ def test_failed_thread_start_releases_timer(timers, monkeypatch, sessions, infer
         raise RuntimeError("Cannot start worker")
 
     monkeypatch.setattr(background.threading.Thread, "start", fail)
-    controller = TaskController()
+    controller = TaskController(background.run_in_background)
     with pytest.raises(RuntimeError, match="Cannot start worker"):
         controller.infer(inference_request, unexpected, unexpected)
     assert not controller.busy
@@ -199,7 +199,7 @@ def test_failed_thread_start_releases_timer(timers, monkeypatch, sessions, infer
 def test_controller_drains_progress_before_completion_and_finishes_after_disposal(
     timers, sessions, inference_request, dispose
 ):
-    controller = TaskController()
+    controller = TaskController(background.run_in_background)
     release, completed = threading.Event(), threading.Event()
     delivered = []
     update = RequestProgress(RequestPhase.WAITING)
@@ -230,7 +230,7 @@ def test_controller_drains_progress_before_completion_and_finishes_after_disposa
 def test_cancel_waits_for_confirmation_and_never_delivers_late_result(
     timers, sessions, inference_request, cancel_fails
 ):
-    controller = TaskController()
+    controller = TaskController(background.run_in_background)
     started, cancel_started, confirm, finished = (threading.Event() for _ in range(4))
     observer_closed = threading.Event()
     delivered = []
@@ -272,7 +272,7 @@ def test_discard_stops_progress_without_cancelling_native_request(
     timers, sessions, inference_request, cancellable
 ):
     """Discard drops the result; Cancel discards too while the model cannot be cancelled."""
-    controller = TaskController()
+    controller = TaskController(background.run_in_background)
     started, release, finished = (threading.Event() for _ in range(3))
     observed = []
 
@@ -302,7 +302,7 @@ def test_discard_stops_progress_without_cancelling_native_request(
 def test_controller_owns_session_reuse_replacement_and_disposal(
     timers, sessions, inference_request
 ):
-    controller = TaskController()
+    controller = TaskController(background.run_in_background)
     delivered = []
 
     def submit(request):
