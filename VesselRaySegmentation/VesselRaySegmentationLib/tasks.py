@@ -6,6 +6,7 @@ import asyncio
 import logging
 import queue
 import sys
+import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from functools import partial
@@ -13,7 +14,12 @@ from typing import Any
 
 from .monai import browser, client
 from .monai.browser import BrowserSession
-from .monai.contracts import ConnectionSettings, ModelDescriptor, MonaiClientError
+from .monai.contracts import (
+    CLEANUP_TIMEOUT_SECONDS,
+    ConnectionSettings,
+    ModelDescriptor,
+    MonaiClientError,
+)
 from .monai.images import InferenceRequest, InferenceResult
 from .monai.progress import InferenceControl, ReportProgress, RequestProgress, ignore_progress
 from .monai.sessions import VolumeSession
@@ -25,6 +31,7 @@ Schedule = Callable[[Callable[[], Any], Callable[[Future[Any]], None], Callable[
 CANCELLED_BEFORE_SUBMISSION = "Cancelled before submission."
 DISCARDED_BEFORE_IMPORT = "Result discarded before import."
 SCENE_CLOSED = "Scene closed. The pending result will be discarded."
+RESULT_DISCARDED = "Result discarded. The server request was not cancelled."
 
 
 def _log_close_failure(future: Future[None] | asyncio.Task[None]) -> None:
@@ -39,8 +46,10 @@ class TaskController:
 
     Callbacks and progress arrive on the UI thread. A cancelled or discarded request keeps
     the controller busy until it settles; it then fails with the reason its result was
-    dropped. The session is reused while requests submit the same snapshot to the same
-    server and is released when they stop doing so.
+    dropped. The server gets ``CLEANUP_TIMEOUT_SECONDS`` to settle it, the bound of its other
+    short exchanges; after that the request is dropped as discarded, its session is released
+    and whatever it delivers later is ignored. The session is reused while requests submit
+    the same snapshot to the same server and is released when they stop doing so.
 
     ``run(operation, on_finished, on_tick)`` is the host's scheduler for blocking
     requests: it runs ``operation`` off the event loop, then calls ``on_finished`` with
@@ -60,6 +69,8 @@ class TaskController:
         self._on_progress: ReportProgress = ignore_progress
         self._messages: queue.Queue[RequestProgress] = queue.Queue()
         self._tasks: set[asyncio.Task[None]] = set()
+        self._current: object | None = None
+        self._deadline: float | None = None
 
     def discover(
         self,
@@ -94,7 +105,9 @@ class TaskController:
         self.control = InferenceControl()
         self._on_progress = on_progress
         self._start(
-            partial(self.session.infer, request, self._report, self.control), on_done, on_failed
+            partial(self.session.infer, request, partial(self._report, self.control), self.control),
+            on_done,
+            on_failed,
         )
 
     def cancel(self) -> None:
@@ -104,14 +117,31 @@ class TaskController:
             self.discard()
             return
         self.cancelled = True
+        self._bound_wait()
         if control is not None and self.busy:
             control.cancel()
 
     def discard(self) -> None:
         """Drop the pending result and its progress; the server request runs to completion."""
         self.cancelled = True
+        self._bound_wait()
         if self.control is not None:
             self.control.discard()
+
+    def _bound_wait(self) -> None:
+        """Wait only briefly for a server whose result is no longer wanted."""
+        if not self.busy or self._deadline is not None:
+            return
+        self._deadline = time.monotonic() + CLEANUP_TIMEOUT_SECONDS
+        if self.browser:
+            loop = asyncio.get_running_loop()
+            loop.call_later(CLEANUP_TIMEOUT_SECONDS, self._expire, self._current)
+
+    def _expire(self, run: object) -> None:
+        """Drop a request the server did not settle in time; its session may still be in use."""
+        if run is self._current:
+            self.release_session()
+            self._deliver(run, None, RuntimeError(RESULT_DISCARDED))
 
     def release_session(self) -> None:
         """Reject new requests on the session and delete its upload in the background."""
@@ -149,36 +179,46 @@ class TaskController:
     ) -> None:
         self.busy, self.cancelled = True, False
         self._callbacks = (on_done, on_failed)
+        run = self._current = object()
+        self._deadline = None
         if self.browser:
-            self._keep(asyncio.create_task(self._run_async(operation)))
+            self._keep(asyncio.create_task(self._run_async(run, operation)))
             return
         try:
-            self._run(operation, self._finished, self._drain_progress)
+            self._run(operation, partial(self._finished, run), partial(self._tick, run))
         except BaseException:
             self.busy = False
+            self._current = None
             self._callbacks = None
             self._on_progress = ignore_progress
             raise
 
-    async def _run_async(self, operation: Callable[[], Any]) -> None:
+    async def _run_async(self, run: object, operation: Callable[[], Any]) -> None:
         try:
             result = await operation()
         except Exception as error:
-            self._deliver(None, error)
+            self._deliver(run, None, error)
         else:
-            self._deliver(result, None)
+            self._deliver(run, result, None)
 
-    def _finished(self, future: Future[Any]) -> None:
+    def _finished(self, run: object, future: Future[Any]) -> None:
         self._drain_progress()
         try:
             result = future.result()
         except BaseException as error:
-            self._deliver(None, error)
+            self._deliver(run, None, error)
         else:
-            self._deliver(result, None)
+            self._deliver(run, result, None)
 
-    def _report(self, update: RequestProgress) -> None:
+    def _tick(self, run: object) -> None:
+        self._drain_progress()
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            self._expire(run)
+
+    def _report(self, control: InferenceControl, update: RequestProgress) -> None:
         """Receive progress from the request; desktop workers queue it for the UI thread."""
+        if control is not self.control:
+            return  # a dropped request's late progress
         if self.browser:
             self._show_progress(update)
         else:
@@ -196,7 +236,10 @@ class TaskController:
         if not self.cancelled and not self.disposed:
             self._on_progress(update)
 
-    def _deliver(self, result: Any, error: BaseException | None) -> None:
+    def _deliver(self, run: object, result: Any, error: BaseException | None) -> None:
+        if run is not self._current:
+            return  # a dropped request settled after all
+        self._current = self._deadline = None
         self.busy = False
         self._on_progress = ignore_progress
         callbacks, self._callbacks = self._callbacks, None
@@ -205,7 +248,7 @@ class TaskController:
         done, failed = callbacks
         requested = self.control is not None and self.control.cancel_requested.is_set()
         if self.cancelled and not requested:
-            failed(RuntimeError("Result discarded. The server request was not cancelled."))
+            failed(RuntimeError(RESULT_DISCARDED))
         elif error is not None:
             failed(error)
         elif self.cancelled:

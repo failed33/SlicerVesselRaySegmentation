@@ -88,7 +88,20 @@ def label_server():
         hold_sse_headers=False,
         sse_headers_started=threading.Event(),
         release_sse_headers=threading.Event(),
+        silent=False,
+        inference_received=threading.Event(),
+        release_silence=threading.Event(),
     )
+
+    def hold_silently(handler, *, events=False):
+        """Take the request and answer nothing, as a stalled link does, until released."""
+        if events:
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/event-stream")
+            handler.end_headers()
+            handler.wfile.flush()
+        state.release_silence.wait(60)
+        handler.close_connection = True
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -96,6 +109,8 @@ def label_server():
         def do_GET(self):
             state.connections.append(self.client_address)
             state.requests.append((self.path, self.headers, b""))
+            if self.path.endswith("/events") and state.silent:
+                return hold_silently(self, events=True)
             if self.path.endswith("/events") and state.hold_sse_headers:
                 state.sse_headers_started.set()
                 state.release_sse_headers.wait(5)
@@ -131,6 +146,8 @@ def label_server():
             self.wfile.write(body)
 
         def do_DELETE(self):
+            if self.path.startswith("/infer/requests/") and state.silent:
+                return hold_silently(self)
             session_id = self.path.split("/")[-1]
             state.deleted_sessions.append(session_id)
             state.sessions.pop(session_id, None)
@@ -143,6 +160,9 @@ def label_server():
             state.connections.append(self.client_address)
             body = self.rfile.read(int(self.headers["Content-Length"]))
             state.requests.append((self.path, self.headers, body))
+            if self.path.startswith("/infer/") and state.silent:
+                state.inference_received.set()
+                return hold_silently(self)
             time.sleep(state.delay)
             self.send_response(state.status)
             self.send_header("Content-Type", state.content_type)
@@ -165,6 +185,7 @@ def label_server():
     try:
         yield state
     finally:
+        state.release_silence.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
@@ -320,6 +341,72 @@ def test_early_cancel_does_not_wait_for_stalled_sse_headers(label_server):
             )
         finally:
             label_server.release_sse_headers.set()
+
+
+class Host:
+    """A host's scheduler: blocking work on threads, completion and ticks on ``pump``."""
+
+    def __init__(self):
+        self.running = []
+
+    def run(self, operation, on_finished, on_tick):
+        from concurrent.futures import Future
+
+        future = Future()
+
+        def work():
+            try:
+                future.set_result(operation())
+            except BaseException as error:
+                future.set_exception(error)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.running.append((future, on_finished, on_tick))
+
+    def pump(self):
+        """One pass of the host's UI thread."""
+        for item in list(self.running):
+            future, on_finished, on_tick = item
+            if future.done():
+                self.running.remove(item)
+                on_finished(future)
+            else:
+                on_tick()
+
+
+@pytest.mark.parametrize("cancellable", [True, False])
+def test_cancel_ends_when_the_server_takes_the_request_and_never_answers(label_server, cancellable):
+    """A silent server neither confirms the cancel nor answers the request."""
+    from VesselRaySegmentationLib.tasks import TaskController
+
+    config = {"input_profile": "image", "cancellable": cancellable}
+    label_server.models = {"smoke-test": {"config": config}}
+    label_server.silent = True
+    connection = contracts.ConnectionSettings(label_server.endpoint, 60)
+    snapshot = VolumeSnapshot.capture(np.zeros((2, 3, 4), np.int16), np.eye(4), ("ct-id", "CT"))
+    host, delivered = Host(), []
+    controller = TaskController(host.run)
+    controller.infer(
+        InferenceRequest(snapshot, connection, "smoke-test", {}, "image"),
+        delivered.append,
+        delivered.append,
+    )
+    assert label_server.inference_received.wait(10)
+    cancelled = time.monotonic()
+    controller.cancel()
+    while not delivered and time.monotonic() - cancelled < 20:
+        host.pump()
+        time.sleep(0.01)
+    elapsed = time.monotonic() - cancelled
+    assert [str(outcome) for outcome in delivered] == [
+        "Result discarded. The server request was not cancelled."
+    ]
+    assert elapsed < contracts.CLEANUP_TIMEOUT_SECONDS + 2 and not controller.busy
+    label_server.release_silence.set()
+    while host.running and time.monotonic() - cancelled < 30:
+        host.pump()
+        time.sleep(0.01)
+    assert not host.running and len(delivered) == 1, "The dropped request delivered later"
 
 
 def test_large_upload_streams_and_closes_the_source(label_server, tmp_path, monkeypatch):
@@ -731,6 +818,43 @@ def test_browser_failed_inference_releases_cancel_and_discard(web):
     asyncio.run(scenario())
     assert requests_of(web, "DELETE") == [], "A settled request kept its cancel action"
     assert all(proxy.destroyed for proxy in web.proxies)
+
+
+def test_browser_cancel_ends_when_the_server_takes_the_request_and_never_answers(web):
+    from VesselRaySegmentationLib.tasks import TaskController
+
+    models = {"smoke-test": {"config": {"input_profile": "image", "cancellable": True}}}
+    connection = contracts.ConnectionSettings("http://127.0.0.1:9999/", 60, "private-token")
+    snapshot = VolumeSnapshot.capture(np.zeros((2, 3, 4), np.int16), np.eye(4), ("ct-id", "CT"))
+    posted, silence = asyncio.Event(), asyncio.Event()
+
+    async def respond(url, options):
+        if options["method"] == "GET":
+            return reply(200, json.dumps({"models": models}).encode())
+        if options["method"] == "PUT":
+            return reply(200, b'{"session_id": "session-1"}')
+        posted.set()
+        await silence.wait()  # Take the request and answer nothing.
+
+    async def scenario():
+        web.respond = respond
+        controller = TaskController(lambda *_: pytest.fail("Browser requests run on the loop"))
+        controller.browser = True
+        outcome = asyncio.get_running_loop().create_future()
+        controller.infer(
+            InferenceRequest(snapshot, connection, "smoke-test", {}, "image"),
+            outcome.set_result,
+            outcome.set_result,
+        )
+        await asyncio.wait_for(posted.wait(), 10)
+        cancelled = asyncio.get_running_loop().time()
+        controller.cancel()
+        delivered = await asyncio.wait_for(outcome, 20)
+        elapsed = asyncio.get_running_loop().time() - cancelled
+        assert str(delivered) == "Result discarded. The server request was not cancelled."
+        assert elapsed < contracts.CLEANUP_TIMEOUT_SECONDS + 2 and not controller.busy
+
+    asyncio.run(scenario())
 
 
 # --- canonical Label endpoint
