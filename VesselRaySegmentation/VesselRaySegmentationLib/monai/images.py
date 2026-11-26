@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -18,6 +18,18 @@ from .contracts import ConnectionSettings, InferenceResponse, ModelDescriptor, M
 GEOMETRY_ATOL = 1e-6
 ORIGIN_ATOL = 1e-4  # NIfTI stores its physical origin as float32.
 IMAGE_SUFFIXES = (".nii.gz", ".nii", ".nrrd", ".mha")
+
+
+@cache
+def _simpleitk() -> Any:
+    """SimpleITK where it is installed, as in desktop Slicer; otherwise None."""
+    try:
+        import SimpleITK
+    except ImportError:
+        return None
+    return SimpleITK
+
+
 _RAS_TO_LPS = np.diag(np.asarray([-1.0, -1.0, 1.0], dtype=np.float64))
 
 
@@ -84,11 +96,10 @@ class VolumeSnapshot:
             yield path
 
     def write_image(self, path: Path) -> None:
-        if sys.platform != "emscripten":
+        sitk = _simpleitk()
+        if sitk is not None:
             # Work on detached arrays using ITK's GIL-releasing file I/O. MRML
             # storage wrappers can retain the GIL during compression in Slicer.
-            import SimpleITK as sitk
-
             image = sitk.GetImageFromArray(self.array)
             image.SetSpacing(self.geometry.spacing_xyz)
             image.SetOrigin(self.geometry.origin_lps)
@@ -138,9 +149,8 @@ class VolumeSnapshot:
 
     @staticmethod
     def _read_image(path: Path) -> tuple[np.ndarray, ImageGeometry]:
-        if sys.platform != "emscripten":
-            import SimpleITK as sitk
-
+        sitk = _simpleitk()
+        if sitk is not None:
             image = sitk.ReadImage(str(path))
             if image.GetDimension() != 3 or image.GetNumberOfComponentsPerPixel() != 1:
                 raise ValueError("Returned segmentation must contain scalar labels")
