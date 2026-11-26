@@ -8,6 +8,7 @@ import slicer
 import vtk
 from slicer.ScriptedLoadableModule import (
     ScriptedLoadableModule,
+    ScriptedLoadableModuleLogic,
     ScriptedLoadableModuleTest,
     ScriptedLoadableModuleWidget,
 )
@@ -15,6 +16,7 @@ from slicer.util import VTKObservationMixin
 from VesselRaySegmentationLib import VesselRaySegmentationLogic
 from VesselRaySegmentationLib.monai.contracts import ConnectionSettings, ModelDescriptor
 from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
+from VesselRaySegmentationLib.parameters import VesselRaySegmentationParameterNode
 from VesselRaySegmentationLib.widgets import WorkflowPanel
 
 
@@ -55,7 +57,7 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
         self.layout.addWidget(uiWidget)
         self.ui = slicer.util.childWidgetVariables(uiWidget)
         uiWidget.setMRMLScene(slicer.mrmlScene)
-        self.logic = VesselRaySegmentationLogic()
+        self.logic = VesselRaySegmentationLogic(slicer.mrmlScene)
         self.workflow = WorkflowPanel(self.ui, self.logic)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
@@ -80,8 +82,14 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
         if self.parent.isEntered:
             self.initializeParameterNode()
 
+    def getParameterNode(self) -> VesselRaySegmentationParameterNode:
+        """The module's parameter node, Slicer's singleton for this module in the scene."""
+        owner = ScriptedLoadableModuleLogic()
+        owner.moduleName = self.moduleName
+        return VesselRaySegmentationParameterNode(owner.getParameterNode())
+
     def initializeParameterNode(self) -> None:
-        parameterNode = self.logic.getParameterNode()
+        parameterNode = self.getParameterNode()
         self.setParameterNode(parameterNode)
         if not parameterNode.ctVolume:
             parameterNode.ctVolume = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLScalarVolumeNode")
@@ -131,13 +139,13 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         geometry = vtk.vtkMatrix4x4()
         slicer.util.updateVTKMatrixFromArray(geometry, matrix)
         volume.SetIJKToRASMatrix(geometry)
-        snapshot = VesselRaySegmentationLogic().capture(volume)
+        snapshot = VesselRaySegmentationLogic(slicer.mrmlScene).capture(volume)
         request = InferenceRequest(snapshot, ConnectionSettings(), "arg_fixture", {}, "image")
         mask = np.zeros(array.shape, dtype=np.uint8)
         mask[1:4, 1:4, 1:4] = 1
         mask[6, 7, 8] = 1
         result = InferenceResult(mask, request, {"test_only": True})
-        return VesselRaySegmentationLogic.import_result(result), result
+        return VesselRaySegmentationLogic(slicer.mrmlScene).import_result(result), result
 
     def test_component_cleanup_preserves_prediction(self) -> None:
         import sys
@@ -151,7 +159,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         matrix = vtk.vtkMatrix4x4()
         slicer.util.updateVTKMatrixFromArray(matrix, result.request.snapshot.geometry.ijk_to_ras())
         reference.SetIJKToRASMatrix(matrix)
-        cleaned = VesselRaySegmentationLogic.prepare_cleanup(original, segment_id)
+        cleaned = VesselRaySegmentationLogic(slicer.mrmlScene).prepare_cleanup(original, segment_id)
         self.assertNotEqual(original.GetID(), cleaned.GetID())
         cleaned_id = cleaned.GetSegmentation().GetNthSegmentID(0)
 
@@ -212,14 +220,14 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
                 result.request.snapshot.read_mask(path)
         volume = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "Editable CT")
         slicer.util.updateVolumeFromArray(volume, np.zeros((3, 4, 5), np.int16))
-        captured = VesselRaySegmentationLogic().capture(volume)
-        self.assertTrue(source_is_unchanged(captured))
+        captured = VesselRaySegmentationLogic(slicer.mrmlScene).capture(volume)
+        self.assertTrue(source_is_unchanged(slicer.mrmlScene, captured))
         slicer.util.arrayFromVolume(volume)[0, 0, 0] = 1
-        self.assertFalse(source_is_unchanged(captured))
+        self.assertFalse(source_is_unchanged(slicer.mrmlScene, captured))
         request = InferenceRequest(captured, ConnectionSettings(), "fixture", {}, "image")
         nodes_before = slicer.mrmlScene.GetNumberOfNodes()
         with self.assertRaisesRegex(ValueError, "submitted volume changed"):
-            VesselRaySegmentationLogic.import_result(
+            VesselRaySegmentationLogic(slicer.mrmlScene).import_result(
                 InferenceResult(np.ones(captured.geometry.shape_zyx, np.uint8), request, {})
             )
         self.assertEqual(slicer.mrmlScene.GetNumberOfNodes(), nodes_before)
@@ -227,8 +235,9 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
     def test_centerline_snapshot_keeps_world_geometry(self) -> None:
         from VesselRaySegmentationLib.vessels.centerlines import collect_polylines
 
-        root = VesselRaySegmentationLogic.create_centerline()
-        curve = VesselRaySegmentationLogic.create_centerline()
+        logic = VesselRaySegmentationLogic(slicer.mrmlScene)
+        root = logic.create_centerline()
+        curve = logic.create_centerline()
         curve.AddControlPoint(vtk.vtkVector3d(1.25, 2.5, 3.75))
         curve.AddControlPoint(vtk.vtkVector3d(5.25, 2.5, 3.75))
         transform = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLLinearTransformNode")
@@ -239,7 +248,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
         root_id = hierarchy.GetItemByDataNode(root)
         hierarchy.SetItemParent(hierarchy.GetItemByDataNode(curve), root_id)
-        polylines = collect_polylines(root_id, np.eye(4))
+        polylines = collect_polylines(slicer.mrmlScene, root_id, np.eye(4))
         self.assertEqual(len(polylines), 1)
         np.testing.assert_allclose(polylines[0][0], [3.75, 2.5, 11.25])
         np.testing.assert_allclose(polylines[0][-1], [3.75, 2.5, 15.25])
@@ -290,7 +299,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         panel.arg_segment.setCurrentSegmentID(segment_id)
         self.assertTrue(panel.cleanup_button.enabled)
         # Selections are saved with the scene and restored from it.
-        parameters = widget.logic.getParameterNode()
+        parameters = widget.getParameterNode()
         self.assertEqual(parameters.presegmentation.GetID(), prediction.GetID())
         self.assertEqual(parameters.presegmentationSegmentID, segment_id)
         parameters.cleanedSegmentation = prediction
@@ -306,7 +315,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
     def test_missing_vmtk_is_explicit(self) -> None:
         if slicer.app.moduleManager().module("ExtractCenterline") is None:
             with self.assertRaisesRegex(RuntimeError, "SlicerVMTK"):
-                VesselRaySegmentationLogic.extract_centerlines(None, "")
+                VesselRaySegmentationLogic(slicer.mrmlScene).extract_centerlines(None, "")
 
     def test_editor_uses_selected_segment(self) -> None:
         import sys

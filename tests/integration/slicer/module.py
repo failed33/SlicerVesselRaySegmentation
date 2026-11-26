@@ -51,17 +51,20 @@ def test_automatic_centerlines() -> dict:
     mask = (((x - 24) ** 2 + (y - 24) ** 2 <= 9) & (z >= 8) & (z <= 40)).astype(np.uint8)
     volume = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "Tube fixture")
     slicer.util.updateVolumeFromArray(volume, mask)
-    snapshot = VesselRaySegmentationLogic().capture(volume)
+    logic = VesselRaySegmentationLogic(slicer.mrmlScene)
+    snapshot = logic.capture(volume)
     request = InferenceRequest(snapshot, ConnectionSettings(), "fixture", {}, "image")
-    segmentation = VesselRaySegmentationLogic.import_result(InferenceResult(mask, request, {}))
+    segmentation = logic.import_result(InferenceResult(mask, request, {}))
     segment_id = segmentation.GetSegmentation().GetNthSegmentID(0)
-    curve, extraction = VesselRaySegmentationLogic.extract_centerlines(segmentation, segment_id)
+    curve, extraction = logic.extract_centerlines(segmentation, segment_id)
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
-    lines = collect_polylines(hierarchy.GetItemByDataNode(curve), np.eye(4))
+    lines = collect_polylines(slicer.mrmlScene, hierarchy.GetItemByDataNode(curve), np.eye(4))
     from VesselRaySegmentationLib.vessels.centerlines import _markup_nodes
 
-    for branch in _markup_nodes(hierarchy.GetItemByDataNode(curve)):
-        branch_lines = collect_polylines(hierarchy.GetItemByDataNode(branch), np.eye(4))
+    for branch in _markup_nodes(slicer.mrmlScene, hierarchy.GetItemByDataNode(curve)):
+        branch_lines = collect_polylines(
+            slicer.mrmlScene, hierarchy.GetItemByDataNode(branch), np.eye(4)
+        )
         if branch_lines != lines:
             raise AssertionError("Selecting a branch must submit the complete centerline group")
     coverage = float(np.ptp(np.concatenate([np.asarray(line)[:, 0] for line in lines])))

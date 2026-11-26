@@ -30,12 +30,12 @@ def _has_populated_markup_descendants(item_id: int, hierarchy: Any) -> bool:
     return False
 
 
-def _markup_nodes(item_id: int) -> list[Any]:
+def _markup_nodes(scene: Any, item_id: int) -> list[Any]:
     """Include nested curves, omitting empty Markups used only as parents."""
     import slicer
     import vtk
 
-    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
     children = vtk.vtkIdList()
     hierarchy.GetItemChildren(item_id, children, True)
     items = [item_id, *(children.GetId(i) for i in range(children.GetNumberOfIds()))]
@@ -65,11 +65,11 @@ def _world_points(node: Any) -> np.ndarray:
 
 
 # FIXME: This leaks a lot of things, which is why this is really bad. The user should be able to choose what is happening. Thus either select the node that contains all centerlines we just created, or a specific centerline. Also this function leaks in slicer which is not ideal.
-def centerline_group(item_id: int) -> int:
+def centerline_group(scene: Any, item_id: int) -> int:
     """Resolve a branch to its outermost Markups parent, preserving group scope."""
     import slicer
 
-    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
     while item_id:
         parent = hierarchy.GetItemParent(item_id)
         node = hierarchy.GetItemDataNode(parent)
@@ -79,7 +79,7 @@ def centerline_group(item_id: int) -> int:
     return item_id
 
 
-def collect_polylines(item_id: int, ijk_to_ras: np.ndarray) -> tuple[PolylineZYX, ...]:
+def collect_polylines(scene: Any, item_id: int, ijk_to_ras: np.ndarray) -> tuple[PolylineZYX, ...]:
     """Snapshot selected Markups into the captured CT grid without rounding.
 
     Select any branch, its root curve, or a Subject Hierarchy folder. Branch
@@ -90,7 +90,7 @@ def collect_polylines(item_id: int, ijk_to_ras: np.ndarray) -> tuple[PolylineZYX
     """
     if not item_id:
         raise ValueError("Select a centerline curve, line, or folder")
-    nodes = _markup_nodes(centerline_group(item_id))
+    nodes = _markup_nodes(scene, centerline_group(scene, item_id))
     if not nodes:
         raise ValueError("The selection contains no Markups curves or lines")
     ras_to_ijk = np.linalg.inv(ijk_to_ras)
@@ -121,13 +121,14 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
     """
     import slicer
 
-    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
+    scene = parent_curve.GetScene()
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
     parent_item = hierarchy.GetItemByDataNode(parent_curve)
-    markups_logic = slicer.modules.markups.logic()
-    slicer.mrmlScene.StartState(slicer.vtkMRMLScene.BatchProcessState)
+    markups_logic = slicer.vtkSlicerMarkupsLogic()
+    scene.StartState(slicer.vtkMRMLScene.BatchProcessState)
     try:
         for cell_id in _branch_cells(network):
-            curve = slicer.mrmlScene.AddNewNodeByClass(
+            curve = scene.AddNewNodeByClass(
                 "vtkMRMLMarkupsCurveNode", f"{parent_curve.GetName()} ({cell_id})"
             )
             curve.CreateDefaultDisplayNodes()
@@ -138,7 +139,7 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
                 markups_logic.SetAllControlPointsVisibility(curve, False)
             hierarchy.SetItemParent(hierarchy.GetItemByDataNode(curve), parent_item)
     finally:
-        slicer.mrmlScene.EndState(slicer.vtkMRMLScene.BatchProcessState)
+        scene.EndState(slicer.vtkMRMLScene.BatchProcessState)
 
 
 @dataclass(frozen=True)

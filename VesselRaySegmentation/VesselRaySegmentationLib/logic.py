@@ -1,6 +1,7 @@
 """Workflow operations on native MRML nodes: capture, import, copies and centerlines.
 
-Input rules are stated once here as ``missing_*`` functions: the panel shows their message
+They need MRML and VTK only, not the application: the scene is passed in, so any host with
+Slicer's MRML runs them. Input rules are stated once here as ``missing_*`` functions: the panel shows their message
 while an action is unavailable, and the operations raise it when called anyway.
 """
 
@@ -9,11 +10,9 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from slicer.ScriptedLoadableModule import ScriptedLoadableModuleLogic
 
 from .monai.contracts import ConnectionSettings, ModelDescriptor
 from .monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
-from .parameters import VesselRaySegmentationParameterNode
 from .vessels import centerlines
 from .vessels.centerlines import NetworkExtraction
 
@@ -55,25 +54,23 @@ def _volume_contents(volume: Any) -> tuple[np.ndarray, np.ndarray]:
     return slicer.util.arrayFromVolume(volume), slicer.util.arrayFromVTKMatrix(matrix)
 
 
-def source_is_unchanged(snapshot: VolumeSnapshot) -> bool:
+def source_is_unchanged(scene: Any, snapshot: VolumeSnapshot) -> bool:
     """Whether the submitted volume still holds the captured voxels and grid."""
-    import slicer
-
-    node = slicer.mrmlScene.GetNodeByID(snapshot.source_id)
+    node = scene.GetNodeByID(snapshot.source_id)
     if node is None or node.GetParentTransformNode() or node.GetImageData() is None:
         return False
     return snapshot.matches(*_volume_contents(node), (node.GetID(), snapshot.source_name))
 
 
-class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
-    """Call on Slicer's UI thread; requests and results are detached from the scene."""
+class VesselRaySegmentationLogic:
+    """The workflow in one scene; call on the thread that owns it.
 
-    def __init__(self) -> None:
-        super().__init__()
+    Requests and results are detached from the scene.
+    """
+
+    def __init__(self, scene: Any) -> None:
+        self.scene = scene
         self.snapshot: VolumeSnapshot | None = None
-
-    def getParameterNode(self) -> VesselRaySegmentationParameterNode:
-        return VesselRaySegmentationParameterNode(super().getParameterNode())
 
     @staticmethod
     def select_models(
@@ -112,9 +109,9 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
             )
         if centerline is None:
             raise ValueError("Select the centerlines.")
-        hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
+        hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(self.scene)
         polylines = centerlines.collect_polylines(
-            hierarchy.GetItemByDataNode(centerline), snapshot.geometry.ijk_to_ras()
+            self.scene, hierarchy.GetItemByDataNode(centerline), snapshot.geometry.ijk_to_ras()
         )
         return InferenceRequest(
             snapshot,
@@ -125,8 +122,7 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
             "Refined segmentation",
         )
 
-    @staticmethod
-    def import_result(result: InferenceResult) -> Any:
+    def import_result(self, result: InferenceResult) -> Any:
         """Add the labels as a new segmentation on the submitted grid, with provenance.
 
         Raises before changing the scene when the submitted volume changed meanwhile.
@@ -134,11 +130,11 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
         import slicer
         import vtk
 
-        if not source_is_unchanged(result.request.snapshot):
+        if not source_is_unchanged(self.scene, result.request.snapshot):
             raise ValueError(
                 "The submitted volume changed or was removed. Result discarded; run again."
             )
-        labelmap = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLLabelMapVolumeNode")
+        labelmap = self.scene.AddNewNodeByClass("vtkMRMLLabelMapVolumeNode")
         segmentation = None
         try:
             matrix = vtk.vtkMatrix4x4()
@@ -147,11 +143,11 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
             )
             labelmap.SetIJKToRASMatrix(matrix)
             slicer.util.updateVolumeFromArray(labelmap, result.mask)
-            segmentation = slicer.mrmlScene.AddNewNodeByClass(
+            segmentation = self.scene.AddNewNodeByClass(
                 "vtkMRMLSegmentationNode", result.request.output_name
             )
             segmentation.CreateDefaultDisplayNodes()
-            if not slicer.modules.segmentations.logic().ImportLabelmapToSegmentationNode(
+            if not slicer.vtkSlicerSegmentationsModuleLogic.ImportLabelmapToSegmentationNode(
                 labelmap, segmentation
             ):
                 raise ValueError("Could not import the returned segmentation")
@@ -159,20 +155,15 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
             return segmentation
         except Exception:
             if segmentation is not None:
-                slicer.mrmlScene.RemoveNode(segmentation)
+                self.scene.RemoveNode(segmentation)
             raise
         finally:
-            slicer.mrmlScene.RemoveNode(labelmap)
+            self.scene.RemoveNode(labelmap)
 
-    @staticmethod
-    def prepare_cleanup(segmentation: Any, segment_id: str) -> Any:
+    def prepare_cleanup(self, segmentation: Any, segment_id: str) -> Any:
         """Copy the segment into a new editable segmentation; the original stays unchanged."""
-        import slicer
-
         _require(missing_segment(segmentation, segment_id, "presegmentation"))
-        output = slicer.mrmlScene.AddNewNodeByClass(
-            "vtkMRMLSegmentationNode", "Cleaned segmentation"
-        )
+        output = self.scene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Cleaned segmentation")
         try:
             output.CreateDefaultDisplayNodes()
             output.SetAndObserveTransformNodeID(segmentation.GetTransformNodeID())
@@ -183,7 +174,7 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
             output.SetAttribute(SOURCE_ATTRIBUTE, segmentation.GetID())
             return output
         except Exception:
-            slicer.mrmlScene.RemoveNode(output)
+            self.scene.RemoveNode(output)
             raise
 
     @staticmethod
@@ -192,11 +183,10 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
 
         return hasattr(slicer.modules, "extractcenterline")
 
-    @staticmethod
-    def extract_centerlines(segmentation: Any, segment_id: str) -> tuple[Any, NetworkExtraction]:
+    def extract_centerlines(
+        self, segmentation: Any, segment_id: str
+    ) -> tuple[Any, NetworkExtraction]:
         """Add one Markups curve per VMTK branch below a new parent curve, and return both."""
-        import slicer
-
         if not VesselRaySegmentationLogic.centerlines_available():
             raise RuntimeError(
                 "Automatic centerlines require the SlicerVMTK extension. "
@@ -206,16 +196,13 @@ class VesselRaySegmentationLogic(ScriptedLoadableModuleLogic):
         extraction = centerlines.extract_networks(segmentation, segment_id)
         if not extraction.curve_count:
             raise ValueError("No centerlines found. Check the cleaned segmentation.")
-        root = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "Vessel centerlines")
+        root = self.scene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "Vessel centerlines")
         centerlines.add_network_curves(extraction.network, root)
         return root, extraction
 
-    @staticmethod
-    def create_centerline() -> Any:
+    def create_centerline(self) -> Any:
         """Create an editable, empty native curve; the user supplies its geometry."""
-        import slicer
-
-        curve = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "Vessel centerline")
+        curve = self.scene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "Vessel centerline")
         curve.CreateDefaultDisplayNodes()
         curve.SetCurveTypeToLinear()
         return curve
