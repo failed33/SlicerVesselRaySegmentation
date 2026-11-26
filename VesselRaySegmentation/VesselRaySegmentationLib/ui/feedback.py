@@ -10,19 +10,6 @@ import qt
 
 from ..monai.progress import RequestPhase, RequestProgress
 
-PHASES = {
-    RequestPhase.VALIDATING: "Checking server",
-    RequestPhase.PREPARING: "Preparing input",
-    RequestPhase.CHECKING_SESSION: "Checking uploaded input",
-    RequestPhase.SESSION_READY: "Input available on the server",
-    RequestPhase.UPLOADING: "Uploading input",
-    RequestPhase.WAITING: "Waiting for response",
-    RequestPhase.RUNNING: "Processing",
-    RequestPhase.RECEIVING: "Receiving response",
-    RequestPhase.READING: "Reading response",
-}
-MIB = 2**20
-
 
 class RequestFeedback:
     """One step's status line, activity bar, elapsed time and cancellation action.
@@ -88,27 +75,21 @@ class RequestFeedback:
         if update.cancellable is not None:
             self.cancellable = update.cancellable
             self.discard_button.text = "Cancel" if update.cancellable else "Discard pending result"
+        text = update.text()
         if update.phase is RequestPhase.RUNNING and update.total:
             self.progress.setRange(0, update.total)
             self.progress.value = update.completed
             self.progress.textVisible = True
             self.progress.format = "%v / %m"
-            self.status.text = f"Processing: {update.completed} / {update.total}"
+        elif update.total_bytes:
+            self.progress.setRange(0, 100)
+            self.progress.textVisible = True
+            self.progress.format = "%p%"
+            self.progress.value = round(100 * update.completed_bytes / update.total_bytes)
+        else:
+            self.step(text)
             return
-        if not update.total_bytes:
-            self.step(PHASES[update.phase])
-            return
-        self.progress.setRange(0, 100)
-        self.progress.textVisible = True
-        self.progress.format = "%p%"
-        self.progress.value = round(100 * update.completed_bytes / update.total_bytes)
-        text = (
-            f"{PHASES[update.phase]}: {update.completed_bytes / MIB:.1f} "
-            f"of {update.total_bytes / MIB:.1f} MiB"
-        )
-        if update.bytes_per_second:
-            text += f" at {update.bytes_per_second / MIB:.1f} MiB/s"
-        self.status.text = text
+        self._status(text)
 
     def discarding(self, text: str) -> None:
         """Keep the bar running: the request still holds the controls until it settles."""

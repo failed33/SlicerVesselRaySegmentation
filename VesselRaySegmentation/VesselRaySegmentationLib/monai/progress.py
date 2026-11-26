@@ -21,6 +21,20 @@ class RequestPhase(Enum):
     READING = auto()
 
 
+PHASE_LABELS = {
+    RequestPhase.VALIDATING: "Checking server",
+    RequestPhase.PREPARING: "Preparing input",
+    RequestPhase.CHECKING_SESSION: "Checking uploaded input",
+    RequestPhase.SESSION_READY: "Input available on the server",
+    RequestPhase.UPLOADING: "Uploading input",
+    RequestPhase.WAITING: "Waiting for response",
+    RequestPhase.RUNNING: "Processing",
+    RequestPhase.RECEIVING: "Receiving response",
+    RequestPhase.READING: "Reading response",
+}
+MIB = 2**20
+
+
 @dataclass(frozen=True)
 class RequestProgress:
     phase: RequestPhase
@@ -39,6 +53,20 @@ class RequestProgress:
         if type(completed) is not int or type(total) is not int or not 0 <= completed <= total:
             raise ValueError("Invalid inference progress counts")
         return cls(RequestPhase.RUNNING, completed=completed, total=total)
+
+    def text(self) -> str:
+        """The phase as a user reads it, with its measured progress where there is one."""
+        if self.phase is RequestPhase.RUNNING and self.total:
+            return f"Processing: {self.completed} / {self.total}"
+        if not self.total_bytes:
+            return PHASE_LABELS[self.phase]
+        text = (
+            f"{PHASE_LABELS[self.phase]}: {self.completed_bytes / MIB:.1f} "
+            f"of {self.total_bytes / MIB:.1f} MiB"
+        )
+        if self.bytes_per_second:
+            text += f" at {self.bytes_per_second / MIB:.1f} MiB/s"
+        return text
 
 
 ReportProgress = Callable[[RequestProgress], None]
