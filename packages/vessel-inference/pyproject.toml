@@ -35,7 +35,8 @@ packages = [
 include = ["/src", "/README.md", "/LICENSE.txt", "/pyproject.toml"]
 
 [dependency-groups]
-test = ["vessel-inference[schemas]", "onnxruntime==1.30.0", "onnx>=1.23,<2", "pytest>=8"]
+# The tests run ModelO and ModelP end to end, which needs their SimpleITK and ONNX support.
+test = ["vessel-inference[model-o-support]", "onnxruntime==1.30.0", "pytest>=8"]
 
 [tool.uv.sources]
 vessel-rays = { workspace = true }

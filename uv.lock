@@ -3295,10 +3295,9 @@ schemas = [
 
 [package.dev-dependencies]
 test = [
-    { name = "onnx" },
     { name = "onnxruntime" },
     { name = "pytest" },
-    { name = "vessel-inference", extra = ["schemas"] },
+    { name = "vessel-inference", extra = ["model-o-support"] },
 ]
 
 [package.metadata]
@@ -3323,10 +3322,9 @@ provides-extras = ["dawn", "arg-support", "arg", "model-o-support", "model-o", "
 
 [package.metadata.requires-dev]
 test = [
-    { name = "onnx", specifier = ">=1.23,<2" },
     { name = "onnxruntime", specifier = "==1.30.0" },
     { name = "pytest", specifier = ">=8" },
-    { name = "vessel-inference", extras = ["schemas"] },
+    { name = "vessel-inference", extras = ["model-o-support"] },
 ]
 
 [[package]]
