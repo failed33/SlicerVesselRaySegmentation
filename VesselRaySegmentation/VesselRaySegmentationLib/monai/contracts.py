@@ -65,7 +65,8 @@ class ModelDescriptor:
     name: str
     title: str
     description: str
-    labels: tuple[str, ...]
+    # (value, name) of each label the server names with its value.
+    labels: tuple[tuple[int, str], ...]
     input_profile: str | None
     progress: bool = False
     cancellable: bool = False
@@ -94,7 +95,12 @@ class ModelDescriptor:
             name=name,
             title=str(values.get("title") or name),
             description=str(values.get("description") or ""),
-            labels=tuple(str(label) for label in labels),
+            # Only a mapping states which label value a name stands for.
+            labels=tuple(
+                (value, str(name))
+                for name, value in (labels.items() if isinstance(labels, dict) else ())
+                if type(value) is int
+            ),
             input_profile=profile,
             progress=config.get("progress", False),
             cancellable=config.get("cancellable", False),

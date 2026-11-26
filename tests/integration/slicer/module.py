@@ -213,6 +213,9 @@ def _workflow_cleanup(panel, volume):
     slicer.util.updateSegmentBinaryLabelmapFromArray(mask, cleaned, segment_id, volume)
     np.testing.assert_array_equal(_segment_mask(raw, volume), expected)
     assert int(_segment_mask(cleaned, volume).sum()) == 27
+    # The endpoint lists the models' labels as {"background": 0, "vessel": 1}.
+    for node in (raw, cleaned):
+        assert node.GetSegmentation().GetNthSegment(0).GetName() == "vessel", node.GetName()
     # Cleanup opened Segment Editor where the host shows modules; the user returns.
     if sys.platform == "emscripten" or slicer.util.mainWindow() is not None:
         slicer.util.selectModule("VesselRaySegmentation")
@@ -263,6 +266,7 @@ async def test_hosted_workflow(
         first = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")[-1]
         assert first not in (raw, cleaned), str(panel.feedback.status.text)
         assert int(_segment_mask(first, volume).sum()) == 3
+        assert first.GetSegmentation().GetNthSegment(0).GetName() == "vessel"
         curve.SetNthControlPointPositionWorld(1, vtk.vtkVector3d(11.0, -18.0, 4.0))
         panel.run_model_o()
         await _settled(panel)

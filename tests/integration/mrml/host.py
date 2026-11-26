@@ -85,6 +85,11 @@ def replace_segment(segmentation, segment_id: str, array: np.ndarray, volume) ->
     scene.RemoveNode(labelmap)
 
 
+def segment_names(segmentation) -> list[str]:
+    segments = segmentation.GetSegmentation()
+    return [segments.GetNthSegment(i).GetName() for i in range(segments.GetNumberOfSegments())]
+
+
 def tube_ct(scene):
     """A CT of one vessel with a side branch and a separate speck, at 0.8 mm spacing."""
     z, y, x = np.indices((40, 40, 40))
@@ -160,9 +165,11 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
     imported = segment_array(presegmentation, segment_id, volume)
     if not np.array_equal(imported, vessel):
         raise AssertionError("The imported presegmentation differs from the CT's vessel")
+    names = {"presegmentation": segment_names(presegmentation)}
 
     cleaned = logic.prepare_cleanup(presegmentation, segment_id)
     messages.append(created(cleaned))
+    names["cleaned"] = segment_names(cleaned)
     cleaned_id = cleaned.GetSegmentation().GetNthSegmentID(0)
     islands = find_islands(imported)
     starts, heights = islands.histogram(48)
@@ -191,6 +198,10 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         raise AssertionError("An unchanged CT must reuse its snapshot and image session")
     refined = await infer(model_o)
     refined_id = refined.GetSegmentation().GetNthSegmentID(0)
+    names["refined"] = segment_names(refined)
+    # The endpoint lists the models' labels as {"background": 0, "vessel": 1}.
+    if set(map(tuple, names.values())) != {("vessel",)}:
+        raise AssertionError(f"The segments do not carry the models' label names: {names}")
     refined_voxels = int(segment_array(refined, refined_id, volume).sum())
     if refined_voxels == 0:
         raise AssertionError("The refinement result is empty")
@@ -210,6 +221,7 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         "centerline_curves": extraction.curve_count,
         "centerline_polylines": len(lines),
         "refined_voxels": refined_voxels,
+        "segment_names": names,
         "loop_max_gap_during_requests_ms": round(max(request_gaps) * 1000),
         "progress": progress,
         "messages": messages,

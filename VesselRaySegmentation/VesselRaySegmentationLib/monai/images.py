@@ -194,6 +194,7 @@ class InferenceRequest:
     parameters: dict[str, Any]
     input_profile: str
     output_name: str = "Segmentation"
+    labels: tuple[tuple[int, str], ...] = ()
 
     def select_model(self, models: dict[str, ModelDescriptor]) -> ModelDescriptor:
         """Return the advertised model, refusing it when its input requirements changed."""

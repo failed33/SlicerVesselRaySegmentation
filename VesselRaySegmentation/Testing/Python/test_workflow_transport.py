@@ -315,6 +315,19 @@ def test_unadvertised_or_changed_model_fails_before_upload(label_server, models)
     assert [path for path, _headers, _body in label_server.requests] == ["/info/"]
 
 
+@pytest.mark.parametrize(
+    "labels,expected",
+    [
+        ({"background": 0, "vessel": 1}, ((0, "background"), (1, "vessel"))),
+        (["background", "vessel"], ()),  # names without the values they stand for
+        (None, ()),
+    ],
+)
+def test_model_labels_keep_the_value_each_name_stands_for(labels, expected):
+    info = {"labels": labels, "config": {"input_profile": "image"}}
+    assert contracts.ModelDescriptor.from_info("model", info).labels == expected
+
+
 @pytest.mark.parametrize("completed,total", [(2, 1), (-1, 2), (True, 2), (1, "2")])
 def test_progress_contract_rejects_invalid_counts(completed, total):
     with pytest.raises(ValueError, match="progress counts"):

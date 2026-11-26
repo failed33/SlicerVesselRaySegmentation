@@ -173,7 +173,7 @@ class VesselRaySegmentationLogic:
         snapshot = self.capture(volume)
         if model.input_profile == "image":
             return InferenceRequest(
-                snapshot, connection, model.name, {}, "image", "Presegmentation"
+                snapshot, connection, model.name, {}, "image", "Presegmentation", model.labels
             )
         _require(_missing_centerline(centerline))
         polylines = centerlines.collect_polylines(
@@ -188,6 +188,7 @@ class VesselRaySegmentationLogic:
             {"polylines_zyx": polylines},
             "polylines",
             "Refined segmentation",
+            model.labels,
         )
 
     def import_result(self, result: InferenceResult) -> Any:
@@ -219,6 +220,14 @@ class VesselRaySegmentationLogic:
                 labelmap, segmentation
             ):
                 raise ValueError("Could not import the returned segmentation")
+            # The import names a segment after the temporary labelmap; the model's labels
+            # name each label value, as MONAI Label's own module names its segments.
+            names = dict(result.request.labels)
+            segments = segmentation.GetSegmentation()
+            for index in range(segments.GetNumberOfSegments()):
+                segment = segments.GetNthSegment(index)
+                if segment.GetLabelValue() in names:
+                    segment.SetName(names[segment.GetLabelValue()])
             segmentation.SetAttribute(PROVENANCE_ATTRIBUTE, result.provenance())
             return segmentation
         except Exception:
