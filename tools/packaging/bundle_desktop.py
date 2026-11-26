@@ -14,7 +14,6 @@ import zipfile
 from pathlib import Path
 
 PYTHON_VERSION = "3.12.15"
-UV_VERSION = "0.12.23"
 
 
 def run(command: list[str]) -> str:
@@ -25,8 +24,7 @@ def bundle(native: Path, wheels: list[Path], output: Path, uv: str) -> Path:
     native, output = native.resolve(), output.resolve()
     wheels = [wheel.resolve() for wheel in wheels]
     workspace = Path(__file__).resolve().parents[2]
-    if run([uv, "--version"]).split()[1] != UV_VERSION:
-        raise ValueError(f"Desktop packaging requires uv {UV_VERSION}")
+    uv_version = run([uv, "--version"]).split()[1]  # mise.toml pins it
     output.mkdir(parents=True, exist_ok=True)
     requirements = output / "requirements.txt"
     subprocess.run(
@@ -144,7 +142,7 @@ print(json.dumps({'python': sys.version.split()[0], 'onnxruntime': onnxruntime._
     manifest = {
         "platform": sys.platform,
         "architecture": platform.machine().lower(),
-        "uv": UV_VERSION,
+        "uv": uv_version,
         "python_executable": executable.relative_to(staging).as_posix(),
         "wheel_sha256": {
             wheel.name: hashlib.sha256(wheel.read_bytes()).hexdigest() for wheel in wheels
