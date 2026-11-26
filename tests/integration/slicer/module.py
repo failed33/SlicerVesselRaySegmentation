@@ -288,7 +288,10 @@ async def test_hosted_workflow(
         assert "Scene closed" in str(feedback.status.text) and not feedback.discard_button.enabled
         await release_request(5)
         await _settled(panel)
-        _assert_idle(panel, "Result discarded")
+        # An idle step shows its missing input before its last result: the cleared scene
+        # holds no centerlines, and the discarded result is kept as the step's result.
+        _assert_idle(panel, "Select the centerlines.")
+        assert "Result discarded" in panel.feedback.result, panel.feedback.result
         assert slicer.mrmlScene.GetNumberOfNodesByClass("vtkMRMLSegmentationNode") == 0
         assert panel.logic.snapshot is None
         return {
