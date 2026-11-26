@@ -10,6 +10,24 @@ ISLANDS_EFFECT = "Vessel islands"  # Segment Editor selects effects by name
 
 
 @dataclass(frozen=True)
+class SizeScale:
+    """Island sizes on a log10 scale from one voxel to ``10 ** log_maximum`` voxels."""
+
+    log_maximum: float = 1.0
+
+    @staticmethod
+    def position(size: int) -> float:
+        return float(np.log10(max(size, 1)))
+
+    def fraction(self, size: int) -> float:
+        """The size's share of the scale, at most 1."""
+        return min(self.position(size) / self.log_maximum, 1.0)
+
+    def size(self, fraction: float) -> int:
+        return round(10 ** (fraction * self.log_maximum))
+
+
+@dataclass(frozen=True)
 class Islands:
     """26-connected islands inside the mask's bounding box; label 0 is background."""
 
@@ -22,6 +40,28 @@ class Islands:
         retained = self.sizes >= minimum_size
         retained[0] = False
         return retained[self.labels]
+
+    @property
+    def largest(self) -> int:
+        """Voxels of the largest island, 1 when there is none."""
+        return int(self.sizes[1:].max(initial=1))
+
+    @property
+    def scale(self) -> SizeScale:
+        """The scale up to the largest island, and at least up to two voxels."""
+        return SizeScale(float(np.log10(max(self.largest, 2))))
+
+    def histogram(self, bins: int) -> tuple[np.ndarray, np.ndarray]:
+        """Bin starts on the size scale and log10(1 + voxels in the bin).
+
+        Bins count voxels rather than islands, and the logarithm keeps a single-voxel
+        speck visible next to the main vessel tree.
+        """
+        sizes = self.sizes[1:]
+        voxels, edges = np.histogram(
+            np.log10(sizes), bins=bins, range=(0, self.scale.log_maximum), weights=sizes
+        )
+        return edges[:-1], np.log10(1 + voxels)
 
 
 def find_islands(mask: np.ndarray) -> Islands:

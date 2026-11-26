@@ -170,6 +170,10 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         islands = find_islands(result.mask > 0)
         self.assertEqual(sorted(islands.sizes[1:]), [1, 27])
         self.assertEqual(int(islands.keep(2).sum()), 27)
+        self.assertEqual(islands.scale.size(islands.scale.fraction(27)), 27)
+        _starts, heights = islands.histogram(48)
+        self.assertAlmostEqual(float(heights.max()), np.log10(28))
+        self.assertAlmostEqual(float(heights[0]), np.log10(2), msg="the speck stays visible")
         corner = np.zeros((3, 3, 3), bool)
         corner[0, 0, 0] = corner[1, 1, 1] = True
         self.assertEqual(len(find_islands(corner).sizes), 2, "corner contacts form one island")

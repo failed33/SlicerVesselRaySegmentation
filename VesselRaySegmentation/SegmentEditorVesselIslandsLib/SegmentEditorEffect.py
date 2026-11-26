@@ -9,7 +9,12 @@ import qt
 import slicer
 import vtk
 from SegmentEditorEffects import AbstractScriptedSegmentEditorEffect
-from VesselRaySegmentationLib.vessels.islands import ISLANDS_EFFECT, Islands, find_islands
+from VesselRaySegmentationLib.vessels.islands import (
+    ISLANDS_EFFECT,
+    Islands,
+    SizeScale,
+    find_islands,
+)
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
 SLIDER_STEPS = 1000
@@ -43,16 +48,15 @@ class _SelectedSegment:
 class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
     """Islands' "Remove small islands" with Threshold's histogram, preview and Apply.
 
-    The histogram spans log10(island voxels); bar heights are log10(1 + voxels in the bin),
-    so a single-voxel speck stays visible next to the main vessel tree. The preview is
-    written into the segment itself and restored unless applied.
+    The histogram and the slider span log10(island voxels) (``Islands.histogram``). The
+    preview is written into the segment itself and restored unless applied.
     """
 
     def __init__(self, scriptedEffect):
         scriptedEffect.name = ISLANDS_EFFECT
         AbstractScriptedSegmentEditorEffect.__init__(self, scriptedEffect)
         self.segment: _SelectedSegment | None = None  # None until a selected segment is read
-        self.logMaximum = 1.0
+        self.scale = SizeScale()
 
     def clone(self):
         import qSlicerSegmentationsEditorEffectsPythonQt as effects
@@ -140,7 +144,7 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
         self.scriptedEffect.setParameter("MinimumSize", self.minimumSizeSpinBox.value)
 
     def onSliderChanged(self, position):
-        self.minimumSizeSpinBox.value = round(10 ** (position / SLIDER_STEPS * self.logMaximum))
+        self.minimumSizeSpinBox.value = self.scale.size(position / SLIDER_STEPS)
 
     def onMinimumSizeChanged(self, minimumSize):
         segment = self._readSelectedSegment()
@@ -222,29 +226,23 @@ class SegmentEditorEffect(AbstractScriptedSegmentEditorEffect):
         return self.segment
 
     def _drawHistogram(self, islands):
-        sizes = islands.sizes[1:]
-        largest = int(sizes.max(initial=1))
-        self.logMaximum = float(np.log10(max(largest, 2)))
+        self.scale = islands.scale
         wasBlocked = self.minimumSizeSpinBox.blockSignals(True)
-        self.minimumSizeSpinBox.maximum = largest
+        self.minimumSizeSpinBox.maximum = islands.largest
         self.minimumSizeSpinBox.blockSignals(wasBlocked)
-        voxels, edges = np.histogram(
-            np.log10(sizes), bins=HISTOGRAM_BINS, range=(0, self.logMaximum), weights=sizes
-        )
         self.histogramFunction.RemoveAllPoints()
-        for start, count in zip(edges[:-1], voxels):
-            self.histogramFunction.AddPoint(start, np.log10(1 + count))
-        self.histogramFunction.AdjustRange((0, self.logMaximum))
+        for start, height in zip(*islands.histogram(HISTOGRAM_BINS)):
+            self.histogramFunction.AddPoint(start, height)
+        self.histogramFunction.AdjustRange((0, self.scale.log_maximum))
 
     def _drawCutoff(self, minimumSize):
-        position = np.log10(max(minimumSize, 1))
-        epsilon = 1e-5 * self.logMaximum
+        position = self.scale.position(minimumSize)
+        epsilon = 1e-5 * self.scale.log_maximum
         self.cutoffFunction.RemoveAllPoints()
         self.cutoffFunction.AddPoint(position - epsilon, 0.0)
         self.cutoffFunction.AddPoint(position, 1.0)
         self.cutoffFunction.AddPoint(position + epsilon, 0.0)
-        self.cutoffFunction.AdjustRange((0, self.logMaximum))
+        self.cutoffFunction.AdjustRange((0, self.scale.log_maximum))
 
     def _sliderPosition(self, minimumSize):
-        fraction = np.log10(max(minimumSize, 1)) / self.logMaximum
-        return int(round(min(fraction, 1.0) * SLIDER_STEPS))
+        return int(round(self.scale.fraction(minimumSize) * SLIDER_STEPS))
