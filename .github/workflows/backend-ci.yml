@@ -102,6 +102,42 @@ jobs:
       PYTHON_VERSION: ${{ matrix.python }}
       NUMPY_VERSION: ${{ matrix.numpy }}
       SCIPY_VERSION: ${{ matrix.scipy }}
+  mrml:
+    name: Workflow library on slicer-core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install pinned tools
+        uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
+        with:
+          version: 2026.11.4
+          install_args: uv
+      - name: Restore dependency caches
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: build/cache/uv
+          key: acceptance-mrml-ubuntu2404-${{ hashFiles('uv.lock') }}-${{ github.sha }}
+          restore-keys: acceptance-mrml-ubuntu2404-${{ hashFiles('uv.lock') }}-
+      - name: Run shared acceptance commands
+        run: bash tools/ci/mrml.sh
+      - name: Prune downloaded wheels before saving cache
+        if: always()
+        run: uv cache prune --ci
+      - name: Keep workflow library acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: mrml
+          retention-days: 7
+          path: |
+            build/mrml/report.json
+            build/mrml/endpoint/server.log
+    env:
+      UV_CACHE_DIR: ${{ github.workspace }}/build/cache/uv
   packages:
     name: Python wheels and MONAI containers
     runs-on: ubuntu-24.04

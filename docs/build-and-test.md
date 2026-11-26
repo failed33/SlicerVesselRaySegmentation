@@ -53,8 +53,14 @@ the platform packages when the extension is submitted. The retired VPT C++ appli
 - Automatic VMTK extraction is checked when VMTK is installed, including endpoint
   coverage. Where SlicerVMTK's ExtractCenterline is installed too, each surface's
   network must equal the one its logic computes. Otherwise the test verifies an
-  explicit unavailable state; manual/imported editable Markups remain supported. SlicerWeb currently
-  does not bundle VMTK.
+  explicit unavailable state; manual/imported editable Markups remain supported.
+  SlicerWeb currently does not bundle VMTK.
+- The workflow library also runs in a host with only the `slicer-core`, `vtk` and
+  `vmtk` wheels: no Qt, no CTK, no SimpleITK and no Slicer module system. In a bare
+  MRML scene it imports ARG from the native endpoint, copies and filters the
+  segment, extracts VMTK centerlines and submits them to ModelO, with requests
+  scheduled on an asyncio loop. Import Linter keeps its logic, transport, task and
+  vessel modules free of Qt, CTK and the module's user interface.
 - Local infrastructure tests use real temporary Git repositories to check
   publication rules, and CMake/CPack to check archive contents and source bytes.
 
@@ -294,6 +300,12 @@ Run them with the installed Label test environment to include real HTTP tests:
 uv sync --frozen --all-packages --all-extras
 VRS_TEST_ENDPOINT_PYTHON="$PWD/.venv/bin/python" \
   .venv/bin/python -m pytest -q VesselRaySegmentation/Testing/Python
+```
+
+The library acceptance without Qt runs the same endpoint:
+
+```sh
+bash tools/ci/mrml.sh
 ```
 
 Set the same `VRS_TEST_ENDPOINT_PYTHON` for the desktop command above. For browser

@@ -131,6 +131,7 @@ publish:github:
     - {job: test:service-and-application, artifacts: false}
     - {job: acceptance:shaders, artifacts: false}
     - {job: acceptance:shared-python, artifacts: false}
+    - {job: acceptance:mrml, artifacts: false}
     - {job: acceptance:packages, artifacts: false}
     - {job: acceptance:native, artifacts: false}
     - {job: acceptance:wasm, artifacts: false}

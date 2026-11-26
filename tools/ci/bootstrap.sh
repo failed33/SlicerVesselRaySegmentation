@@ -17,6 +17,8 @@ case "$1" in
       libxcomposite1 libxcursor1 libxdamage1 libxfixes3 libxtst6 ;;
   packages)
     apt-get install -y --no-install-recommends docker.io docker-buildx libgomp1 ;;
+  mrml)
+    apt-get install -y --no-install-recommends libgomp1 ;;
   shared-python|shaders) ;;
   *) echo "Unknown acceptance environment: $1" >&2; exit 2 ;;
 esac

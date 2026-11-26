@@ -121,6 +121,14 @@ and offers to install missing dependencies. SlicerWeb uses browser Fetch and
 FormData and does not load HTTPX. Both transports retain native Label image
 sessions and reject redirects.
 
+`VesselRaySegmentationLib` also runs without Qt and without Slicer's module system,
+for example with the `slicer-core` wheel. Install it from a commit with
+`pip install "vessel-ray-segmentation @ git+https://github.com/failed33/SlicerVesselRaySegmentation@<commit>#subdirectory=VesselRaySegmentation"`.
+The host passes its MRML scene to `VesselRaySegmentationLogic`, sets up Slicer's
+Segmentations logic for that scene, and passes `TaskController` the function that
+runs a blocking request off its event loop. `tests/integration/mrml/host.py` is a
+complete host.
+
 The workflow acknowledges request preparation, image upload, session creation or
 reuse, waiting for inference, and result import. Desktop uploads show encoded
 request bytes and their average rate; the session response confirms receipt.

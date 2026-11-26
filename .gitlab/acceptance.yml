@@ -82,6 +82,19 @@ acceptance:shared-python:
     expire_in: 1 week
     paths: [build/shared-python/report.json]
 
+acceptance:mrml:
+  extends: .acceptance
+  timeout: 30 minutes
+  variables:
+    ACCEPTANCE_ENV: mrml
+    MISE_TOOLS: uv
+  script:
+    - bash tools/ci/mrml.sh
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths: [build/mrml/report.json, build/mrml/endpoint/server.log]
+
 acceptance:packages:
   extends: .acceptance-build
   variables:
