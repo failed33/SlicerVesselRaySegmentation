@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import itertools
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 import numpy as np
@@ -306,15 +308,80 @@ def _surface_components(surface: Any) -> Iterator[Any]:
         yield component.GetOutput()
 
 
-def _extract_component(logic: Any, surface: Any) -> tuple[Any, ComponentNetwork]:
+@cache
+def network_extraction() -> Any:
+    """VMTK's network extraction filter class, or None where VMTK is not installed.
+
+    SlicerVMTK provides VMTK's Python modules at the top level, the ``vmtk`` wheel in its
+    package.
+    """
+    for name in ("vtkvmtkMiscPython", "vmtk.vtkvmtkMiscPython"):
+        try:
+            return importlib.import_module(name).vtkvmtkPolyDataNetworkExtraction
+        except ImportError:
+            pass
+    return None
+
+
+def surface_network(surface: Any) -> Any:
+    """VMTK's approximate network of one closed surface, computed as SlicerVMTK does.
+
+    These are the calls of ``ExtractCenterlineLogic.preprocess`` without decimation or
+    subdivision, followed by ``extractNetwork`` without end points, in
+    ``ExtractCenterline/ExtractCenterline.py`` of SlicerExtension-VMTK 6623382: clean,
+    triangulate and orient the surface, clean and triangulate it again, open it at the
+    point closest to its lower bounds corner and extract the network.
+    """
     import vtk
 
-    prepared = logic.preprocess(surface, surface.GetNumberOfPoints(), 4.0, False)
+    cleaner = vtk.vtkCleanPolyData()
+    cleaner.SetInputData(surface)
+    triangles = vtk.vtkTriangleFilter()
+    triangles.SetInputConnection(cleaner.GetOutputPort())
+    triangles.PassLinesOff()
+    triangles.PassVertsOff()
+    normals = vtk.vtkPolyDataNormals()
+    normals.SetInputConnection(triangles.GetOutputPort())
+    normals.AutoOrientNormalsOn()
+    normals.ConsistencyOn()
+    normals.SplittingOff()
+    again = vtk.vtkCleanPolyData()
+    again.SetInputConnection(normals.GetOutputPort())
+    triangulated = vtk.vtkTriangleFilter()
+    triangulated.SetInputConnection(again.GetOutputPort())
+    triangulated.Update()
+    prepared = triangulated.GetOutput()
+    bounds = prepared.GetBounds()
+    locator = vtk.vtkPointLocator()
+    locator.SetDataSet(prepared)
+    locator.BuildLocator()
+    hole = locator.FindClosestPoint(bounds[0], bounds[2], bounds[4])
+    if hole < 0:
+        raise ValueError("The surface is empty")
+    prepared.BuildLinks()
+    cells = vtk.vtkIdList()
+    prepared.GetPointCells(hole, cells)
+    if cells.GetNumberOfIds():
+        prepared.DeleteCell(cells.GetId(0))
+        prepared.RemoveDeletedCells()
+    extraction = network_extraction()()
+    extraction.SetInputData(prepared)
+    extraction.SetAdvancementRatio(1.05)
+    extraction.SetRadiusArrayName("Radius")
+    extraction.SetTopologyArrayName("Topology")
+    extraction.SetMarksArrayName("Marks")
+    extraction.Update()
+    return extraction.GetOutput()
+
+
+def _extract_component(surface: Any) -> tuple[Any, ComponentNetwork]:
+    import vtk
+
     try:
-        network = logic.extractNetwork(prepared, None)
+        branches = surface_network(surface)
     except ValueError as error:
         return vtk.vtkPolyData(), ComponentNetwork(0, str(error))
-    return network, ComponentNetwork(len(_branch_cells(network)), None)
+    return branches, ComponentNetwork(len(_branch_cells(branches)), None)
 
 
 def extract_networks(segmentation: Any, segment_id: str) -> NetworkExtraction:
@@ -327,17 +394,15 @@ def extract_networks(segmentation: Any, segment_id: str) -> NetworkExtraction:
     Input is a prepared segmentation with its parent transform hardened.
     """
     import vtk
-    from ExtractCenterline import ExtractCenterlineLogic
 
-    logic = ExtractCenterlineLogic()
     append = vtk.vtkAppendPolyData()
     components = []
     for surface in _surface_components(_bridged_surface(segmentation, segment_id)):
-        network, component = _extract_component(logic, surface)
+        branches, component = _extract_component(surface)
         components.append(component)
         if component.branches:
-            append.AddInputData(network)
+            append.AddInputData(branches)
     append.Update()
-    network = vtk.vtkPolyData()
-    network.DeepCopy(append.GetOutput())
-    return NetworkExtraction(network, tuple(components))
+    output = vtk.vtkPolyData()
+    output.DeepCopy(append.GetOutput())
+    return NetworkExtraction(output, tuple(components))

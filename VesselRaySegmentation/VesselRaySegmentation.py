@@ -313,7 +313,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
             self.assertIn("SlicerVMTK", panel.extract_button.toolTip)
 
     def test_missing_vmtk_is_explicit(self) -> None:
-        if slicer.app.moduleManager().module("ExtractCenterline") is None:
+        if not VesselRaySegmentationLogic.centerlines_available():
             with self.assertRaisesRegex(RuntimeError, "SlicerVMTK"):
                 VesselRaySegmentationLogic(slicer.mrmlScene).extract_centerlines(None, "")
 

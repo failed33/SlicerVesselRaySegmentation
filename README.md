@@ -101,7 +101,9 @@ are 26-connected, matching centerline extraction. SlicerWeb cannot load scripted
 effects and opens its native Islands effect instead. The original ARG prediction
 is retained. The panel names steps by role (presegmentation, refinement), not by model.
 
-Automatic network extraction requires SlicerVMTK's ExtractCenterline module.
+Automatic network extraction requires VMTK, which SlicerVMTK provides. The module
+makes the same VTK and VMTK calls as SlicerVMTK's ExtractCenterline, so every host
+with VMTK's Python modules extracts the same network.
 Before meshing, vessels that touch only at a voxel edge or corner are bridged so
 each 26-connected vessel yields one network; the segmentation is not modified.
 Review and edit the resulting native Markups curves before ModelO. Curves can

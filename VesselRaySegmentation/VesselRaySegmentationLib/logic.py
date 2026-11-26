@@ -178,9 +178,7 @@ class VesselRaySegmentationLogic:
 
     @staticmethod
     def centerlines_available() -> bool:
-        import slicer
-
-        return hasattr(slicer.modules, "extractcenterline")
+        return centerlines.network_extraction() is not None
 
     def extract_centerlines(
         self, segmentation: Any, segment_id: str
@@ -188,7 +186,7 @@ class VesselRaySegmentationLogic:
         """Add one Markups curve per VMTK branch below a new parent curve, and return both."""
         if not VesselRaySegmentationLogic.centerlines_available():
             raise RuntimeError(
-                "Automatic centerlines require the SlicerVMTK extension. "
+                "Automatic centerlines require VMTK, which the SlicerVMTK extension provides. "
                 "Install it, or create and edit Markups curves manually."
             )
         _require(missing_centerline_source(segmentation, segment_id))

@@ -50,9 +50,10 @@ the platform packages when the extension is submitted. The retired VPT C++ appli
   The synthetic tasks run through the production process executor and native
   inference route. A server-side barrier holds completion while the test checks
   request activity and locked controls. Playwright also checks that feedback in the DOM.
-- Automatic VMTK extraction is checked when ExtractCenterline is installed,
-  including endpoint coverage. Otherwise the test verifies an explicit unavailable
-  state; manual/imported editable Markups remain supported. SlicerWeb currently
+- Automatic VMTK extraction is checked when VMTK is installed, including endpoint
+  coverage. Where SlicerVMTK's ExtractCenterline is installed too, each surface's
+  network must equal the one its logic computes. Otherwise the test verifies an
+  explicit unavailable state; manual/imported editable Markups remain supported. SlicerWeb currently
   does not bundle VMTK.
 - Local infrastructure tests use real temporary Git repositories to check
   publication rules, and CMake/CPack to check archive contents and source bytes.

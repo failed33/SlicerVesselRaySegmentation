@@ -29,57 +29,95 @@ def test_installed_module(package_root: str) -> dict[str, object]:
         "tests_run": result.testsRun,
         "module_path": str(loaded),
         "slicer_version": str(slicer.app.applicationVersion),
-        "automatic_centerlines": test_automatic_centerlines(),
+        "automatic_centerlines": test_automatic_centerlines(slicer.mrmlScene),
     }
 
 
-def test_automatic_centerlines() -> dict:
-    """Require actual tube coverage when the host has SlicerVMTK installed."""
+def test_automatic_centerlines(scene) -> dict:
+    """Require tube and branch coverage where VMTK is installed.
+
+    Where SlicerVMTK's ExtractCenterline logic is installed too, every surface's network
+    must equal the one that logic computes.
+    """
     import numpy as np
     from VesselRaySegmentationLib import VesselRaySegmentationLogic
     from VesselRaySegmentationLib.monai.contracts import ConnectionSettings
     from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult
-    from VesselRaySegmentationLib.vessels.centerlines import collect_polylines
+    from VesselRaySegmentationLib.vessels.centerlines import _markup_nodes, collect_polylines
 
-    if slicer.app.moduleManager().module("ExtractCenterline") is None:
+    logic = VesselRaySegmentationLogic(scene)
+    if not logic.centerlines_available():
         return {
             "status": "unavailable",
-            "dependency": "SlicerVMTK",
+            "dependency": "VMTK (SlicerVMTK)",
             "alternative": "native editable Markups curves",
         }
     z, y, x = np.indices((48, 48, 48))
-    mask = (((x - 24) ** 2 + (y - 24) ** 2 <= 9) & (z >= 8) & (z <= 40)).astype(np.uint8)
-    volume = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "Tube fixture")
+    tube = ((x - 24) ** 2 + (y - 24) ** 2 <= 9) & (z >= 8) & (z <= 40)
+    branch = ((z - 24) ** 2 + (y - 24) ** 2 <= 4) & (x >= 24) & (x <= 40)
+    mask = (tube | branch).astype(np.uint8)
+    volume = scene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "Tube fixture")
     slicer.util.updateVolumeFromArray(volume, mask)
-    logic = VesselRaySegmentationLogic(slicer.mrmlScene)
     snapshot = logic.capture(volume)
     request = InferenceRequest(snapshot, ConnectionSettings(), "fixture", {}, "image")
     segmentation = logic.import_result(InferenceResult(mask, request, {}))
     segment_id = segmentation.GetSegmentation().GetNthSegmentID(0)
     curve, extraction = logic.extract_centerlines(segmentation, segment_id)
-    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
-    lines = collect_polylines(slicer.mrmlScene, hierarchy.GetItemByDataNode(curve), np.eye(4))
-    from VesselRaySegmentationLib.vessels.centerlines import _markup_nodes
-
-    for branch in _markup_nodes(slicer.mrmlScene, hierarchy.GetItemByDataNode(curve)):
+    hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
+    lines = collect_polylines(scene, hierarchy.GetItemByDataNode(curve), np.eye(4))
+    for branch_curve in _markup_nodes(scene, hierarchy.GetItemByDataNode(curve)):
         branch_lines = collect_polylines(
-            slicer.mrmlScene, hierarchy.GetItemByDataNode(branch), np.eye(4)
+            scene, hierarchy.GetItemByDataNode(branch_curve), np.eye(4)
         )
         if branch_lines != lines:
             raise AssertionError("Selecting a branch must submit the complete centerline group")
     coverage = float(np.ptp(np.concatenate([np.asarray(line)[:, 0] for line in lines])))
-    if coverage < 25 or extraction.failed_components:
+    if coverage < 25 or extraction.curve_count < 2 or extraction.failed_components:
         raise AssertionError(
-            f"VMTK did not cover the straight tube: {coverage} mm, {extraction.components}"
+            f"VMTK did not cover the tube and its branch: {coverage} mm, {extraction.components}"
         )
+    parity = _slicervmtk_parity(segmentation, segment_id)
     hierarchy.RemoveItem(hierarchy.GetItemByDataNode(curve))
-    slicer.mrmlScene.RemoveNode(segmentation)
+    scene.RemoveNode(segmentation)
     return {
         "status": "passed",
         "coverage_mm": coverage,
         "curve_count": extraction.curve_count,
         "method": "VMTK approximate network",
+        "slicervmtk_parity": parity,
     }
+
+
+def _slicervmtk_parity(segmentation, segment_id: str) -> str:
+    """Compare each surface's network with SlicerVMTK's ExtractCenterlineLogic, if installed."""
+    try:
+        from ExtractCenterline import ExtractCenterlineLogic
+    except ImportError:
+        return "not checked: SlicerVMTK's ExtractCenterline is not installed"
+    import numpy as np
+    from VesselRaySegmentationLib.vessels import centerlines
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    def arrays(network):
+        lines = network.GetLines()
+        return (
+            vtk_to_numpy(network.GetPoints().GetData()),
+            vtk_to_numpy(lines.GetOffsetsArray()),
+            vtk_to_numpy(lines.GetConnectivityArray()),
+            vtk_to_numpy(network.GetPointData().GetArray("Radius")),
+        )
+
+    reference = ExtractCenterlineLogic()
+    surfaces = list(
+        centerlines._surface_components(centerlines._bridged_surface(segmentation, segment_id))
+    )
+    for surface in surfaces:
+        prepared = reference.preprocess(surface, surface.GetNumberOfPoints(), 4.0, False)
+        expected = arrays(reference.extractNetwork(prepared, None))
+        actual = arrays(centerlines.surface_network(surface))
+        if not all(np.array_equal(a, b) for a, b in zip(actual, expected, strict=True)):
+            raise AssertionError("The network differs from SlicerVMTK's ExtractCenterlineLogic")
+    return f"identical to SlicerVMTK's ExtractCenterlineLogic on {len(surfaces)} surfaces"
 
 
 def _panel():
