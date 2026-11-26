@@ -2,7 +2,8 @@
 
 The host supplies an MRML scene with the Segmentations logic and an asyncio loop. Presegmentation,
 cleanup copy, islands, VMTK centerlines and refinement run in that scene, and the HTTPX
-transport reaches the real MONAI Label test endpoint through the library's controller.
+transport reaches the real MONAI Label test endpoint through the library's controller. The host
+shows each step's missing input, progress and result with the library's texts.
 ``VRS_TEST_ENDPOINT_PYTHON`` names the interpreter with the endpoint's dependencies.
 """
 
@@ -14,6 +15,7 @@ import importlib.metadata
 import importlib.util
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +23,16 @@ import slicer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "slicer"))
 from endpoint import start_endpoint  # noqa: E402
-from VesselRaySegmentationLib.logic import VesselRaySegmentationLogic  # noqa: E402
+from VesselRaySegmentationLib.logic import (  # noqa: E402
+    VesselRaySegmentationLogic,
+    centerlines_extracted,
+    created,
+    inference_finished,
+    missing_centerline_extraction,
+    missing_presegmentation,
+    missing_refinement,
+    models_found,
+)
 from VesselRaySegmentationLib.monai.contracts import ConnectionSettings  # noqa: E402
 from VesselRaySegmentationLib.tasks import TaskController  # noqa: E402
 from VesselRaySegmentationLib.vessels.centerlines import collect_polylines  # noqa: E402
@@ -100,6 +111,12 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
             last = now
 
     request_gaps: list[float] = []
+    progress: list[str] = []
+    messages: list[str] = []
+
+    def show(update) -> None:
+        if not progress or progress[-1] != update.text():
+            progress.append(update.text())
 
     async def settle(start):
         """Await a controller request; MRML and VMTK steps run on the loop between them."""
@@ -111,6 +128,16 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         finally:
             request_gaps.extend(gaps[first:])
 
+    async def infer(request):
+        """Run a request and import its result, as the panel does."""
+        started = loop.time()
+        result = await settle(lambda done, failed: tasks.infer(request, done, failed, show))
+        segmentation = logic.import_result(result)
+        messages.append(
+            inference_finished(timedelta(seconds=round(loop.time() - started)), segmentation)
+        )
+        return segmentation
+
     beat = loop.create_task(heartbeat())
     scene = slicer.vtkMRMLScene()
     # As in every Slicer host, the Segmentations logic registers the representation
@@ -120,16 +147,22 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
     volume, vessel = tube_ct(scene)
     logic = VesselRaySegmentationLogic(scene)
     tasks = TaskController(run_on_loop)
+    if not missing_presegmentation([], volume):
+        raise AssertionError("Presegmentation must wait for the server's models")
     models = await settle(lambda done, failed: tasks.discover(connection, done, failed))
+    arg_models, model_o_models = logic.select_models(models)
+    messages.append(models_found(arg_models, model_o_models))
+    if missing := missing_presegmentation(arg_models, volume):
+        raise AssertionError(f"Presegmentation still needs: {missing}")
     arg = logic.request(volume, models["arg-fixture"], connection, None)
-    result = await settle(lambda done, failed: tasks.infer(arg, done, failed))
-    presegmentation = logic.import_result(result)
+    presegmentation = await infer(arg)
     segment_id = presegmentation.GetSegmentation().GetNthSegmentID(0)
     imported = segment_array(presegmentation, segment_id, volume)
     if not np.array_equal(imported, vessel):
         raise AssertionError("The imported presegmentation differs from the CT's vessel")
 
     cleaned = logic.prepare_cleanup(presegmentation, segment_id)
+    messages.append(created(cleaned))
     cleaned_id = cleaned.GetSegmentation().GetNthSegmentID(0)
     islands = find_islands(imported)
     starts, heights = islands.histogram(48)
@@ -142,24 +175,29 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
     if not np.array_equal(segment_array(cleaned, cleaned_id, volume), box):
         raise AssertionError("The cleanup edit did not reach the cleaned segmentation")
 
-    if not logic.centerlines_available():
-        raise AssertionError("VMTK's network extraction did not import from the vmtk wheel")
+    if missing := missing_centerline_extraction(cleaned, cleaned_id):
+        raise AssertionError(f"Centerline extraction still needs: {missing}")
     curve, extraction = logic.extract_centerlines(cleaned, cleaned_id)
+    messages.append(centerlines_extracted(extraction))
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
     lines = collect_polylines(scene, hierarchy.GetItemByDataNode(curve), np.eye(4))
     if extraction.curve_count < 2 or extraction.failed_components:
         raise AssertionError(f"VMTK did not cover the vessel and its branch: {extraction}")
 
+    if missing := missing_refinement(model_o_models, curve, volume):
+        raise AssertionError(f"Refinement still needs: {missing}")
     model_o = logic.request(volume, models["model-o-fixture"], connection, curve)
     if model_o.snapshot is not arg.snapshot:
         raise AssertionError("An unchanged CT must reuse its snapshot and image session")
-    refined = logic.import_result(
-        await settle(lambda done, failed: tasks.infer(model_o, done, failed))
-    )
+    refined = await infer(model_o)
     refined_id = refined.GetSegmentation().GetNthSegmentID(0)
     refined_voxels = int(segment_array(refined, refined_id, volume).sum())
     if refined_voxels == 0:
         raise AssertionError("The refinement result is empty")
+    if not any(text.startswith("Processing: ") for text in progress):
+        raise AssertionError(
+            f"The refinement's measured progress did not reach the host: {progress}"
+        )
     tasks.dispose()
     await asyncio.sleep(0.5)  # the session's deletion runs through run_on_loop
     beat.cancel()
@@ -173,6 +211,8 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         "centerline_polylines": len(lines),
         "refined_voxels": refined_voxels,
         "loop_max_gap_during_requests_ms": round(max(request_gaps) * 1000),
+        "progress": progress,
+        "messages": messages,
     }
 
 
