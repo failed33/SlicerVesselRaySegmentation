@@ -16,9 +16,27 @@ from typing import Any
 
 import qt
 
-from .logic import missing_centerline_source, missing_segment, missing_volume
+from .logic import (
+    GENERATING_CENTERLINES,
+    IMPORTING_RESULT,
+    centerlines_extracted,
+    created,
+    inference_finished,
+    missing_centerline_extraction,
+    missing_connection,
+    missing_presegmentation,
+    missing_refinement,
+    missing_segment,
+    models_found,
+)
 from .monai.contracts import ConnectionSettings
-from .tasks import TaskController
+from .monai.progress import PHASE_LABELS, RequestPhase
+from .tasks import (
+    CANCELLED_BEFORE_SUBMISSION,
+    DISCARDED_BEFORE_IMPORT,
+    SCENE_CLOSED,
+    TaskController,
+)
 from .ui.background import run_in_background
 from .ui.feedback import RequestFeedback
 from .vessels.islands import ISLANDS_EFFECT
@@ -39,10 +57,6 @@ class Step:
     action: str
     missing: Callable[[], str]
     run: Callable[[], None]
-
-
-def _count(number: int, singular: str, plural: str) -> str:
-    return f"{number} {singular if number == 1 else plural}"
 
 
 def _mask_token_input(widget) -> tuple[Any, Any]:
@@ -124,14 +138,16 @@ class WorkflowPanel:
                 self.refresh_button,
                 self._feedback_in(ui.setupFeedback),
                 "Load the models available on the server.",
-                self._connection_missing,
+                lambda: missing_connection(
+                    str(self.endpoint.text), float(self.timeout.value), str(self.token.text)
+                ),
                 self.refresh,
             ),
             Step(
                 self.arg_button,
                 self._feedback_in(ui.presegmentationFeedback),
                 "Segment the vessels in the CT volume.",
-                self._presegmentation_missing,
+                lambda: missing_presegmentation(self.arg_models, self.volume.currentNode()),
                 self.run_arg,
             ),
             Step(
@@ -149,14 +165,18 @@ class WorkflowPanel:
                 self.extract_button,
                 self._feedback_in(ui.centerlinesFeedback),
                 "Trace centerlines through every vessel.",
-                self._centerlines_missing,
+                lambda: missing_centerline_extraction(
+                    self.cleaned_segment.currentNode(), self.cleaned_segment.currentSegmentID()
+                ),
                 self.extract,
             ),
             Step(
                 self.model_o_button,
                 self._feedback_in(ui.refinementFeedback),
                 "Refine the vessel segmentation along the centerlines.",
-                self._refinement_missing,
+                lambda: missing_refinement(
+                    self.model_o_models, self.centerline.currentNode(), self.volume.currentNode()
+                ),
                 self.run_model_o,
             ),
         ]
@@ -213,37 +233,9 @@ class WorkflowPanel:
         self.tasks.release_session()
         self.logic.cleanup()
         if self.pending:
-            self.feedback.discarding("Scene closed. The pending result will be discarded.")
+            self.feedback.discarding(SCENE_CLOSED)
 
     # --- validation
-
-    def _connection_missing(self) -> str:
-        if not str(self.endpoint.text).strip():
-            return "Enter the server URL."
-        try:
-            self.connection()
-        except ValueError as error:
-            return str(error)
-        return ""
-
-    def _presegmentation_missing(self) -> str:
-        if not self.arg_models:
-            return "Refresh models to choose a presegmentation model."
-        return missing_volume(self.volume.currentNode())
-
-    def _centerlines_missing(self) -> str:
-        if not self.logic.centerlines_available():
-            return "Install the SlicerVMTK extension to generate centerlines."
-        return missing_centerline_source(
-            self.cleaned_segment.currentNode(), self.cleaned_segment.currentSegmentID()
-        )
-
-    def _refinement_missing(self) -> str:
-        if not self.model_o_models:
-            return "Refresh models to choose a refinement model."
-        if self.centerline.currentNode() is None:
-            return "Select the centerlines."
-        return missing_volume(self.volume.currentNode())
 
     def _validate(self, *_args) -> None:
         """Enable each action only when its inputs are valid, and say what is missing."""
@@ -295,7 +287,9 @@ class WorkflowPanel:
             return
         try:
             connection = self.connection()
-            self._begin("Checking server", self.refresh_button, "Refreshing models...")
+            self._begin(
+                PHASE_LABELS[RequestPhase.VALIDATING], self.refresh_button, "Refreshing models..."
+            )
             if sys.platform != "emscripten":
                 from slicer.packaging import load_pyproject_dependencies, pip_ensure
 
@@ -317,17 +311,14 @@ class WorkflowPanel:
             for model in available:
                 combo.addItem(model.title)
                 combo.setItemData(combo.count - 1, model.name, qt.Qt.ToolTipRole)
-        self._end(
-            f"Connected. {_count(len(self.arg_models), 'presegmentation model', 'presegmentation models')} and "
-            f"{_count(len(self.model_o_models), 'refinement model', 'refinement models')}."
-        )
+        self._end(models_found(self.arg_models, self.model_o_models))
         qt.QSettings().setValue(ENDPOINT_SETTING, str(self.endpoint.text).strip())
 
     def _run(self, models, combo, button, running: str) -> None:
         if self.pending or self.tasks.disposed:
             return
         self.tasks.prepare_inference()
-        self._begin("Preparing input", button, running)
+        self._begin(PHASE_LABELS[RequestPhase.PREPARING], button, running)
         qt.QTimer.singleShot(ACKNOWLEDGE_DELAY_MS, lambda: self._submit(models, combo))
 
     def _submit(self, models, combo) -> None:
@@ -335,7 +326,7 @@ class WorkflowPanel:
             return
         try:
             if self.tasks.cancelled:
-                self._end("Cancelled before submission.")
+                self._end(CANCELLED_BEFORE_SUBMISSION)
                 return
             if combo.currentIndex < 0 or combo.currentIndex >= len(models):
                 raise ValueError("Refresh models and select one.")
@@ -361,7 +352,7 @@ class WorkflowPanel:
         )
 
     def _inference_ready(self, result) -> None:
-        self.feedback.step("Importing result")
+        self.feedback.step(IMPORTING_RESULT)
         qt.QTimer.singleShot(ACKNOWLEDGE_DELAY_MS, lambda: self._import_result(result))
 
     def _import_result(self, result) -> None:
@@ -369,7 +360,7 @@ class WorkflowPanel:
             return
         try:
             if self.tasks.cancelled:
-                self._end("Result discarded before import.")
+                self._end(DISCARDED_BEFORE_IMPORT)
                 return
             segmentation = self.logic.import_result(result)
             if result.request.input_profile == "image":
@@ -377,7 +368,7 @@ class WorkflowPanel:
                 self.arg_segment.setCurrentSegmentID(
                     segmentation.GetSegmentation().GetNthSegmentID(0)
                 )
-            self._end(f"Finished in {self.feedback.elapsed()}. Created {segmentation.GetName()}.")
+            self._end(inference_finished(self.feedback.elapsed(), segmentation))
         except Exception as error:
             self.failed(error)
 
@@ -390,7 +381,7 @@ class WorkflowPanel:
             segment_id = output.GetSegmentation().GetNthSegmentID(0)
             self.cleaned_segment.setCurrentNode(output)
             self.cleaned_segment.setCurrentSegmentID(segment_id)
-            self.feedback.notify(f"Created {output.GetName()}.")
+            self.feedback.notify(created(output))
             self.open_segment_editor(output, self.volume.currentNode(), segment_id)
         except Exception as error:
             self.failed(error)
@@ -430,7 +421,7 @@ class WorkflowPanel:
         if self.pending:
             return
         self._begin(
-            "Generating centerlines",
+            GENERATING_CENTERLINES,
             self.extract_button,
             "Generating centerlines...",
             cancellable=False,
@@ -445,15 +436,7 @@ class WorkflowPanel:
                 self.cleaned_segment.currentNode(), self.cleaned_segment.currentSegmentID()
             )
             self.centerline.setCurrentNode(output)
-            missing = extraction.failed_components + extraction.empty_components
-            self._end(
-                f"Created {_count(extraction.curve_count, 'centerline branch', 'centerline branches')}."
-                + (
-                    f" {_count(missing, 'vessel part', 'vessel parts')} without centerlines."
-                    if missing
-                    else ""
-                )
-            )
+            self._end(centerlines_extracted(extraction))
         except Exception as error:
             self.failed(error)
 

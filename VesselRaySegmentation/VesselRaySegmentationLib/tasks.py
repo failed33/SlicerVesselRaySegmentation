@@ -21,6 +21,10 @@ from .monai.sessions import VolumeSession
 logger = logging.getLogger(__name__)
 
 Schedule = Callable[[Callable[[], Any], Callable[[Future[Any]], None], Callable[[], None]], None]
+# What a step reports when a cancel or discard stopped it before it had a result.
+CANCELLED_BEFORE_SUBMISSION = "Cancelled before submission."
+DISCARDED_BEFORE_IMPORT = "Result discarded before import."
+SCENE_CLOSED = "Scene closed. The pending result will be discarded."
 
 
 def _log_close_failure(future: Future[None] | asyncio.Task[None]) -> None:
@@ -205,6 +209,6 @@ class TaskController:
         elif error is not None:
             failed(error)
         elif self.cancelled:
-            failed(RuntimeError("Result discarded before import."))
+            failed(RuntimeError(DISCARDED_BEFORE_IMPORT))
         else:
             done(result)

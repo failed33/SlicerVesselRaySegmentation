@@ -2,11 +2,13 @@
 
 They need MRML and VTK only, not the application: the scene is passed in, so any host with
 Slicer's MRML runs them. Input rules are stated once here as ``missing_*`` functions: the panel shows their message
-while an action is unavailable, and the operations raise it when called anyway.
+while an action is unavailable, and the operations raise it when called anyway. What a step
+reports while it works and once it is done is stated here too, so every host shows the same texts.
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import numpy as np
@@ -18,6 +20,31 @@ from .vessels.centerlines import NetworkExtraction
 
 PROVENANCE_ATTRIBUTE = "VesselRaySegmentation.Provenance"
 SOURCE_ATTRIBUTE = "VesselRaySegmentation.SourceARG"
+# What a step reports while it works on the host's thread, outside a request.
+IMPORTING_RESULT = "Importing result"
+GENERATING_CENTERLINES = "Generating centerlines"
+
+
+def _count(number: int, singular: str, plural: str) -> str:
+    return f"{number} {singular if number == 1 else plural}"
+
+
+def missing_connection(endpoint: str, timeout_seconds: float, token: str) -> str:
+    if not endpoint.strip():
+        return "Enter the server URL."
+    try:
+        ConnectionSettings(endpoint.strip(), timeout_seconds, token)
+    except ValueError as error:
+        return str(error)
+    return ""
+
+
+def _missing_model(models: list[ModelDescriptor], kind: str) -> str:
+    return "" if models else f"Refresh models to choose a {kind} model."
+
+
+def _missing_centerline(centerline: Any) -> str:
+    return "" if centerline is not None else "Select the centerlines."
 
 
 def missing_volume(volume: Any) -> str:
@@ -37,6 +64,49 @@ def missing_centerline_source(segmentation: Any, segment_id: str) -> str:
     if not missing and segmentation.GetParentTransformNode():
         return "Harden the segmentation's transform."
     return missing
+
+
+def missing_presegmentation(models: list[ModelDescriptor], volume: Any) -> str:
+    return _missing_model(models, "presegmentation") or missing_volume(volume)
+
+
+def missing_centerline_extraction(segmentation: Any, segment_id: str) -> str:
+    if not VesselRaySegmentationLogic.centerlines_available():
+        return "Install the SlicerVMTK extension to generate centerlines."
+    return missing_centerline_source(segmentation, segment_id)
+
+
+def missing_refinement(models: list[ModelDescriptor], centerline: Any, volume: Any) -> str:
+    return (
+        _missing_model(models, "refinement")
+        or _missing_centerline(centerline)
+        or missing_volume(volume)
+    )
+
+
+def models_found(
+    image_models: list[ModelDescriptor], polyline_models: list[ModelDescriptor]
+) -> str:
+    return (
+        f"Connected. {_count(len(image_models), 'presegmentation model', 'presegmentation models')} and "
+        f"{_count(len(polyline_models), 'refinement model', 'refinement models')}."
+    )
+
+
+def created(node: Any) -> str:
+    return f"Created {node.GetName()}."
+
+
+def inference_finished(elapsed: timedelta, segmentation: Any) -> str:
+    return f"Finished in {elapsed}. {created(segmentation)}"
+
+
+def centerlines_extracted(extraction: NetworkExtraction) -> str:
+    missing = extraction.failed_components + extraction.empty_components
+    text = f"Created {_count(extraction.curve_count, 'centerline branch', 'centerline branches')}."
+    if missing:
+        text += f" {_count(missing, 'vessel part', 'vessel parts')} without centerlines."
+    return text
 
 
 def _require(missing: str) -> None:
@@ -105,8 +175,7 @@ class VesselRaySegmentationLogic:
             return InferenceRequest(
                 snapshot, connection, model.name, {}, "image", "Presegmentation"
             )
-        if centerline is None:
-            raise ValueError("Select the centerlines.")
+        _require(_missing_centerline(centerline))
         polylines = centerlines.collect_polylines(
             self.scene,
             centerlines.subject_hierarchy_item(centerline),
