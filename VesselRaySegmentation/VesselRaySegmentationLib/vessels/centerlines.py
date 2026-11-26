@@ -145,7 +145,8 @@ def add_network_curves(network: Any, parent_curve: Any) -> None:
     try:
         for cell_id in _branch_cells(network):
             curve = scene.AddNewNodeByClass(
-                "vtkMRMLMarkupsCurveNode", f"{parent_curve.GetName()} ({cell_id})"
+                "vtkMRMLMarkupsCurveNode",
+                scene.GenerateUniqueName(f"{parent_curve.GetName()} ({cell_id})"),
             )
             curve.CreateDefaultDisplayNodes()
             curve.GetDisplayNode().SetSelectedColor(0.0, 0.8, 1.0)

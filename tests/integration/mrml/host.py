@@ -103,6 +103,17 @@ def tube_ct(scene):
     return volume, vessel
 
 
+def repeated_names(scene) -> list[str]:
+    """Names that more than one segmentation or curve in the scene carries."""
+    names = [
+        nodes.GetItemAsObject(i).GetName()
+        for kind in ("vtkMRMLSegmentationNode", "vtkMRMLMarkupsCurveNode")
+        for nodes in [scene.GetNodesByClass(kind)]
+        for i in range(nodes.GetNumberOfItems())
+    ]
+    return sorted({name for name in names if names.count(name) > 1})
+
+
 async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
     loop = asyncio.get_running_loop()
     gaps: list[float] = []
@@ -209,6 +220,16 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         raise AssertionError(
             f"The refinement's measured progress did not reach the host: {progress}"
         )
+    # Every run makes new nodes, each with a name of its own in the scene.
+    second = await infer(arg)
+    if second is presegmentation:
+        raise AssertionError("A second presegmentation must make a new node")
+    logic.prepare_cleanup(presegmentation, segment_id)
+    logic.extract_centerlines(cleaned, cleaned_id)
+    logic.create_centerline()
+    logic.create_centerline()
+    if repeated := repeated_names(scene):
+        raise AssertionError(f"Nodes the workflow created share names: {repeated}")
     tasks.dispose()
     await asyncio.sleep(0.5)  # the session's deletion runs through run_on_loop
     beat.cancel()
@@ -220,6 +241,7 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         "cleaned_voxels": int(box.sum()),
         "centerline_curves": extraction.curve_count,
         "centerline_polylines": len(lines),
+        "second_presegmentation": second.GetName(),
         "refined_voxels": refined_voxels,
         "segment_names": names,
         "loop_max_gap_during_requests_ms": round(max(request_gaps) * 1000),

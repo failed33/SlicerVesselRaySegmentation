@@ -213,7 +213,7 @@ class VesselRaySegmentationLogic:
             labelmap.SetIJKToRASMatrix(matrix)
             slicer.util.updateVolumeFromArray(labelmap, result.mask)
             segmentation = self.scene.AddNewNodeByClass(
-                "vtkMRMLSegmentationNode", result.request.output_name
+                "vtkMRMLSegmentationNode", self.scene.GenerateUniqueName(result.request.output_name)
             )
             segmentation.CreateDefaultDisplayNodes()
             if not slicer.vtkSlicerSegmentationsModuleLogic.ImportLabelmapToSegmentationNode(
@@ -240,7 +240,9 @@ class VesselRaySegmentationLogic:
     def prepare_cleanup(self, segmentation: Any, segment_id: str) -> Any:
         """Copy the segment into a new editable segmentation; the original stays unchanged."""
         _require(missing_segment(segmentation, segment_id, "presegmentation"))
-        output = self.scene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Cleaned segmentation")
+        output = self.scene.AddNewNodeByClass(
+            "vtkMRMLSegmentationNode", self.scene.GenerateUniqueName("Cleaned segmentation")
+        )
         try:
             output.CreateDefaultDisplayNodes()
             output.SetAndObserveTransformNodeID(segmentation.GetTransformNodeID())
@@ -271,13 +273,17 @@ class VesselRaySegmentationLogic:
         extraction = centerlines.extract_networks(segmentation, segment_id)
         if not extraction.curve_count:
             raise ValueError("No centerlines found. Check the cleaned segmentation.")
-        root = self.scene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "Vessel centerlines")
+        root = self.scene.AddNewNodeByClass(
+            "vtkMRMLMarkupsCurveNode", self.scene.GenerateUniqueName("Vessel centerlines")
+        )
         centerlines.add_network_curves(extraction.network, root)
         return root, extraction
 
     def create_centerline(self) -> Any:
         """Create an editable, empty native curve; the user supplies its geometry."""
-        curve = self.scene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "Vessel centerline")
+        curve = self.scene.AddNewNodeByClass(
+            "vtkMRMLMarkupsCurveNode", self.scene.GenerateUniqueName("Vessel centerline")
+        )
         curve.CreateDefaultDisplayNodes()
         curve.SetCurveTypeToLinear()
         return curve

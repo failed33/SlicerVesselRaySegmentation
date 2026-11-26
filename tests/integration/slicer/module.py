@@ -272,6 +272,7 @@ async def test_hosted_workflow(
         await _settled(panel)
         second = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")[-1]
         assert second is not first, str(panel.feedback.status.text)
+        assert second.GetName() != first.GetName(), "Each refinement needs a name of its own"
         assert int(_segment_mask(second, volume).sum()) == 2
         _assert_idle(panel, "Finished in")
         before_cancel = slicer.mrmlScene.GetNumberOfNodesByClass("vtkMRMLSegmentationNode")
