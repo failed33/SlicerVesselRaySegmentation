@@ -120,6 +120,7 @@ root_packages = [
     "label_inference",
     "model_artifacts",
     "monai_service",
+    "VesselRaySegmentationLib",
 ]
 include_external_packages = true
 
@@ -152,6 +153,26 @@ source_modules = [
     "label_inference",
 ]
 forbidden_modules = ["VesselRaySegmentationLib", "slicer", "vtk", "qt", "ctk"]
+
+[[tool.importlinter.contracts]]
+id = "workflow-library-host"
+name = "The workflow library runs in an MRML scene without Qt or Slicer's module system"
+type = "forbidden"
+source_modules = [
+    "VesselRaySegmentationLib.logic",
+    "VesselRaySegmentationLib.monai",
+    "VesselRaySegmentationLib.tasks",
+    "VesselRaySegmentationLib.vessels",
+]
+forbidden_modules = [
+    "VesselRaySegmentationLib.parameters",
+    "VesselRaySegmentationLib.ui",
+    "VesselRaySegmentationLib.widgets",
+    "qt",
+    "ctk",
+    "SegmentEditorEffects",
+    "ExtractCenterline",
+]
 
 [[tool.importlinter.contracts]]
 id = "contracts-leaf"
