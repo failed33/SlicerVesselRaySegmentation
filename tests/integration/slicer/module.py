@@ -213,6 +213,9 @@ def _workflow_cleanup(panel, volume):
     slicer.util.updateSegmentBinaryLabelmapFromArray(mask, cleaned, segment_id, volume)
     np.testing.assert_array_equal(_segment_mask(raw, volume), expected)
     assert int(_segment_mask(cleaned, volume).sum()) == 27
+    # Cleanup opened Segment Editor where the host shows modules; the user returns.
+    if sys.platform == "emscripten" or slicer.util.mainWindow() is not None:
+        slicer.util.selectModule("VesselRaySegmentation")
     return raw, cleaned
 
 
