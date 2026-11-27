@@ -178,8 +178,21 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         raise AssertionError("The imported presegmentation differs from the CT's vessel")
     names = {"presegmentation": segment_names(presegmentation)}
 
+    try:
+        logic.prepare_cleanup(presegmentation, "no-such-segment")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("A copy of a missing segment must fail")
+    if not presegmentation.GetDisplayNode().GetVisibility():
+        raise AssertionError("A failed cleanup copy hid its source")
     cleaned = logic.prepare_cleanup(presegmentation, segment_id)
     messages.append(created(cleaned))
+    # The copy is shown in place of its source, which the user can show again.
+    if presegmentation.GetDisplayNode().GetVisibility():
+        raise AssertionError("The cleanup copy's source is still shown under the copy")
+    if not cleaned.GetDisplayNode().GetVisibility():
+        raise AssertionError("The cleanup copy is hidden")
     names["cleaned"] = segment_names(cleaned)
     cleaned_id = cleaned.GetSegmentation().GetNthSegmentID(0)
     islands = find_islands(imported)

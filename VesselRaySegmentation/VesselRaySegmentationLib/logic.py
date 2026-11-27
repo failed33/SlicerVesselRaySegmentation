@@ -238,7 +238,11 @@ class VesselRaySegmentationLogic:
             self.scene.RemoveNode(labelmap)
 
     def prepare_cleanup(self, segmentation: Any, segment_id: str) -> Any:
-        """Copy the segment into a new editable segmentation; the original stays unchanged."""
+        """Copy the segment into a new editable segmentation; the original stays unchanged.
+
+        The copy is shown in place of the original: the original's display is hidden, as
+        the Data module's eye hides it, so the user can show it again there.
+        """
         _require(missing_segment(segmentation, segment_id, "presegmentation"))
         output = self.scene.AddNewNodeByClass(
             "vtkMRMLSegmentationNode", self.scene.GenerateUniqueName("Cleaned segmentation")
@@ -251,10 +255,12 @@ class VesselRaySegmentationLogic:
             if not copy.CopySegmentFromSegmentation(segmentation.GetSegmentation(), segment_id):
                 raise ValueError("Could not copy the presegmentation")
             output.SetAttribute(SOURCE_ATTRIBUTE, segmentation.GetID())
-            return output
         except Exception:
             self.scene.RemoveNode(output)
             raise
+        if (display := segmentation.GetDisplayNode()) is not None:
+            display.SetVisibility(False)
+        return output
 
     @staticmethod
     def centerlines_available() -> bool:
