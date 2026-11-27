@@ -368,7 +368,7 @@ class WorkflowPanel:
                 self.arg_segment.setCurrentSegmentID(
                     segmentation.GetSegmentation().GetNthSegmentID(0)
                 )
-            self._end(inference_finished(self.feedback.elapsed(), segmentation))
+            self._end(inference_finished(str(self.feedback.elapsed()), segmentation))
         except Exception as error:
             self.failed(error)
 

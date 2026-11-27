@@ -150,7 +150,7 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         result = await settle(lambda done, failed: tasks.infer(request, done, failed, show))
         segmentation = logic.import_result(result)
         messages.append(
-            inference_finished(timedelta(seconds=round(loop.time() - started)), segmentation)
+            inference_finished(str(timedelta(seconds=round(loop.time() - started))), segmentation)
         )
         return segmentation
 

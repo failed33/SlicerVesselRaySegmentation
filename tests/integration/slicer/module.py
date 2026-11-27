@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import sys
 import time
 import unittest
@@ -258,6 +259,8 @@ async def test_hosted_workflow(
         assert not panel.arg_button.enabled and panel.feedback.discard_button.enabled
         await _settled(panel)
         _assert_idle(panel, "Finished in")
+        status = str(panel.feedback.status.text)
+        assert re.fullmatch(r"Finished in \d+:\d\d:\d\d\. Created .+\.", status), status
         raw, cleaned = _workflow_cleanup(panel, volume)
         curve = _workflow_curve(panel)
         panel.run_model_o()

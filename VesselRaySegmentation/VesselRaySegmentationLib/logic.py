@@ -8,7 +8,6 @@ reports while it works and once it is done is stated here too, so every host sho
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Any
 
 import numpy as np
@@ -97,7 +96,8 @@ def created(node: Any) -> str:
     return f"Created {node.GetName()}."
 
 
-def inference_finished(elapsed: timedelta, segmentation: Any) -> str:
+def inference_finished(elapsed: str, segmentation: Any) -> str:
+    """``elapsed`` is the duration as the host shows it; each host picks its own format."""
     return f"Finished in {elapsed}. {created(segmentation)}"
 
 
