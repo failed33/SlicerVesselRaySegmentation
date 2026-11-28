@@ -18,6 +18,9 @@ variables:
   GIT_LFS_SKIP_SMUDGE: "1"
   GITHUB_REPOSITORY: failed33/SlicerVesselRaySegmentation
   UV_CACHE_DIR: $CI_PROJECT_DIR/.uv-cache
+  MISE_TRUSTED_CONFIG_PATHS: $CI_PROJECT_DIR
+  # Jobs install only their MISE_TOOLS; `mise exec` would otherwise add every tool.
+  MISE_EXEC_AUTO_INSTALL: "false"
   FF_USE_FASTZIP: "true"
   CACHE_COMPRESSION_LEVEL: fastest
   ARTIFACT_COMPRESSION_LEVEL: fastest
@@ -35,16 +38,37 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "web"
     - if: $CI_PIPELINE_SOURCE == "api"
 
-.python-job:
-  after_script:
-    - uv cache prune --ci
+# Keep installed tools separate for each runner architecture.
+.mise:
   before_script:
-    - python -m pip install uv==0.12.23
+    - export MISE_DATA_DIR="$CI_PROJECT_DIR/build/cache/mise/$(uname -m)"
+    - curl --fail --silent --show-error --location https://github.com/jdx/mise/releases/download/v2026.11.4/install.sh -o /tmp/mise-install.sh
+    - echo '958e0e92361940d2b7e6cde94f10bcd703b73b9c5b3cb0259f4777c406618cf9  /tmp/mise-install.sh' | sha256sum --check
+    - MISE_VERSION=2026.11.4 MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh
+    - mise install --locked $MISE_TOOLS
+    - eval "$(mise env --shell bash)"
+  after_script:
+    - export MISE_DATA_DIR="$CI_PROJECT_DIR/build/cache/mise/$(uname -m)"
+    - mise exec -- uv cache prune --ci
   cache:
     key:
-      files: [deployment/inference/uv.lock, deployment/monai/uv.lock]
-      prefix: python312-$CI_JOB_NAME-$CI_RUNNER_ID-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
-    paths: [.uv-cache/]
+      files: [mise.toml, mise.lock]
+      prefix: mise-tools-$CI_JOB_NAME_SLUG
+    paths: [build/cache/mise/]
+
+.python-job:
+  variables:
+    MISE_TOOLS: uv
+  after_script: !reference [.mise, after_script]
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends curl
+    - !reference [.mise, before_script]
+  cache:
+    - key:
+        files: [uv.lock]
+        prefix: python312-$CI_JOB_NAME-$CI_RUNNER_ID-$CI_PIPELINE_SOURCE-$CI_COMMIT_REF_PROTECTED
+      paths: [.uv-cache/]
+    - !reference [.mise, cache]
 
 lint:python:
   extends: .python-job
@@ -57,14 +81,16 @@ lint:python:
 test:inference:
   extends: .python-job
   tags: [linux, large]
+  variables:
+    MISE_TOOLS: uv cmake ninja
   before_script:
-    - apt-get update && apt-get install -y --no-install-recommends git cmake make g++ ninja-build libgomp1
-    - python -m pip install uv==0.12.23
+    - apt-get update && apt-get install -y --no-install-recommends curl git make g++ libgomp1
+    - !reference [.mise, before_script]
   script:
-    - uv sync --frozen
-    - UV_PROJECT_ENVIRONMENT="$CI_PROJECT_DIR/deployment/inference/.venv-typecheck" uv sync --project deployment/inference --python 3.12 --frozen --all-extras --group native --group test
-    - .venv/bin/pyrefly check --config deployment/inference/pyproject.toml
-    - deployment/inference/.venv-typecheck/bin/python -m pytest -q deployment/inference/tests --junitxml=build/inference-tests.xml
+    - uv sync --frozen --all-packages --all-extras --group native --group test
+    - .venv/bin/pyrefly check
+    - .venv/bin/lint-imports
+    - .venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-gpu/tests packages/vessel-inference/tests --junitxml=build/inference-tests.xml
   artifacts:
     when: always
     reports:
@@ -74,25 +100,26 @@ test:service-and-application:
   extends: .python-job
   tags: [linux, large]
   variables:
-    VRS_TEST_ENDPOINT_PYTHON: $CI_PROJECT_DIR/deployment/monai/.venv-typecheck/bin/python
+    VRS_TEST_ENDPOINT_PYTHON: $CI_PROJECT_DIR/.venv/bin/python
   before_script:
-    - apt-get update && apt-get install -y --no-install-recommends g++ make libgomp1
-    - python -m pip install uv==0.12.23
+    - apt-get update && apt-get install -y --no-install-recommends curl g++ make libgomp1
+    - !reference [.mise, before_script]
   script:
-    - uv sync --frozen
-    - UV_PROJECT_ENVIRONMENT="$CI_PROJECT_DIR/deployment/monai/.venv-typecheck" uv sync --project deployment/monai --python 3.12 --frozen --all-extras --group dev
-    - .venv/bin/pyrefly check --config pyproject.toml
-    - .venv/bin/pyrefly check --config deployment/monai/pyproject.toml
-    - cd deployment/monai && .venv-typecheck/bin/python -m pytest -q tests --junitxml=../../build/monai-tests.xml
-    - cd ../.. && deployment/monai/.venv-typecheck/bin/python -m pytest -q VesselRaySegmentation/Testing/Python --junitxml=build/workflow-tests.xml
+    - uv sync --frozen --all-packages --all-extras
+    - .venv/bin/python -m pytest -q deployment/monai/tests --junitxml=build/monai-tests.xml
+    - .venv/bin/python -m pytest -q VesselRaySegmentation/Testing/Python --junitxml=build/workflow-tests.xml
   artifacts:
     when: always
     reports:
       junit: [build/monai-tests.xml, build/workflow-tests.xml]
 
 test:publication:
+  variables:
+    MISE_TOOLS: cmake shellcheck
   before_script:
-    - apt-get update && apt-get install -y --no-install-recommends git cmake make shellcheck
+    - apt-get update && apt-get install -y --no-install-recommends curl git make
+    - !reference [.mise, before_script]
+  cache: !reference [.mise, cache]
   script:
     - shellcheck -x tools/ci/*.sh
     - python -m unittest discover -s tests/infrastructure -v
@@ -106,6 +133,7 @@ publish:github:
     - {job: test:service-and-application, artifacts: false}
     - {job: acceptance:shaders, artifacts: false}
     - {job: acceptance:shared-python, artifacts: false}
+    - {job: acceptance:mrml, artifacts: false}
     - {job: acceptance:packages, artifacts: false}
     - {job: acceptance:native, artifacts: false}
     - {job: acceptance:wasm, artifacts: false}

@@ -6,7 +6,6 @@ is exported separately; serving does not load checkpoints or training code.
 
 from __future__ import annotations
 
-import argparse
 import json
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -22,10 +21,19 @@ from monai_service.contracts import (
     InferenceResult,
     Invocation,
     ModelDescriptor,
+    ProgressReport,
     ResolvedArtifact,
     TaskDefinition,
 )
 from monai_service.schemas.base import FrozenParameters, NoParameters
+from monai_service.worker_io import (
+    policy_arguments,
+    prepare_worker_files,
+    read_worker_result,
+    worker_parser,
+    worker_policy,
+    write_worker_metadata,
+)
 
 
 class ArgPolicy(FrozenParameters):
@@ -62,41 +70,40 @@ class ArgWorkflow:
         description="ARG binary vessel segmentation using ONNX and native nnU-Net plans.",
         labels={"background": 0, "vessel": 1},
         dimension=3,
+        input_profile="image",
     )
+    read_result = staticmethod(read_worker_result)
 
     def prepare(
-        self, request: InferenceRequest[NoParameters], artifact: ResolvedArtifact, workspace: Path
+        self,
+        request: InferenceRequest[NoParameters],
+        artifact: ResolvedArtifact,
+        workspace: Path,
+        report_progress: bool,
     ) -> Invocation:
-        from monai_service.worker_io import prepare_worker_files
-
+        """Bind the CT and model; the ARG worker reports no progress."""
         invocation = prepare_worker_files(request.image, workspace)
         return Invocation(
             arguments=(
                 *invocation.arguments,
                 "--model",
                 FileArgument("model"),
-                "--device",
-                self.policy.device,
-                "--model-file",
-                self.policy.model_file,
+                *policy_arguments(self.policy),
             ),
             bindings=(*invocation.bindings, FileBinding("model", artifact.path)),
         )
 
     def infer(
-        self, request: InferenceRequest[NoParameters], artifact: ResolvedArtifact, workspace: Path
+        self,
+        request: InferenceRequest[NoParameters],
+        artifact: ResolvedArtifact,
+        workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
+        """Run ARG in this process; it reports no progress."""
         output = workspace / "mask.nii.gz"
         metadata = predict_arg(request.image, artifact.path, output, self.policy)
-        return InferenceResult(output, {**metadata, "test_only": False})
-
-    def read_result(
-        self, request: InferenceRequest[NoParameters], workspace: Path
-    ) -> InferenceResult:
-        from monai_service.worker_io import read_worker_result
-
-        result = read_worker_result(workspace)
-        return InferenceResult(result.path, {**result.metadata, "test_only": False})
+        return InferenceResult(output, metadata)
 
 
 def build_workflow() -> ArgWorkflow:
@@ -150,24 +157,13 @@ def predict_arg(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, type=Path)
+    parser = worker_parser(ArgPolicy, __doc__)
     parser.add_argument("--model", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--metadata", type=Path)
-    parser.add_argument("--device", choices=("auto", "cpu", "gpu", "npu"), default="auto")
-    parser.add_argument("--model-file", default="model.onnx")
     arguments = parser.parse_args()
     metadata = predict_arg(
-        arguments.input,
-        arguments.model,
-        arguments.output,
-        ArgPolicy(device=arguments.device, model_file=arguments.model_file),
+        arguments.input, arguments.model, arguments.output, worker_policy(ArgPolicy, arguments)
     )
-    encoded_metadata = json.dumps(metadata)
-    if arguments.metadata is not None:
-        arguments.metadata.write_text(encoded_metadata)
-    print(encoded_metadata)
+    write_worker_metadata(arguments.metadata, metadata, echo=True)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 This repository contains the ... inference backend, MONAI Label
 service, scripted module. Model files will be provided separately
 
-The workflow is endpoint setup → ARG vessel inference → component/mass filtering and manual trimming → centerline generation and editing → ModelO inference.
+The workflow is endpoint setup → ARG vessel inference → island removal and manual trimming → centerline generation and editing → vessel refinement.
 
 Another part of this repository is to provide the runtime for local fully WebGPU based and WASM ready ONNX based inference for the nnU-Net and other ray based model. We also want to provide the MONAI Label inference server, that can be hosted on the same machine with native GPU  acceleration, including scheduling on a kubernetes cluster and ROCm GPU (RX 6600, RX 7900XT), DGX Spark and HPC environment with NVIDIA A100 and H100. The setup was tested for all of these use cases (and I dont have a consumer NVIDIA card ...).
 
@@ -16,8 +16,10 @@ The rest is AI generated slop, as I haven't cleaned it up.
 
 | Path | Contents |
 | --- | --- |
-| `VesselRaySegmentation/` | Production Slicer workflow and scene/client helpers |
-| `deployment/inference/` | Installable ARG/ModelO runtime and pinned native build |
+| `VesselRaySegmentation/` | Production Slicer workflow; its library installs as `vessel-ray-segmentation` |
+| `packages/vessel-rays/` | Installable ray lattice and CT profile sampling library |
+| `packages/vessel-gpu/` | Installable Dawn/CUDA device hosts and pinned native/WASM builds |
+| `packages/vessel-inference/` | Installable ARG/ModelO runtime |
 | `deployment/monai/` | MONAI Label service, worker images and service tests |
 | `tools/packaging/` | Scripted archive, SlicerWeb wheel and native bundle builders |
 | `tools/runtimes/` | Upstream application downloads and runtime preparation |
@@ -41,8 +43,8 @@ on Sunday at 04:27 UTC. It uses standard public GitHub-hosted Ubuntu runners:
 
 Artifacts include the small packages, test reports and upstream runtime provenance.
 They expire after seven days. Application downloads and runtime wheels are not
-uploaded or cached. Slicer downloads are checked against the size and SHA-512 in
-the official download metadata. SlicerWeb application sources are checked out at
+uploaded or cached. Slicer downloads resume after a cut connection and are checked
+against the size and SHA-512 of the file on Slicer's package server. SlicerWeb application sources are checked out at
 the exact unmodified commit recorded by its published runtime wheels.
 
 These jobs validate packaging and real application integration with synthetic
@@ -72,7 +74,8 @@ reused. Both hosts run shared Python preparation and deterministic GPU fixtures;
 the browser selects its own WebGPU implementation. These jobs use standard public
 GitHub-hosted runners and explicitly identify software GPU adapters.
 
-See [inference packaging](deployment/inference/README.md) and
+See [ray library](packages/vessel-rays/README.md), [GPU hosts](packages/vessel-gpu/README.md),
+[inference packaging](packages/vessel-inference/README.md) and
 [MONAI service packaging](deployment/monai/README.md) for build and run commands.
 The extension archive, server containers, Python wheels and native asset ZIP are
 separate deliverables. The desktop archive carries its private dependencies;
@@ -81,7 +84,8 @@ code remains Python. Typed Slang generates the packaged WGSL and reflection;
 ONNX graph preparation lowers normalization to centered axiswise FP32 standard
 operations without a Torch dependency in the application.
 
-`deployment/migration-source.json` records the selected initial source snapshot.
+`deployment/migration-source.json` records the selected initial source snapshot
+with its paths in the source repository at that commit.
 Research and private deployment files remain in the internal repository. The
 synthetic fixture validates packaging and transport, not trained-model quality.
 Physical GPU, full workflow and extension-installation checks remain release gates.
@@ -89,13 +93,22 @@ Physical GPU, full workflow and extension-installation checks remain release gat
 ## Application workflow
 
 Configure one MONAI Label endpoint and refresh its model catalogue. The module
-uses the server's image and polyline input profiles to offer ARG and ModelO models.
-Choose the CT and run ARG. Create a separate cleanup segmentation, retain the
-wanted components by count and minimum physical volume, then use native Segment
-Editor tools for trimming. The original ARG prediction is retained.
+uses the server's image and polyline input profiles to offer presegmentation and
+refinement models. ModelP is selected by default when the endpoint advertises it.
+ModelO remains selectable when served.
+Choose the CT and run ARG. "Clean up a copy" creates a separate segmentation and
+opens it in Segment Editor with the module's "Vessel islands" effect: a log-scale
+island-size histogram, a minimum-size slider with live preview, and Apply. Islands
+are 26-connected, matching centerline extraction. SlicerWeb cannot load scripted
+effects and opens its native Islands effect instead. The original ARG prediction
+is retained. The panel names steps by role (presegmentation, refinement), not by model.
 
-Automatic network extraction requires SlicerVMTK's ExtractCenterline module.
-Review and edit the resulting native Markups curves before ModelO. Curves can
+Automatic network extraction requires VMTK, which SlicerVMTK provides. The module
+makes the same VTK and VMTK calls as SlicerVMTK's ExtractCenterline, so every host
+with VMTK's Python modules extracts the same network.
+Before meshing, vessels that touch only at a voxel edge or corner are bridged so
+each 26-connected vessel yields one network; the segmentation is not modified.
+Review and edit the resulting native Markups curves before refinement. Curves can
 also be created manually or imported; the client reads their world coordinates
 and preserves continuous positions on the submitted CT grid.
 
@@ -105,10 +118,18 @@ that dependency is installed. Browser inference uses fetch and requires an
 endpoint accessible over HTTPS with CORS permission for the application's origin.
 Bearer tokens stay in the current widget and are not saved into scenes or settings.
 Desktop MONAI requests use HTTPX. At first endpoint discovery, Slicer's native
-package manager checks `VesselRaySegmentationLib/Resources/requirements.txt`
+package manager checks the dependencies in `VesselRaySegmentation/pyproject.toml`
 and offers to install missing dependencies. SlicerWeb uses browser Fetch and
 FormData and does not load HTTPX. Both transports retain native Label image
 sessions and reject redirects.
+
+`VesselRaySegmentationLib` also runs without Qt and without Slicer's module system,
+for example with the `slicer-core` wheel. Install it from a commit with
+`pip install "vessel-ray-segmentation @ git+https://github.com/failed33/SlicerVesselRaySegmentation@<commit>#subdirectory=VesselRaySegmentation"`.
+The host passes its MRML scene to `VesselRaySegmentationLogic`, sets up Slicer's
+Segmentations logic for that scene, and passes `TaskController` the function that
+runs a blocking request off its event loop. `tests/integration/mrml/host.py` is a
+complete host.
 
 The workflow acknowledges request preparation, image upload, session creation or
 reuse, waiting for inference, and result import. Desktop uploads show encoded

@@ -1,0 +1,43 @@
+[project]
+name = "vessel-inference"
+version = "0.1.0"
+description = "Reusable ARG and ModelO inference on shared CPU, Dawn and CUDA devices"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE.txt"]
+requires-python = ">=3.12,<3.15"
+# Shared array preparation also runs in SlicerWeb; native/server extras are separate.
+dependencies = ["vessel-rays", "vessel-gpu", "numpy>=1.26,<3", "scipy>=1.13,<2"]
+
+[project.optional-dependencies]
+dawn = ["vessel-gpu[dawn]"]
+arg-support = ["scikit-image>=0.26,<1", "SimpleITK>=2.5,<3"]
+arg = ["vessel-inference[arg-support]", "onnxruntime==1.30.0"]
+model-o-support = ["vessel-inference[schemas]", "SimpleITK>=2.5,<3", "onnx>=1.23,<2"]
+model-o = ["vessel-inference[dawn,model-o-support]"]
+schemas = ["pydantic>=2.13,<3"]
+# The CUDA ModelO sampler; pair with onnxruntime-gpu.
+cuda = ["vessel-gpu[cuda]"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "src/arg_inference",
+    "src/model_o_inference",
+    "src/model_p_inference",
+    "src/ray_patch_inference",
+]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md", "/LICENSE.txt", "/pyproject.toml"]
+
+[dependency-groups]
+# The tests run ModelO and ModelP end to end, which needs their SimpleITK and ONNX support.
+test = ["vessel-inference[model-o-support]", "onnxruntime==1.30.0", "pytest>=8"]
+
+[tool.uv.sources]
+vessel-rays = { workspace = true }
+vessel-gpu = { workspace = true }

@@ -6,16 +6,24 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from label_inference.control import check_cancelled
+
 from monai_service.adapters.bindings import expand_arguments
 from monai_service.adapters.kubernetes_files import StagedInvocation, stage_invocation
-from monai_service.contracts import ExecutionError, ExecutionResult, ExecutionTimeout, Invocation
+from monai_service.contracts import (
+    ExecutionError,
+    ExecutionResult,
+    ExecutionTimeout,
+    Invocation,
+    ProgressReport,
+)
 from monai_service.schemas.execution import KubernetesConfig
 
 if TYPE_CHECKING:
@@ -39,7 +47,7 @@ class KubernetesClients:
 
 
 @contextmanager
-def _clients() -> Iterator[KubernetesClients]:
+def _clients() -> Generator[KubernetesClients]:
     try:
         from kubernetes import client, config
         from kubernetes.config.config_exception import ConfigException
@@ -154,6 +162,7 @@ def _wait_for_job(
     clients: KubernetesClients, name: str, config: KubernetesConfig, deadline: float
 ) -> None:
     while True:
+        check_cancelled()
         job = cast(
             "V1Job",
             clients.batch.read_namespaced_job(
@@ -215,6 +224,9 @@ def _delete_job(clients: KubernetesClients, name: str, namespace: str) -> None:
 
 @dataclass(frozen=True)
 class KubernetesExecutor:
+    supports_progress = False
+    supports_cancellation = True
+
     config: KubernetesConfig
     _template: _JobTemplate = field(init=False, repr=False)
 
@@ -248,7 +260,9 @@ class KubernetesExecutor:
             _delete_job(clients, name, self.config.namespace)
         return name
 
-    def run(self, invocation: Invocation) -> ExecutionResult:
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
+        """Run the invocation as a Job; Jobs report no progress."""
+        check_cancelled()
         staged = stage_invocation(invocation, self.config)
         cleaned_up = True
         try:

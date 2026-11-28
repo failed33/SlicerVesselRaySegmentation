@@ -20,11 +20,11 @@ if [[ "$mode" == runtime ]]; then
   export VRS_RUNTIME_ALLOW_SOFTWARE=1
   export VRS_RUNTIME_FIXTURES="$PWD/build/runtime-fixtures"
   export VRS_TEST_ENDPOINT_PYTHON="$PWD/build/workflow-endpoint/bin/python"
-  UV_PROJECT_ENVIRONMENT="$PWD/build/workflow-endpoint" uv sync --project deployment/monai --frozen --group dev
+  UV_PROJECT_ENVIRONMENT="$PWD/build/workflow-endpoint" uv sync --frozen --package monai-label-service --group dev
   mkdir -p build/runtime
   tar -xzf build/desktop-runtime.tar.gz -C build/runtime
   build/runtime/python/bin/python3 tests/integration/runtime/fixtures.py --output build/runtime-fixtures
-  package_args+=(--inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --desktop-runtime build/runtime)
+  package_args+=(--inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_gpu-0.1.0-py3-none-any.whl --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --desktop-runtime build/runtime)
 elif [[ "$mode" != scripted ]]; then
   echo "Unknown desktop acceptance mode: $mode" >&2; exit 2
 fi

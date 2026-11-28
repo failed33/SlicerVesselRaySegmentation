@@ -1,187 +1,68 @@
-"""Native MONAI Label routes with HTTPX uploads and standard MIME response parsing."""
+"""Desktop HTTPX transport for the native Label exchanges defined in ``contracts``.
+
+HTTPX is imported lazily: the desktop panel installs it before its first discovery.
+"""
 
 from __future__ import annotations
 
-import json
-import math
 import ssl
-from contextlib import ExitStack
-from dataclasses import dataclass, field
-from email import policy
-from email.parser import BytesParser
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote, urlencode, urlsplit
 
-from .progress import ReportProgress, RequestPhase, RequestProgress, ignore_progress, upload_chunks
+from . import contracts as wire
+from .contracts import (
+    ConnectionSettings,
+    InferenceResponse,
+    ModelDescriptor,
+    MonaiClientError,
+    WireRequest,
+    WireResponse,
+)
+from .progress import (
+    InferenceCancelled,
+    InferenceControl,
+    ReportProgress,
+    RequestPhase,
+    RequestProgress,
+    ignore_progress,
+)
 
 if TYPE_CHECKING:
     import httpx
 
-
-class MonaiClientError(RuntimeError):
-    """An HTTP transport or response-format failure."""
-
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
-        super().__init__(message)
-        self.status_code = status_code
+UPLOAD_REPORT_INTERVAL_SECONDS = 0.25
+PROGRESS_RECONNECT_SECONDS = 1.0
 
 
-@dataclass(frozen=True)
-class InferenceResponse:
-    image: bytes = field(repr=False)
-    filename: str
-    metadata: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class ConnectionSettings:
-    endpoint: str = "http://127.0.0.1:8000"
-    timeout_seconds: float = 900.0
-    bearer_token: str = field(default="", repr=False)
-
-    def __post_init__(self) -> None:
-        parsed = urlsplit(self.endpoint)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError("MONAI endpoint must be an HTTP or HTTPS URL")
-        if parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError("Use a plain endpoint URL and the separate bearer-token field")
-        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
-            raise ValueError("MONAI timeout must be positive and finite")
-        if "\r" in self.bearer_token or "\n" in self.bearer_token:
-            raise ValueError("Invalid bearer token")
-
-
-@dataclass(frozen=True)
-class ModelDescriptor:
-    name: str
-    title: str
-    description: str
-    labels: tuple[str, ...]
-    input_profile: str | None
-
-    @classmethod
-    def from_info(cls, name: str, values: Any) -> ModelDescriptor:
-        if not isinstance(values, dict) or not isinstance(name, str):
-            raise MonaiClientError("MONAI Label returned invalid model information")
-        config = values.get("config") or {}
-        if not isinstance(config, dict):
-            raise MonaiClientError("MONAI Label returned invalid model configuration")
-        profile = config.get("input_profile")
-        if profile is not None and not isinstance(profile, str):
-            raise MonaiClientError("MONAI Label returned invalid model input-profile metadata")
-        labels = values.get("labels") or {}
-        if not isinstance(labels, (dict, list, tuple)):
-            raise MonaiClientError("MONAI Label returned invalid model labels")
-        return cls(
-            name=name,
-            title=str(values.get("title") or name),
-            description=str(values.get("description") or ""),
-            labels=tuple(str(label) for label in labels),
-            input_profile=profile,
-        )
-
-
-@dataclass(frozen=True)
-class SessionInput:
-    session_id: str
-
-    def __post_init__(self) -> None:
-        if not self.session_id:
-            raise ValueError("Provide a nonempty session_id")
-
-
-@dataclass(frozen=True)
-class Upload:
-    """Label's upload fields, independent of desktop or browser encoding."""
-
-    path: Path | None = None
-    parameters: dict[str, Any] | None = None
-    file_field: str = "file"
-
-    @property
-    def filename(self) -> str:
-        return "ct" + "".join(self.path.suffixes) if self.path is not None else ""
-
-    def parameter_json(self) -> str:
-        return json.dumps(self.parameters, allow_nan=False)
-
-
-def _upload_files(upload: Upload, resources: ExitStack) -> dict[str, Any]:
-    files: dict[str, Any] = {}
-    if upload.parameters is not None:
-        files["params"] = (None, upload.parameter_json(), "application/json")
-    if upload.path is not None:
-        stream = resources.enter_context(upload.path.open("rb"))
-        files[upload.file_field] = (upload.filename, stream, "application/octet-stream")
-    return files
-
-
-def _image_query(image: Path | SessionInput) -> dict[str, str]:
-    return {"session_id": image.session_id} if isinstance(image, SessionInput) else {}
-
-
-def _decode_result(content_type: str, body: bytes) -> InferenceResponse:
-    message = BytesParser(policy=policy.default).parsebytes(
-        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii") + body
-    )
-    if not message.is_multipart() or message.defects:
-        raise MonaiClientError("MONAI Label returned no segmentation multipart response")
-    fields = {}
-    for part in message.iter_parts():
-        name = part.get_param("name", header="content-disposition")
-        if name in fields:
-            raise MonaiClientError("MONAI Label returned duplicate multipart fields")
-        fields[name] = part
-    if "image" not in fields or "params" not in fields:
-        raise MonaiClientError("MONAI Label response must contain image and params fields")
-    try:
-        metadata = json.loads(fields["params"].get_payload(decode=True))
-    except (TypeError, ValueError) as exc:
-        raise MonaiClientError("MONAI Label returned invalid result metadata") from exc
-    image = fields["image"].get_payload(decode=True)
-    filename = fields["image"].get_filename() or ""
-    if not isinstance(metadata, dict) or not image or not filename:
-        raise MonaiClientError("MONAI Label returned an incomplete segmentation result")
-    return InferenceResponse(image, Path(filename).name, metadata)
-
-
-def _decode_info(body: bytes) -> dict[str, Any]:
-    try:
-        info = json.loads(body)
-    except ValueError as error:
-        raise MonaiClientError("MONAI Label returned invalid discovery information") from error
-    if not isinstance(info, dict) or not isinstance(info.get("models"), dict):
-        raise MonaiClientError("MONAI Label discovery response has no model map")
-    return info
+def fetch_models(connection: ConnectionSettings) -> dict[str, ModelDescriptor]:
+    with MonaiClient(connection) as client:
+        return client.models()
 
 
 class MonaiClient:
-    """Use native Label discovery, image sessions and inference routes."""
+    """One HTTPX connection pool shared by a request's exchanges and progress events."""
 
     def __init__(
         self, connection: ConnectionSettings, report: ReportProgress = ignore_progress
     ) -> None:
-        self.connection = connection
-        self.report = report
-        self._transport: httpx.Client | None = None
-
-    def _create_transport(self) -> httpx.Client:
         import httpx
 
-        headers = {}
-        if self.connection.bearer_token:
-            headers["Authorization"] = f"Bearer {self.connection.bearer_token}"
-        return httpx.Client(
-            headers=headers,
-            timeout=self.connection.timeout_seconds,
+        self.connection = connection
+        self.report = report
+        self._http = httpx.Client(
+            headers=connection.authorization(),
+            timeout=connection.timeout_seconds,
             follow_redirects=False,
             verify=ssl.create_default_context(),
         )
 
     def __enter__(self) -> MonaiClient:
-        self._transport = self._create_transport()
         return self
 
     def __exit__(
@@ -190,118 +71,253 @@ class MonaiClient:
         _error: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        if self._transport is not None:
-            self._transport.close()
-            self._transport = None
+        self._http.close()
 
-    def _open(
-        self, path: str, method: str = "GET", upload: Upload | None = None
-    ) -> tuple[str, bytes]:
-        # Browser imports the route types but never loads a socket-based client.
+    def send(
+        self, request: WireRequest, on_response: Callable[[], None] = lambda: None
+    ) -> WireResponse:
+        """Exchange one request; ``on_response`` runs as soon as the status arrives."""
         import httpx
 
         try:
             with ExitStack() as resources:
-                transport = self._transport or resources.enter_context(self._create_transport())
-                files = _upload_files(upload, resources) if upload is not None else None
-                request = transport.build_request(
-                    method, self.connection.endpoint.rstrip("/") + path, files=files
-                )
-                if upload is not None and upload.path is not None:
-                    assert isinstance(request.stream, httpx.SyncByteStream)
-                    request = transport.build_request(
-                        method,
-                        request.url,
-                        headers=request.headers,
-                        content=upload_chunks(
-                            request.stream,
-                            int(request.headers.get("Content-Length", 0)),
-                            self.report,
-                        ),
-                    )
-                response = transport.send(request, stream=True)
+                response = self._http.send(self._encode(request, resources), stream=True)
                 resources.callback(response.close)
-                if upload is not None:
+                on_response()
+                status = response.status_code
+                if status >= 300 and status not in request.tolerated:
+                    failure = WireResponse(status, "", response.read())
+                    raise wire.http_error(failure, self.connection)
+                if request.has_body and status < 300:
                     self.report(RequestProgress(RequestPhase.RECEIVING))
-                body = response.read()
-            if response.status_code >= 300:
-                message = _http_error_message(response.status_code, body[:8192])
-                token = self.connection.bearer_token
-                raise MonaiClientError(
-                    message.replace(token, "[redacted]") if token else message,
-                    status_code=response.status_code,
+                return WireResponse(
+                    status, response.headers.get("Content-Type", ""), response.read()
                 )
-            return response.headers.get("Content-Type", ""), body
         except httpx.TimeoutException as error:
-            raise MonaiClientError("MONAI Label request timed out") from error
+            raise MonaiClientError(
+                "The server request timed out; its outcome is unknown."
+            ) from error
         except httpx.RequestError as error:
-            raise MonaiClientError("Cannot reach MONAI Label: " + str(error)) from error
+            raise MonaiClientError(
+                "The server connection was lost; the request outcome is unknown: " + str(error)
+            ) from error
         except OSError as error:
-            raise MonaiClientError("MONAI Label connection failed: " + str(error)) from error
+            raise MonaiClientError("Could not connect to the server: " + str(error)) from error
 
-    def info(self) -> dict[str, Any]:
-        _content_type, body = self._open("/info/")
-        return _decode_info(body)
+    def _encode(self, request: WireRequest, resources: ExitStack) -> httpx.Request:
+        """Encode the multipart form with HTTPX and stream an upload while reporting it."""
+        import httpx
+
+        files: dict[str, Any] = {}
+        if request.params is not None:
+            files["params"] = (None, request.params_json, "application/json")
+        if request.upload is not None:
+            stream = resources.enter_context(request.upload.open("rb"))
+            files["files"] = (request.upload_filename, stream, "application/octet-stream")
+        encoded = self._http.build_request(
+            request.method,
+            self.connection.url(request.path),
+            files=files or None,
+            headers=request.headers,
+        )
+        if request.upload is None:
+            return encoded
+        assert isinstance(encoded.stream, httpx.SyncByteStream)
+        total = int(encoded.headers.get("Content-Length", 0))
+        return self._http.build_request(
+            request.method,
+            encoded.url,
+            headers=encoded.headers,
+            content=_report_upload(encoded.stream, total, self.report),
+        )
 
     def models(self) -> dict[str, ModelDescriptor]:
-        """Read native model names and our explicit input-profile convention."""
-        return {
-            name: ModelDescriptor.from_info(name, values)
-            for name, values in self.info()["models"].items()
-        }
+        return wire.decode_models(self.send(wire.INFO))
 
     def create_session(self, path: Path) -> str:
-        _response_type, response = self._open(
-            "/session/", "PUT", Upload(path=path, file_field="files")
-        )
-        try:
-            session_id = json.loads(response)["session_id"]
-        except (ValueError, KeyError, TypeError) as error:
-            raise MonaiClientError("MONAI Label returned invalid session information") from error
-        if not isinstance(session_id, str) or not session_id:
-            raise MonaiClientError("MONAI Label returned invalid session information")
+        session_id = wire.decode_session(self.send(wire.create_session(path)))
         self.report(RequestProgress(RequestPhase.SESSION_READY))
         return session_id
 
     def session_exists(self, session_id: str) -> bool:
-        try:
-            self._open(f"/session/{quote(session_id, safe='')}?update_ts=true")
-        except MonaiClientError as error:
-            if error.status_code == 404:
-                return False
-            raise
-        return True
+        return wire.session_found(self.send(wire.touch_session(session_id)))
 
     def delete_session(self, session_id: str) -> None:
-        try:
-            self._open(f"/session/{quote(session_id, safe='')}", "DELETE")
-        except MonaiClientError as error:
-            if error.status_code != 404:
-                raise
+        self.send(wire.delete_session(session_id))
 
     def infer(
-        self, path: Path | SessionInput, model: str, parameters: dict[str, Any]
+        self,
+        session_id: str,
+        model: ModelDescriptor,
+        parameters: dict[str, Any],
+        control: InferenceControl,
     ) -> InferenceResponse:
-        query = {"output": "all", **_image_query(path)}
-        route = f"/infer/{quote(model, safe='')}?{urlencode(query)}"
-        upload = Upload(None if isinstance(path, SessionInput) else path, parameters)
-        self.report(RequestProgress(RequestPhase.WAITING))
-        response_type, response_body = self._open(route, "POST", upload)
-        self.report(RequestProgress(RequestPhase.READING))
-        return _decode_result(response_type, response_body)
+        """Run one inference on an uploaded image.
+
+        Once the request is submitted, a cancellation raises ``InferenceCancelled`` only after
+        the server confirmed it, and ``MonaiClientError`` when it could not be confirmed.
+        """
+        request = wire.infer(model, session_id, parameters, control.request_id)
+        lock, completed = threading.Lock(), threading.Event()
+        active, submitted = True, False
+        cancellation: Future[None] | None = None
+        with ThreadPoolExecutor(max_workers=1) as pool:
+
+            def cancel() -> None:
+                nonlocal cancellation
+                with lock:
+                    if active and cancellation is None:
+                        cancellation = pool.submit(self._cancel, control.request_id, completed)
+
+            try:
+                with self._progress_events(control, model.tracked) as stop_progress:
+                    control.check_cancelled()
+                    if model.cancellable:
+                        control.on_cancel = cancel
+                    control.check_cancelled()
+                    submitted = True
+                    self.report(
+                        RequestProgress(RequestPhase.WAITING, cancellable=model.cancellable)
+                    )
+                    response = self.send(request, on_response=stop_progress)
+                    completed.set()
+                    self.report(RequestProgress(RequestPhase.READING))
+                    return wire.decode_result(response)
+            finally:
+                with lock:
+                    active = False
+                    control.release()
+                if cancellation is not None and submitted:
+                    try:
+                        cancellation.result()
+                    except Exception as error:
+                        raise MonaiClientError(
+                            "Cancellation could not be confirmed; result discarded."
+                        ) from error
+                    raise InferenceCancelled("Inference cancelled.")
+
+    def _cancel(self, request_id: str, completed: threading.Event) -> None:
+        response = self.send(wire.cancel_inference(request_id))
+        wire.confirm_cancelled(response, completed.is_set())
+
+    @contextmanager
+    def _progress_events(
+        self, control: InferenceControl, enabled: bool
+    ) -> Iterator[Callable[[], None]]:
+        """Report the request's patch counts until closed; yield the close action.
+
+        Yields once the stream connected or failed, so no early count is missed. Cancelling
+        or discarding meanwhile closes it.
+        """
+        if not enabled:
+            yield lambda: None
+            return
+        events = _ProgressEvents(
+            self._http,
+            self.connection.url(wire.progress_events(control.request_id)),
+            min(wire.PROGRESS_CONNECT_TIMEOUT_SECONDS, self.connection.timeout_seconds),
+            self.report,
+        )
+        control.on_cancel = control.on_discard = events.close
+        if control.cancel_requested.is_set():
+            events.close()
+        events.start()
+        try:
+            yield events.close
+        finally:
+            events.close()
+            events.join()
 
 
-def _http_error_message(status: int, body: bytes) -> str:
-    detail = ""
-    try:
-        payload = json.loads(body)
-        detail = str(payload.get("detail", "")) if isinstance(payload, dict) else ""
-    except (OSError, ValueError):
-        pass
-    if status == 404:
-        prefix = "MONAI Label model or endpoint is unavailable (HTTP 404)"
-    elif status in {401, 403}:
-        prefix = f"MONAI Label rejected access (HTTP {status})"
-    else:
-        prefix = f"MONAI Label inference failed (HTTP {status})"
-    return f"{prefix}: {detail}" if detail else prefix
+class _ProgressEvents:
+    """Server-sent patch counts of one tracked request, read on a daemon thread.
+
+    The native response stays authoritative: dropped connections reconnect, while HTTP
+    errors or malformed events only end the reports. No report follows ``close``.
+    """
+
+    def __init__(
+        self, http: httpx.Client, url: str, timeout: float, report: ReportProgress
+    ) -> None:
+        self._http, self._url, self._timeout, self._report = http, url, timeout, report
+        self._stop, self._ready = threading.Event(), threading.Event()
+        self._lock = threading.Lock()
+        self._response: httpx.Response | None = None
+        self._thread = threading.Thread(target=self._run, name="monai-progress", daemon=True)
+
+    def start(self) -> None:
+        """Start reading and wait until the stream connected, failed or was closed."""
+        self._thread.start()
+        self._ready.wait()
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop.set()
+        self._ready.set()
+        response = self._response
+        if response is not None:
+            response.close()
+
+    def join(self) -> None:
+        self._thread.join(timeout=1)
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set() and self._receive():
+                if self._stop.wait(PROGRESS_RECONNECT_SECONDS):
+                    return
+        finally:
+            self._ready.set()
+
+    def _receive(self) -> bool:
+        """Read one connection; return whether to reconnect."""
+        import httpx
+        from httpx_sse import SSEError, connect_sse
+
+        try:
+            with connect_sse(self._http, "GET", self._url, timeout=self._timeout) as source:
+                self._response = source.response
+                if self._stop.is_set() or source.response.status_code >= 300:
+                    return False
+                self._ready.set()
+                for event in source.iter_sse():
+                    if event.event == "message" and event.data:
+                        if not self._publish(RequestProgress.from_counts(event.json())):
+                            return False
+        except (httpx.RequestError, OSError):
+            return True
+        except (SSEError, ValueError, TypeError):
+            return False
+        finally:
+            self._response = None
+            self._ready.set()
+        return True
+
+    def _publish(self, update: RequestProgress) -> bool:
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            self._report(update)
+            return True
+
+
+def _report_upload(chunks: Iterable[bytes], total: int, report: ReportProgress) -> Iterator[bytes]:
+    """Observe HTTPX's encoded body using its documented content-generator pattern."""
+    started = updated = time.monotonic()
+    completed = 0
+    report(RequestProgress(RequestPhase.UPLOADING, total_bytes=total))
+    for chunk in chunks:
+        yield chunk
+        completed += len(chunk)
+        now = time.monotonic()
+        if now - updated >= UPLOAD_REPORT_INTERVAL_SECONDS or completed == total:
+            report(
+                RequestProgress(
+                    RequestPhase.UPLOADING,
+                    completed_bytes=completed,
+                    total_bytes=total,
+                    bytes_per_second=completed / max(now - started, 0.001),
+                )
+            )
+            updated = now
+    report(RequestProgress(RequestPhase.WAITING))

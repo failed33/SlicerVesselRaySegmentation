@@ -45,7 +45,7 @@ def test_direct_arg_and_portable_cli_use_the_same_predictor(
         ModelDeployment(workflow, FixedArtifactSource(artifact), None, NoParameters.model_validate),
         tmp_path / "requests",
     )
-    result = service.infer(InferenceRequest(case.image, NoParameters()))
+    result = service.infer(InferenceRequest(case.image, NoParameters()), None)
     direct = sitk.ReadImage(str(result.path))
     np.testing.assert_array_equal(sitk.GetArrayFromImage(direct), case.expected)
     assert result.metadata["runtime"] == "direct"
@@ -53,14 +53,7 @@ def test_direct_arg_and_portable_cli_use_the_same_predictor(
     assert list(service.work_dir.iterdir()) == [result.path]
 
     cli_output, cli_metadata = tmp_path / "cli-mask.nii.gz", tmp_path / "cli-metadata.json"
-    project = Path(__file__).resolve().parents[1]
-    environment = {
-        **os.environ,
-        "ORT_DISABLE_TELEMETRY": "1",
-        "PYTHONPATH": os.pathsep.join(
-            [str(project), str(project.parent / "inference/src"), os.environ.get("PYTHONPATH", "")]
-        ),
-    }
+    environment = {**os.environ, "ORT_DISABLE_TELEMETRY": "1"}
     subprocess.run(
         [
             sys.executable,
@@ -76,6 +69,8 @@ def test_direct_arg_and_portable_cli_use_the_same_predictor(
             str(cli_metadata),
             "--device",
             "cpu",
+            "--model-file",
+            "model.onnx",
         ],
         env=environment,
         capture_output=True,
@@ -100,7 +95,7 @@ def test_direct_failure_removes_request_workspace(
     artifact = ResolvedArtifact(ArtifactIdentity("synthetic-arg", "1", "fixture:arg"), tmp_path)
 
     def fail_after_partial_output(
-        self: ArgWorkflow, request: object, artifact: object, workspace: Path
+        self: ArgWorkflow, request: object, artifact: object, workspace: Path, progress: object
     ) -> None:
         (workspace / "partial.nii.gz").write_bytes(b"partial")
         raise failure_type("Inference failed after creating output")
@@ -113,6 +108,6 @@ def test_direct_failure_removes_request_workspace(
         tmp_path / "requests",
     )
     with pytest.raises(ExecutionError, match="Inference failed after creating output") as error:
-        service.infer(InferenceRequest(tmp_path / "input.nii.gz", NoParameters()))
+        service.infer(InferenceRequest(tmp_path / "input.nii.gz", NoParameters()), None)
     assert isinstance(error.value.__cause__, failure_type)
     assert not list(service.work_dir.iterdir())

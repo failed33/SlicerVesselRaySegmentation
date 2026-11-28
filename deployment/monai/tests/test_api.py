@@ -4,8 +4,10 @@ import asyncio
 import json
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import anyio
 import httpx
@@ -15,12 +17,14 @@ import SimpleITK as sitk
 from fastapi import BackgroundTasks, FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
+from label_inference.registry import RequestAlreadyUsed, RequestRegistry
 from model_artifacts import SelectedModel
 from monailabel.app import app as upstream_app
 from monailabel.config import settings
 from monailabel.endpoints.user.auth import User, get_current_user
 from monailabel.interfaces.utils.app import app_instance, clear_cache
 from pydantic import ValidationError
+from ray_patch_inference.schemas import RayPatchParameters
 from requests_toolbelt.multipart.decoder import MultipartDecoder
 
 from monai_service.adapters import mlflow as model_adapter
@@ -43,13 +47,9 @@ from monai_service.contracts import (
     Parameters,
 )
 from monai_service.models.arg import ArgWorkflow
-from monai_service.models.model_o import (
-    ModelOParameters,
-    ModelOSettings,
-    ModelOWorkflow,
-)
+from monai_service.models.model_o import ModelOSettings
 from monai_service.schemas.base import NoParameters
-from tests.fixtures import create_test_app
+from tests.fixtures import create_test_app, model_o_workflow
 
 
 def _route_inventory(app: FastAPI) -> set[tuple[str, str]]:
@@ -61,13 +61,20 @@ def _route_inventory(app: FastAPI) -> set[tuple[str, str]]:
 
 
 UPSTREAM_ROUTES = _route_inventory(upstream_app)
+PROGRESS_ROUTES = {
+    ("GET", "/infer/requests/{request_id}/events"),
+    ("DELETE", "/infer/requests/{request_id}"),
+}
 UPSTREAM_INFERENCE_SCHEMA = upstream_app.openapi()["paths"]["/infer/{model}"]
+# The service serves inference itself; its RBAC is checked by request below.
+SERVED_ROUTE = (("POST",), "/infer/{model}")
 UPSTREAM_DEPENDENCIES = {
     (tuple(sorted(route.methods)), route.path): tuple(
         dependency.call for dependency in route.dependant.dependencies
     )
     for route in iter_route_contexts(upstream_app.routes)
     if isinstance(route.original_route, APIRoute)
+    and (tuple(sorted(route.methods)), route.path) != SERVED_ROUTE
 }
 
 
@@ -130,7 +137,7 @@ def _read_result(response: httpx.Response, tmp_path: Path) -> tuple[sitk.Image, 
 
 
 def test_routes_and_rbac_dependencies_are_retained(client: TestClient) -> None:
-    assert _route_inventory(client.app) == UPSTREAM_ROUTES | {("POST", "/infer/{model}/stream")}
+    assert _route_inventory(client.app) == UPSTREAM_ROUTES | PROGRESS_ROUTES
     dependencies = {
         (tuple(sorted(route.methods)), route.path): tuple(
             dependency.call for dependency in route.dependant.dependencies
@@ -147,6 +154,120 @@ def test_routes_and_rbac_dependencies_are_retained(client: TestClient) -> None:
     schema_response = client.get("/openapi.json")
     assert schema_response.status_code == 200
     assert schema_response.json()["paths"]["/infer/{model}"] == UPSTREAM_INFERENCE_SCHEMA
+
+
+def test_task_operations_require_role_and_valid_identity(client: TestClient) -> None:
+    identity = str(uuid4())
+    client.app.dependency_overrides[get_current_user] = lambda: User(username="unprivileged")
+    assert client.get(f"/infer/requests/{identity}/events").status_code == 403
+    assert client.delete(f"/infer/requests/{identity}").status_code == 403
+    assert not client.app.state.inference_requests
+    client.app.dependency_overrides[get_current_user] = _authorized_user
+    assert client.get("/infer/requests/not-a-uuid/events").status_code == 422
+    assert client.delete("/infer/requests/not-a-uuid").status_code == 422
+    assert not client.app.state.inference_requests
+
+
+def test_task_operations_cannot_access_another_owner(
+    client: TestClient, volume: tuple[bytes, np.ndarray, sitk.Image]
+) -> None:
+    async def check() -> None:
+        identity = uuid4()
+        registry: RequestRegistry = client.app.state.inference_requests
+        # The other owner's progress observer keeps its registration alive.
+        with registry.observing(identity, "another-user") as other:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=client.app), base_url="http://test"
+            ) as http:
+                assert (await http.get(f"/infer/requests/{identity}/events")).status_code == 404
+                assert (await http.delete(f"/infer/requests/{identity}")).status_code == 404
+                response = await http.post(
+                    "/infer/smoke-test",
+                    headers={"X-Inference-Request-ID": str(identity)},
+                    files={"file": ("ct.nii.gz", volume[0])},
+                )
+                assert response.status_code == 404
+            assert not other.claimed and not other.cancel_scope.cancel_called
+        assert not registry
+
+    asyncio.run(check())
+
+
+def test_cancellation_during_upload_reaches_the_later_claim(
+    client: TestClient, volume: tuple[bytes, np.ndarray, sitk.Image]
+) -> None:
+    async def check() -> None:
+        identity = uuid4()
+        registry: RequestRegistry = client.app.state.inference_requests
+        reading, release = asyncio.Event(), asyncio.Event()
+        encoded = httpx.Request(
+            "POST", "http://test/infer/smoke-test", files={"file": ("ct.nii.gz", volume[0])}
+        )
+
+        async def upload():
+            reading.set()
+            await release.wait()
+            yield encoded.read()
+
+        with ExitStack() as observer:
+            registration = observer.enter_context(
+                registry.observing(identity, _authorized_user().username)
+            )
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=client.app), base_url="http://test"
+            ) as http:
+                inference = asyncio.create_task(
+                    http.post(
+                        "/infer/smoke-test",
+                        headers={
+                            "Content-Type": encoded.headers["Content-Type"],
+                            "X-Inference-Request-ID": str(identity),
+                        },
+                        content=upload(),
+                    )
+                )
+                try:
+                    await asyncio.wait_for(reading.wait(), 2)
+                    assert not registration.claimed
+                    observer.close()
+                    assert registry.get(identity) is registration
+                    cancellation = await http.delete(f"/infer/requests/{identity}")
+                    assert cancellation.status_code == 202
+                    assert registration.cancel_scope.cancel_called
+                finally:
+                    release.set()
+                assert (await inference).status_code == 409
+        assert not registry
+
+    asyncio.run(check())
+
+
+def test_upload_held_across_a_claim_cannot_reuse_it(client: TestClient) -> None:
+    async def check() -> None:
+        identity = uuid4()
+        registry: RequestRegistry = client.app.state.inference_requests
+        with ExitStack() as first:
+            first.enter_context(registry.claiming(identity, "test-user"))
+            with registry.holding(identity):
+                first.close()
+                with pytest.raises(RequestAlreadyUsed), registry.claiming(identity, "test-user"):
+                    pass
+        assert not registry
+
+    asyncio.run(check())
+
+
+def test_released_request_id_can_be_claimed_again(client: TestClient) -> None:
+    async def check() -> None:
+        identity = uuid4()
+        registry: RequestRegistry = client.app.state.inference_requests
+        with registry.claiming(identity, "test-user") as first:
+            pass
+        with registry.claiming(identity, "test-user") as second:
+            assert second is not first
+        assert not registry
+
+    asyncio.run(check())
 
 
 def test_production_app_does_not_advertise_test_fixture(client: TestClient, tmp_path: Path) -> None:
@@ -175,6 +296,62 @@ def test_native_lifespan_initializes_app(
         assert app_instance()._server_mode is True
         assert started_client.get("/info/").status_code == 200
         assert timer_starts == [False]
+
+
+def test_native_discovery_composes_the_service_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As ``monailabel start_server`` does: no service settings in the app conf.
+    monkeypatch.setattr(
+        settings, "MONAI_LABEL_APP_DIR", str(Path(__file__).resolve().parents[1] / "label_app")
+    )
+    monkeypatch.setattr(settings, "MONAI_LABEL_STUDIES", str(tmp_path / "studies"))
+    monkeypatch.setattr(settings, "MONAI_LABEL_APP_CONF", {})
+    monkeypatch.setattr(settings, "MONAI_LABEL_SESSION_PATH", "")
+    monkeypatch.setattr(settings, "MONAI_LABEL_SESSIONS", True)
+    monkeypatch.setattr(settings, "MONAI_LABEL_DATASTORE_AUTO_RELOAD", False)
+    monkeypatch.setenv("MONAI_SERVICE_WORK_DIR", str(tmp_path / "service"))
+    monkeypatch.setenv("MONAI_SERVICE_ENABLE_ARG", "true")
+    monkeypatch.setenv("MONAI_SERVICE_ARG_MODEL_DIR", str(tmp_path / "models" / "arg" / "1"))
+    clear_cache()
+    try:
+        instance = app_instance()
+        assert set(instance.info()["models"]) == {"arg_vessel"}
+        assert instance.service_settings.work_dir == tmp_path / "service"
+        sessions = str(tmp_path / "service" / "sessions")
+        assert settings.MONAI_LABEL_SESSION_PATH == sessions
+        assert instance.sessions().store_path == sessions
+    finally:
+        clear_cache()
+
+
+def test_reload_recomposes_the_app_and_keeps_in_flight_requests(client: TestClient) -> None:
+    async def check() -> None:
+        identity = uuid4()
+        registry: RequestRegistry = client.app.state.inference_requests
+        initial = app_instance()
+        with registry.observing(identity, "test-user") as registration:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=client.app), base_url="http://test"
+            ) as http:
+                assert (await http.post("/reload")).status_code == 200
+                assert set((await http.get("/info/")).json()["models"]) == {"smoke-test"}
+                reloaded = app_instance()
+                assert reloaded is not initial
+                assert reloaded.sessions().store_path == initial.sessions().store_path
+                assert client.app.state.inference_requests is registry
+                assert registry.find(identity, "test-user") is registration
+                events = [
+                    route
+                    for route in iter_route_contexts(client.app.routes)
+                    if route.path == "/infer/requests/{request_id}/events"
+                ]
+                assert len(events) == 1
+                assert (await http.delete(f"/infer/requests/{identity}")).status_code == 202
+            assert registration.cancel_scope.cancel_called
+        assert not registry
+
+    asyncio.run(check())
 
 
 DEFERRED_REQUESTS = [
@@ -256,11 +433,7 @@ def test_supported_native_output_formats_are_retained(
     response = client.post(
         "/infer/smoke-test",
         params={"output": output},
-        data={
-            "params": json.dumps(
-                {"save_label": False, "label_tag": "original", "logging": False, "timeout": 20}
-            )
-        },
+        data={"params": json.dumps({"label_tag": "original", "logging": False, "timeout": 20})},
         files={"file": ("ct.nii.gz", volume[0])},
     )
     assert response.status_code == 200, response.text
@@ -457,7 +630,13 @@ def test_registered_image_cannot_shortcut_to_a_cwd_file(
     response = client.post("/infer/smoke-test", params={"image": "ct"})
 
     assert response.status_code == 422, response.text
-    assert response.json() == {"detail": "Image identifier collides with a server filesystem path"}
+    assert response.json()["detail"] == [
+        {
+            "type": "path_collision",
+            "loc": ["query", "image"],
+            "msg": "Collides with a server filesystem path",
+        }
+    ]
     assert not worker_calls
 
 
@@ -491,7 +670,7 @@ def test_configured_datastore_identifiers_remain_opaque(
     ("path", "params", "expected"),
     [
         ("/infer/unknown", "{}", 404),
-        ("/infer/smoke-test", "{broken", 400),
+        ("/infer/smoke-test", "{broken", 422),
         ("/infer/smoke-test", "[]", 422),
         ("/infer/smoke-test", "null", 422),
         ("/infer/smoke-test", '"secret-value"', 422),
@@ -499,6 +678,7 @@ def test_configured_datastore_identifiers_remain_opaque(
         ("/infer/smoke-test", '{"image": "/other-volume.nii.gz"}', 422),
         ("/infer/smoke-test", '{"session": {}}', 422),
         ("/infer/smoke-test", '{"session_id": "other"}', 422),
+        ("/infer/smoke-test", '{"save_label": true}', 422),
         ("/infer/smoke-test", "{}", 422),
         ("/infer/smoke-test?session_id=absent", "{}", 404),
         ("/infer/smoke-test?output=invalid", "{}", 422),
@@ -513,6 +693,18 @@ def test_inference_validation_is_distinct_from_501(
     response = client.post(path, data={"params": params})
     assert response.status_code == expected, response.text
     assert response.json()["detail"] != "Not yet implemented"
+
+
+def test_reserved_request_fields_use_the_parameter_error_format(client: TestClient) -> None:
+    response = client.post("/infer/smoke-test", data={"params": '{"save_label": true}'})
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == [
+        {
+            "type": "reserved_field",
+            "loc": ["body", "params", "save_label"],
+            "msg": "Set by the request",
+        }
+    ]
 
 
 def test_inference_session_requires_a_session_store(
@@ -536,7 +728,7 @@ def test_worker_errors_and_upload_cleanup(
 ) -> None:
     uploaded_paths = []
 
-    def failed_worker(_service: Any, request: Any) -> Any:
+    def failed_worker(_service: Any, request: Any, _progress: Any) -> Any:
         assert isinstance(request.parameters, NoParameters)
         uploaded_paths.append(request.image)
         raise error_type("worker failed for test")
@@ -557,7 +749,7 @@ def test_blocking_inference_does_not_block_event_loop(
     started = threading.Event()
     release = threading.Event()
 
-    def delayed_worker(_service: Any, request: Any) -> InferenceResult:
+    def delayed_worker(_service: Any, request: Any, _progress: Any) -> InferenceResult:
         started.set()
         if not release.wait(5):
             raise ExecutionTimeout("test did not release worker")
@@ -593,7 +785,10 @@ def _deployment(
     executor: Executor | None = None,
 ) -> ModelDeployment[Parameters]:
     class NoExecution:
-        def run(self, invocation: Invocation) -> ExecutionResult:
+        supports_progress = False
+        supports_cancellation = False
+
+        def run(self, invocation: Invocation, progress: object) -> ExecutionResult:
             raise AssertionError("This request must not execute a workload")
 
     return ModelDeployment(
@@ -616,8 +811,8 @@ def test_registration_descriptors_are_advertised(client: TestClient, tmp_path: P
                 ),
                 "arbitrary-polyline-id": _deployment(
                     tmp_path,
-                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-                    ModelOParameters.model_validate,
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
+                    RayPatchParameters.model_validate,
                 ),
             },
         )
@@ -628,7 +823,7 @@ def test_registration_descriptors_are_advertised(client: TestClient, tmp_path: P
     assert models["arbitrary-polyline-id"]["config"]["input_profile"] == "polylines"
     assert models["arbitrary-image-id"]["labels"] == {"background": 0, "vessel": 1}
     assert models["arbitrary-image-id"]["title"] == ArgWorkflow().descriptor.title
-    assert _route_inventory(client.app) == UPSTREAM_ROUTES | {("POST", "/infer/{model}/stream")}
+    assert _route_inventory(client.app) == UPSTREAM_ROUTES | PROGRESS_ROUTES
 
 
 def test_dicom_seg_is_deferred_before_artifact_or_execution(
@@ -663,6 +858,23 @@ def test_dicom_seg_is_deferred_before_artifact_or_execution(
     assert not (tmp_path / "models").exists()
 
 
+def test_label_upload_is_deferred_before_execution(
+    client: TestClient,
+    volume: tuple[bytes, np.ndarray, sitk.Image],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "monai_service.application.InferenceService.infer",
+        lambda *args: pytest.fail("Deferred inputs must not run inference"),
+    )
+    response = client.post(
+        "/infer/smoke-test",
+        files={"file": ("ct.nii.gz", volume[0]), "label": ("scribbles.nii.gz", volume[0])},
+    )
+    assert response.status_code == 501, response.text
+    assert response.json() == {"detail": "Not yet implemented"}
+
+
 def test_deferred_dicom_seg_retains_native_auth(client: TestClient) -> None:
     client.app.dependency_overrides[get_current_user] = lambda: User(username="reader", roles=[])
     assert client.post("/infer/smoke-test?output=dicom_seg").status_code == 403
@@ -691,7 +903,10 @@ def test_request_captures_version_before_download_and_execution(
         return path
 
     class Executor:
-        def run(self, invocation: Any) -> ExecutionResult:
+        supports_progress = False
+        supports_cancellation = False
+
+        def run(self, invocation: Any, progress: Any) -> ExecutionResult:
             paths = {binding.name: binding.path for binding in invocation.bindings}
             events.append(("execute", paths["model"].name))
             assert (
@@ -832,9 +1047,56 @@ def test_parameter_parser_domain_errors_are_422_before_inference(
     )
     response = client.post("/infer/registered-model", files={"file": ("ct.nii.gz", volume[0])})
     assert response.status_code == 422, response.text
-    assert response.json() == {"detail": "Parameters rejected by this deployment"}
+    assert response.json()["detail"] == [
+        {
+            "type": "invalid_parameters",
+            "loc": ["body", "params"],
+            "msg": "Parameters rejected by this deployment",
+        }
+    ]
     assert not (tmp_path / "models").exists()
     assert not (tmp_path / "requests").exists()
+
+
+def test_model_o_polylines_outside_the_ct_are_422_before_execution(
+    client: TestClient,
+    volume: tuple[bytes, np.ndarray, sitk.Image],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model_path = tmp_path / "model-version-7"
+    model_path.mkdir()
+    selected = SelectedModel("ModelO", "7", "http://mlflow", "http://mlflow")
+    monkeypatch.setattr(model_adapter, "select_model", lambda _source: selected)
+    monkeypatch.setattr(model_adapter, "download_model", lambda _model, _cache: model_path)
+    create_app(
+        ServiceSettings(
+            tmp_path,
+            {
+                "polyline-model": _deployment(
+                    tmp_path,
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
+                    RayPatchParameters.model_validate,
+                )
+            },
+        )
+    )
+    # The CT has three slices; Z = 3.5 rounds half to even onto the missing slice 4.
+    outside = {"polylines_zyx": [[[0.0, 1.0, 1.0], [3.5, 1.0, 1.0]]]}
+    response = client.post(
+        "/infer/polyline-model",
+        files={"file": ("ct.nii.gz", volume[0])},
+        data={"params": json.dumps(outside)},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == [
+        {
+            "type": "invalid_parameters",
+            "loc": ["body", "params"],
+            "msg": "Polyline 0 has vertices outside the CT voxel grid [3, 4, 5]",
+        }
+    ]
+    assert not any((tmp_path / "requests").glob("*"))
 
 
 @pytest.mark.parametrize("point_count", [2, 60000])
@@ -859,7 +1121,10 @@ def test_model_o_prepares_validated_polylines_and_shared_provenance(
         return selected
 
     class Executor:
-        def run(self, invocation: Any) -> ExecutionResult:
+        supports_progress = False
+        supports_cancellation = False
+
+        def run(self, invocation: Any, progress: Any) -> ExecutionResult:
             paths = {binding.name: binding.path for binding in invocation.bindings}
             assert json.loads(paths["parameters"].read_text()) == {**parameters, "overlap": 0.5}
             assert paths["assets"] == tmp_path
@@ -879,8 +1144,8 @@ def test_model_o_prepares_validated_polylines_and_shared_provenance(
             {
                 "polyline-model": _deployment(
                     tmp_path,
-                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-                    ModelOParameters.model_validate,
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
+                    RayPatchParameters.model_validate,
                     Executor(),
                 )
             },
@@ -1024,8 +1289,8 @@ def test_model_o_invalid_options_are_422_before_artifact_resolution(
             {
                 "polyline-model": _deployment(
                     tmp_path,
-                    ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-                    ModelOParameters.model_validate,
+                    model_o_workflow(ModelOSettings(assets=tmp_path)),
+                    RayPatchParameters.model_validate,
                 )
             },
         )

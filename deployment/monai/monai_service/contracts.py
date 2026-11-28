@@ -5,10 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from threading import Event
-from typing import Generic, Protocol, TypeVar, runtime_checkable
+from typing import Generic, Literal, Protocol, TypeVar
 
 Parameters = TypeVar("Parameters")
+
+# The inputs a task needs besides the CT, advertised to clients by these names.
+type InputProfile = Literal["image", "polylines"]
+# Publishes completed and total patch counts of the running request, from any thread.
+type ProgressReport = Callable[[int, int], None]
 
 
 class InferenceError(RuntimeError):
@@ -31,18 +35,16 @@ class ExecutionTimeout(ExecutionError):
     """Execution exceeded the configured deadline."""
 
 
-class ExecutionCancelled(ExecutionError):
-    """The requesting client stopped consuming inference."""
-
-
 @dataclass(frozen=True)
 class ModelDescriptor:
     title: str
     description: str
     labels: Mapping[str, int]
     dimension: int
-    input_profile: str = "image"
+    input_profile: InputProfile
     task_type: str = "segmentation"
+    progress: bool = False
+    cancellable: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,21 +121,6 @@ class InferenceResult:
     metadata: Mapping[str, object] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class InferencePreview:
-    """An immutable snapshot whose owner releases it after transmission."""
-
-    path: Path
-    metadata: Mapping[str, object]
-    release: Callable[[], None]
-
-
-@dataclass(frozen=True)
-class ExecutionControl:
-    cancelled: Event
-    poll: Callable[[], None]
-
-
 class ArtifactSource(Protocol):
     def resolve(self) -> ResolvedArtifact:
         """Capture one immutable version and return its complete local directory."""
@@ -141,28 +128,18 @@ class ArtifactSource(Protocol):
 
 
 class Executor(Protocol):
-    def run(self, invocation: Invocation) -> ExecutionResult:
-        """Execute, retrieve writable outputs, and finish execution cleanup."""
+    @property
+    def supports_progress(self) -> bool: ...
+
+    @property
+    def supports_cancellation(self) -> bool: ...
+
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
+        """Execute, retrieve writable outputs, and finish execution cleanup.
+
+        Executors that support progress forward the worker's counts to ``progress``.
+        """
         ...
-
-
-@runtime_checkable
-class ObservableExecutor(Protocol):
-    def run_observed(self, invocation: Invocation, control: ExecutionControl) -> ExecutionResult:
-        """Poll request progress and stop isolated execution on cancellation."""
-        ...
-
-
-@runtime_checkable
-class StreamingWorkflow(Protocol[Parameters]):
-    def prepare_stream(
-        self,
-        request: InferenceRequest[Parameters],
-        artifact: ResolvedArtifact,
-        workspace: Path,
-    ) -> Invocation: ...
-
-    def read_preview(self, workspace: Path) -> InferencePreview | None: ...
 
 
 class InferenceWorkflow(Protocol[Parameters]):
@@ -170,9 +147,13 @@ class InferenceWorkflow(Protocol[Parameters]):
     def descriptor(self) -> ModelDescriptor: ...
 
     def infer(
-        self, request: InferenceRequest[Parameters], artifact: ResolvedArtifact, workspace: Path
+        self,
+        request: InferenceRequest[Parameters],
+        artifact: ResolvedArtifact,
+        workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
-        """Run inference directly in the Label environment."""
+        """Run inference directly in the Label environment, reporting to ``progress``."""
         ...
 
     def prepare(
@@ -180,14 +161,16 @@ class InferenceWorkflow(Protocol[Parameters]):
         request: InferenceRequest[Parameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        report_progress: bool,
     ) -> Invocation:
-        """Stage inputs and describe the complete operation."""
+        """Stage inputs and describe the complete operation.
+
+        ``report_progress`` asks a worker that counts its progress to report it.
+        """
         ...
 
-    def read_result(
-        self, request: InferenceRequest[Parameters], workspace: Path
-    ) -> InferenceResult:
-        """Validate and interpret workflow outputs within the workspace."""
+    def read_result(self, workspace: Path) -> InferenceResult:
+        """Validate and interpret the outputs the prepared operation left in the workspace."""
         ...
 
 

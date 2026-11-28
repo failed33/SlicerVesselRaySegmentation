@@ -19,11 +19,16 @@ class ScriptedPackageTest(unittest.TestCase):
             declared = {
                 "VesselRaySegmentation.py",
                 "Resources/Icons/VesselRaySegmentation.png",
-                "VesselRaySegmentationLib/Resources/requirements.txt",
+                "Resources/UI/VesselRaySegmentation.ui",
+                "SegmentEditorVesselIslandsLib/SegmentEditorEffect.png",
+                "pyproject.toml",
+                "VesselRaySegmentationLib/Resources/eventsource.js",
+                "VesselRaySegmentationLib/Resources/eventsource.LICENSE",
             }
             declared.update(
                 str(path.relative_to(module_root))
-                for path in (module_root / "VesselRaySegmentationLib").rglob("*.py")
+                for library in ("VesselRaySegmentationLib", "SegmentEditorVesselIslandsLib")
+                for path in (module_root / library).rglob("*.py")
             )
             self.assertEqual(
                 files,
@@ -70,7 +75,9 @@ class ScriptedPackageTest(unittest.TestCase):
             executable = runtime / "python"
             executable.write_text("#!/bin/sh\nexit 0\n")
             executable.chmod(0o755)
-            build_package(root / "package", "5.13", inference_wheel=wheel, desktop_runtime=runtime)
+            build_package(
+                root / "package", "5.13", inference_wheels=[wheel], desktop_runtime=runtime
+            )
             installed = root / "package/unpacked"
             self.assertEqual(
                 (

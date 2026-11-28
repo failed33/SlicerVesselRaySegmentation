@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["**/*.py", "**/pyproject.toml", "**/uv.lock", ".github/workflows/python-quality.yml"]
+    paths: ["**/*.py", "**/pyproject.toml", "**/uv.lock", "mise.toml", "mise.lock", ".github/workflows/python-quality.yml"]
   pull_request:
-    paths: ["**/*.py", "**/pyproject.toml", "**/uv.lock", ".github/workflows/python-quality.yml"]
+    paths: ["**/*.py", "**/pyproject.toml", "**/uv.lock", "mise.toml", "mise.lock", ".github/workflows/python-quality.yml"]
   workflow_dispatch:
 
 permissions:
@@ -30,33 +30,30 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-      - run: python -m pip install uv==0.12.23
+      - uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
+        with:
+          version: 2026.11.4
+          install_args: uv
       - run: uv sync --frozen
       - run: uv run --frozen ruff check .
       - run: uv run --frozen ruff format --check .
 
   pyrefly:
-    name: Pyrefly types / ${{ matrix.scope }}
+    name: Pyrefly types and import boundaries
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {scope: inference, project: deployment/inference, group: test, config: deployment/inference/pyproject.toml}
-          - {scope: monai, project: deployment/monai, group: dev, config: deployment/monai/pyproject.toml}
-          - {scope: application, project: deployment/monai, group: dev, config: pyproject.toml}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-      - run: python -m pip install uv==0.12.23
-      - name: Install the pinned development tools
-        run: uv sync --frozen
-      - name: Install the package-specific typing environment
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/${{ matrix.project }}/.venv-typecheck
-        run: uv sync --project "${{ matrix.project }}" --python 3.12 --frozen --all-extras --group "${{ matrix.group }}"
+      - uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
+        with:
+          version: 2026.11.4
+          install_args: uv
+      - name: Install the workspace typing environment
+        run: uv sync --frozen --all-packages --all-extras --group test
       - name: Check types with Pyrefly
-        run: uv run --frozen pyrefly check --config "${{ matrix.config }}" --output-format github
+        run: uv run --frozen pyrefly check --output-format github
+      - name: Check import boundaries
+        run: uv run --frozen lint-imports

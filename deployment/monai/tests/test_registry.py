@@ -18,12 +18,14 @@ from monai_service.schemas.base import NoParameters
 
 
 class OrdinaryImageWorkflow:
-    descriptor = ModelDescriptor("Another image model", "Registry fixture", {"target": 1}, 3)
+    descriptor = ModelDescriptor(
+        "Another image model", "Registry fixture", {"target": 1}, 3, "image"
+    )
 
-    def prepare(self, request, artifact, workspace):
+    def prepare(self, request, artifact, workspace, report_progress):
         raise AssertionError("Configuration must not execute inference")
 
-    def read_result(self, request, workspace):
+    def read_result(self, workspace):
         raise AssertionError("Configuration must not read inference output")
 
 
@@ -154,6 +156,23 @@ def test_missing_source_is_rejected_before_workflow_factory(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize(
+    "variable",
+    [
+        "MONAI_SERVICE_THIRD_MODEL_NAME",
+        "MONAI_SERVICE_THIRD_MODEL_ALIAS",
+        "MONAI_SERVICE_MLFLOW_TRACKING_URI",
+        "MONAI_SERVICE_MLFLOW_REGISTRY_URI",
+    ],
+)
+def test_blank_source_is_rejected_at_startup(variable, tmp_path, monkeypatch):
+    task = definition()
+    enable(monkeypatch, task.key)
+    monkeypatch.setenv(variable, " \t")
+    with pytest.raises(ValidationError):
+        from_env((task,), default_work_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
     "value, expected",
     [("true", True), ("yes", True), ("1", True), ("false", False), ("no", False), ("0", False)],
 )
@@ -181,6 +200,7 @@ def test_invalid_enable_flag_is_rejected_before_workflow_factory(value, tmp_path
         "monai_service.registry",
         "monai_service.models.arg",
         "monai_service.models.model_o",
+        "monai_service.models.model_p",
         "vessel_deployment",
     ],
 )

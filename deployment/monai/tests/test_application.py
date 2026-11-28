@@ -38,21 +38,26 @@ class DocumentParameters(BaseModel):
 
 
 class DocumentWorkflow:
-    descriptor = ModelDescriptor("Example", "Non-image output", {}, 0, "document", "other")
+    descriptor = ModelDescriptor("Example", "Non-image output", {}, 0, "image", "other")
 
-    def prepare(self, request: InferenceRequest[DocumentParameters], artifact, workspace):
+    def prepare(
+        self, request: InferenceRequest[DocumentParameters], artifact, workspace, report_progress
+    ):
         return Invocation(
             (request.parameters.text,), (FileBinding("output", workspace, writable=True),)
         )
 
-    def read_result(self, request, workspace):
+    def read_result(self, workspace):
         return InferenceResult(
             workspace / "result.txt", {"model_version": "untrusted", "characters": 5}
         )
 
 
 class DocumentExecutor:
-    def run(self, invocation):
+    supports_progress = False
+    supports_cancellation = False
+
+    def run(self, invocation, progress):
         (invocation.bindings[0].path / "result.txt").write_text(invocation.arguments[0])
         return ExecutionResult("test", "document-writer")
 
@@ -73,7 +78,7 @@ def make_service(tmp_path, *, workflow=None, executor=None):
 
 def test_service_transfers_only_result_and_captures_identity_once(tmp_path):
     service, artifacts = make_service(tmp_path)
-    result = service.infer(InferenceRequest(tmp_path / "input", DocumentParameters()))
+    result = service.infer(InferenceRequest(tmp_path / "input", DocumentParameters()), None)
     assert result.path.read_text() == "hello"
     assert list(service.work_dir.iterdir()) == [result.path]
     assert artifacts.calls == 1
@@ -92,20 +97,23 @@ def test_service_transfers_only_result_and_captures_identity_once(tmp_path):
 def test_application_passes_parsed_parameters_to_workflow(tmp_path):
     service, _ = make_service(tmp_path)
     parameters = service.deployment.parse_parameters({"text": "typed document"})
-    result = service.infer(InferenceRequest(tmp_path / "input", parameters))
+    result = service.infer(InferenceRequest(tmp_path / "input", parameters), None)
     assert result.path.read_text() == "typed document"
     result.path.unlink()
 
 
 def test_execution_failure_removes_partial_output(tmp_path):
     class FailingExecutor:
-        def run(self, invocation):
+        supports_progress = False
+        supports_cancellation = False
+
+        def run(self, invocation, progress):
             (invocation.bindings[0].path / "partial.txt").write_text("partial")
             raise ExecutionError("Worker failed")
 
     service, _ = make_service(tmp_path, executor=FailingExecutor())
     with pytest.raises(ExecutionError, match="Worker failed"):
-        service.infer(InferenceRequest(tmp_path / "input", DocumentParameters()))
+        service.infer(InferenceRequest(tmp_path / "input", DocumentParameters()), None)
     assert not list(service.work_dir.iterdir())
 
 
@@ -115,7 +123,7 @@ def test_unowned_result_is_rejected_without_deleting_external_file(tmp_path, res
     external.write_text("preserve")
 
     class InvalidResultWorkflow(DocumentWorkflow):
-        def read_result(self, request, workspace):
+        def read_result(self, workspace):
             result = workspace / "absent.txt"
             if result_kind == "external":
                 result = external
@@ -125,7 +133,7 @@ def test_unowned_result_is_rejected_without_deleting_external_file(tmp_path, res
 
     service, _ = make_service(tmp_path, workflow=InvalidResultWorkflow())
     with pytest.raises(ExecutionError):
-        service.infer(InferenceRequest(tmp_path / "input", DocumentParameters()))
+        service.infer(InferenceRequest(tmp_path / "input", DocumentParameters()), None)
     assert external.read_text() == "preserve"
     assert not list(service.work_dir.iterdir())
 

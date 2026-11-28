@@ -1,0 +1,276 @@
+{
+  "parameters": [
+    {
+      "name": "config",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "struct",
+          "name": "MergeConfig",
+          "fields": [
+            {
+              "name": "features",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 0,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "voxels",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 4,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "firstChunk",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 8,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "invocations",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 12,
+                "size": 4,
+                "elementStride": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "chunk_sum",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 1
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "chunk_max",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 2
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "chunk_count",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 3
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "feature_sum",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 4
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "access": "readWrite",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "feature_max",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 5
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "access": "readWrite",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "feature_count",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 6
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "access": "readWrite",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    }
+  ],
+  "entryPoints": [
+    {
+      "name": "main",
+      "stage": "compute",
+      "parameters": [
+        {
+          "name": "id",
+          "semanticName": "SV_DISPATCHTHREADID",
+          "type": {
+            "kind": "vector",
+            "elementCount": 3,
+            "elementType": {
+              "kind": "scalar",
+              "scalarType": "uint32"
+            }
+          }
+        }
+      ],
+      "threadGroupSize": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "config",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 0,
+            "used": 1
+          }
+        },
+        {
+          "name": "chunk_sum",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 1,
+            "used": 1
+          }
+        },
+        {
+          "name": "chunk_max",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 2,
+            "used": 1
+          }
+        },
+        {
+          "name": "chunk_count",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 3,
+            "used": 1
+          }
+        },
+        {
+          "name": "feature_sum",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 4,
+            "used": 1
+          }
+        },
+        {
+          "name": "feature_max",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 5,
+            "used": 1
+          }
+        },
+        {
+          "name": "feature_count",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 6,
+            "used": 1
+          }
+        }
+      ]
+    }
+  ],
+  "bindlessSpaceIndex": 1,
+  "build": {
+    "compiler": "2026.12",
+    "flags": [
+      "-target",
+      "wgsl",
+      "-entry",
+      "main",
+      "-stage",
+      "compute",
+      "-fp-mode",
+      "precise",
+      "-I",
+      "packages/vessel-rays/src/vessel_rays/webgpu",
+      "-DFIXED_POINT_SCALE=65536",
+      "-DRAY_LENGTH=120",
+      "-DWORKGROUP_SIZE=64"
+    ],
+    "constants": {
+      "FIXED_POINT_SCALE": 65536,
+      "RAY_LENGTH": 120,
+      "WORKGROUP_SIZE": 64
+    },
+    "source_sha256": "08abf316565f5789206e9d94af3ca51ecd6905785bb46e92cc25bac663ef308f",
+    "include_sha256": {},
+    "wgsl_sha256": "8619504c508d1fd81740124c84132ef2ec823355f47351afe24683aff5f5dcbf"
+  }
+}

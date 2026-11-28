@@ -5,11 +5,10 @@ source "$(dirname "$0")/common.sh"
 
 export UV_PROJECT_ENVIRONMENT="$PWD/build/backend/installed"
 export VRS_TEST_ENDPOINT_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
-uv sync --project deployment/monai --frozen --no-install-project --no-editable --group dev --extra arg --extra model-o --extra kubernetes
+uv sync --frozen --package monai-label-service --no-install-project --no-editable --group dev --extra arg --extra model-o --extra kubernetes
 
 # Build wheels from source distributions
-uv build deployment/inference --out-dir build/backend/dist
-uv build deployment/monai --out-dir build/backend/dist
+uv build --all-packages --out-dir build/backend/dist
 uv pip install --python build/backend/installed/bin/python --no-deps --reinstall build/backend/dist/*.whl
 
 

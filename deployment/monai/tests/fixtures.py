@@ -1,9 +1,12 @@
 """Test workflows composed through the same application ports as deployed models."""
 
 import sys
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
+import anyio
+from anyio.lowlevel import EventLoopToken, current_token
 from fastapi import FastAPI
 
 from monai_service.adapters.execution import LocalProcessExecutor
@@ -13,12 +16,13 @@ from monai_service.contracts import (
     ArtifactIdentity,
     Executor,
     InferenceRequest,
-    InferenceResult,
     Invocation,
     ModelDeployment,
     ModelDescriptor,
     ResolvedArtifact,
 )
+from monai_service.models import model_o
+from monai_service.models.ray_patch import RayPatchWorkflow
 from monai_service.schemas.base import NoParameters
 from monai_service.schemas.execution import ProcessConfig
 from monai_service.worker_io import (
@@ -46,17 +50,26 @@ class SmokeWorkflow:
             description="Test-only fixture; thresholds the input at zero.",
             labels={"background": 0, "test_foreground": 1},
             dimension=3,
+            input_profile="image",
         )
 
+    read_result = staticmethod(read_worker_result)
+
     def prepare(
-        self, request: InferenceRequest[NoParameters], artifact: ResolvedArtifact, workspace: Path
+        self,
+        request: InferenceRequest[NoParameters],
+        artifact: ResolvedArtifact,
+        workspace: Path,
+        report_progress: bool,
     ) -> Invocation:
         return prepare_worker_files(request.image, workspace)
 
-    def read_result(
-        self, request: InferenceRequest[NoParameters], workspace: Path
-    ) -> InferenceResult:
-        return read_worker_result(workspace)
+
+def model_o_workflow(
+    settings: model_o.ModelOSettings,
+) -> RayPatchWorkflow[model_o.ModelOSettings]:
+    """The ModelO workflow with explicit settings instead of the task's environment."""
+    return RayPatchWorkflow(model_o.DESCRIPTOR, settings, model_o.predict)
 
 
 def smoke_deployment(executor: Executor | None = None) -> ModelDeployment[NoParameters]:
@@ -76,6 +89,46 @@ def smoke_deployment(executor: Executor | None = None) -> ModelDeployment[NoPara
         ),
         NoParameters.model_validate,
     )
+
+
+@dataclass
+class RecordingProgress:
+    """Progress sink that records counts and calls ``on_publish`` with each one."""
+
+    on_publish: Callable[[int, int], None] = lambda _completed, _total: None
+    counts: list[tuple[int, int]] = field(default_factory=list)
+
+    def publish(self, completed: int, total: int) -> None:
+        self.counts.append((completed, total))
+        self.on_publish(completed, total)
+
+
+class NativeRequestHarness:
+    """Run sync work as the native route does: in an AnyIO worker thread inside the
+    request's cancel scope."""
+
+    def __init__(self) -> None:
+        self.cancelled = False
+        self._scope: anyio.CancelScope | None = None
+        self._token: EventLoopToken | None = None
+
+    def cancel(self) -> None:
+        """Cancel from any thread, as the DELETE route does on the event loop."""
+        assert self._scope is not None and self._token is not None
+        anyio.from_thread.run_sync(self._scope.cancel, token=self._token)
+
+    def run[T](self, work: Callable[[], T]) -> T | None:
+        """Return the work's result, or None once cancellation ended it."""
+        return anyio.run(self._run, work)
+
+    async def _run[T](self, work: Callable[[], T]) -> T | None:
+        self._token = current_token()
+        try:
+            with anyio.CancelScope() as self._scope:
+                return await anyio.to_thread.run_sync(work)
+            return None
+        finally:
+            self.cancelled = self._scope is not None and self._scope.cancelled_caught
 
 
 def create_test_app(service_settings: ServiceSettings, executor: Executor | None = None) -> FastAPI:
