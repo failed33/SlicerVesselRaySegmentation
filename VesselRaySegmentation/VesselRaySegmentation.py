@@ -263,12 +263,16 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
             for name, profile in [
                 ("arg", "image"),
                 ("model_o", "polylines"),
+                ("model_p", "polylines"),
                 ("unknown", "other"),
             ]
         }
-        arg, model_o = VesselRaySegmentationLogic.select_models(models)
+        arg, refinement = VesselRaySegmentationLogic.select_models(models)
         self.assertEqual([model.name for model in arg], ["arg"])
-        self.assertEqual([model.name for model in model_o], ["model_o"])
+        self.assertEqual([model.name for model in refinement], ["model_p", "model_o"])
+        del models["model_p"]
+        _, refinement = VesselRaySegmentationLogic.select_models(models)
+        self.assertEqual([model.name for model in refinement], ["model_o"])
 
     def test_widget_has_production_workflow(self) -> None:
         module = slicer.app.moduleManager().module("VesselRaySegmentation")

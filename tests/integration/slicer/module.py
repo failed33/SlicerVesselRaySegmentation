@@ -251,7 +251,8 @@ async def test_hosted_workflow(
         await _settled(panel)
         _assert_idle(panel, "Connected")
         assert [model.name for model in panel.arg_models] == ["arg-fixture"]
-        assert [model.name for model in panel.model_o_models] == ["model-o-fixture"]
+        assert [model.name for model in panel.model_o_models] == ["model_p", "model-o-fixture"]
+        assert panel.model_o_model.currentIndex == 0
         panel.run_arg()
         # The click is acknowledged before the deferred scene capture runs.
         assert panel.pending and not panel.feedback.progress.isHidden()
@@ -309,7 +310,7 @@ async def test_hosted_workflow(
             "status": "passed",
             "arg_voxels": 28,
             "cleaned_voxels": 26,
-            "model_o_voxels": [3, 2],
+            "refinement_voxels": [3, 2],
             "request_feedback": "passed",
             "scene_close_discards_result": True,
             "patch_progress": "passed",

@@ -146,10 +146,13 @@ class VesselRaySegmentationLogic:
     def select_models(
         models: dict[str, ModelDescriptor],
     ) -> tuple[list[ModelDescriptor], list[ModelDescriptor]]:
-        """Split presegmentation and refinement models; unknown input profiles are unsupported."""
+        """Group supported input profiles and offer ModelP first for refinement."""
         return (
             [model for model in models.values() if model.input_profile == "image"],
-            [model for model in models.values() if model.input_profile == "polylines"],
+            sorted(
+                (model for model in models.values() if model.input_profile == "polylines"),
+                key=lambda model: model.name != "model_p",
+            ),
         )
 
     def capture(self, volume: Any) -> VolumeSnapshot:

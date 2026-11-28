@@ -3,7 +3,7 @@
 This repository contains the ... inference backend, MONAI Label
 service, scripted module. Model files will be provided separately
 
-The workflow is endpoint setup → ARG vessel inference → island removal and manual trimming → centerline generation and editing → ModelO inference.
+The workflow is endpoint setup → ARG vessel inference → island removal and manual trimming → centerline generation and editing → vessel refinement.
 
 Another part of this repository is to provide the runtime for local fully WebGPU based and WASM ready ONNX based inference for the nnU-Net and other ray based model. We also want to provide the MONAI Label inference server, that can be hosted on the same machine with native GPU  acceleration, including scheduling on a kubernetes cluster and ROCm GPU (RX 6600, RX 7900XT), DGX Spark and HPC environment with NVIDIA A100 and H100. The setup was tested for all of these use cases (and I dont have a consumer NVIDIA card ...).
 
@@ -93,7 +93,9 @@ Physical GPU, full workflow and extension-installation checks remain release gat
 ## Application workflow
 
 Configure one MONAI Label endpoint and refresh its model catalogue. The module
-uses the server's image and polyline input profiles to offer ARG and ModelO models.
+uses the server's image and polyline input profiles to offer presegmentation and
+refinement models. ModelP is selected by default when the endpoint advertises it.
+ModelO remains selectable when served.
 Choose the CT and run ARG. "Clean up a copy" creates a separate segmentation and
 opens it in Segment Editor with the module's "Vessel islands" effect: a log-scale
 island-size histogram, a minimum-size slider with live preview, and Apply. Islands
@@ -106,7 +108,7 @@ makes the same VTK and VMTK calls as SlicerVMTK's ExtractCenterline, so every ho
 with VMTK's Python modules extracts the same network.
 Before meshing, vessels that touch only at a voxel edge or corner are bridged so
 each 26-connected vessel yields one network; the segmentation is not modified.
-Review and edit the resulting native Markups curves before ModelO. Curves can
+Review and edit the resulting native Markups curves before refinement. Curves can
 also be created manually or imported; the client reads their world coordinates
 and preserves continuous positions on the submitted CT grid.
 

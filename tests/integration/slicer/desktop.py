@@ -42,7 +42,7 @@ try:
                 deadline = asyncio.get_running_loop().time() + 45
                 while sum(event["kind"] == kind for event in endpoint.events()) < count:
                     if asyncio.get_running_loop().time() > deadline:
-                        raise TimeoutError("The final ModelO request did not enter inference")
+                        raise TimeoutError("The final refinement request did not enter inference")
                     await asyncio.sleep(0.01)
 
             async def wait_for_request(number):

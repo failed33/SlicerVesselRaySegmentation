@@ -9,6 +9,8 @@ import sys
 from copy import deepcopy
 from pathlib import Path
 
+from model_p_inference.manifest import MANIFEST
+
 
 def logging_config() -> dict:
     """Use Uvicorn's native handlers with concise application lifecycle records."""
@@ -25,12 +27,17 @@ def logging_config() -> dict:
 
 
 def service_environment(root: Path, *, model_p: Path | None = None) -> dict[str, str]:
-    """Serve ARG and ModelO from ``root/models``, and ModelP from its bundle when given."""
+    """Serve ARG and the installed refinement models from ``root/models``."""
+    model_o = root / "models/model_o"
+    default_bundle = root / "models/model_p"
+    if model_p is None and (default_bundle / MANIFEST).is_file():
+        model_p = default_bundle
+    enable_model_o = model_p is None or model_o.is_dir()
     environment = {
         "MONAI_SERVICE_ENABLE_ARG": "true",
-        "MONAI_SERVICE_ENABLE_MODEL_O": "true",
+        "MONAI_SERVICE_ENABLE_MODEL_O": "true" if enable_model_o else "false",
         "MONAI_SERVICE_ARG_MODEL_DIR": str(root / "models/arg"),
-        "MONAI_SERVICE_MODEL_O_MODEL_DIR": str(root / "models/model_o"),
+        "MONAI_SERVICE_MODEL_O_MODEL_DIR": str(model_o),
         "MONAI_SERVICE_ARG_DEVICE": "gpu",
         "MONAI_SERVICE_MODEL_O_BACKEND": "cuda",
         "MONAI_SERVICE_WORK_DIR": str(root / "runtime"),
@@ -39,7 +46,9 @@ def service_environment(root: Path, *, model_p: Path | None = None) -> dict[str,
         "MONAI_LABEL_DATASTORE_AUTO_RELOAD": "false",
         "MONAI_LABEL_SESSION_EXPIRY": "3600",
     }
-    workers = [("ARG", "arg"), ("MODEL_O", "model_o")]
+    workers = [("ARG", "arg")]
+    if enable_model_o:
+        workers.append(("MODEL_O", "model_o"))
     if model_p is not None:
         environment["MONAI_SERVICE_ENABLE_MODEL_P"] = "true"
         environment["MONAI_SERVICE_MODEL_P_MODEL_DIR"] = str(model_p)
@@ -59,7 +68,7 @@ def main() -> None:
     parser.add_argument("--root", type=Path, required=True, help="Deployment directory")
     parser.add_argument("--host", default="127.0.0.1", help="Address to listen on")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--model-p", type=Path, help="Exported ModelP bundle directory")
+    parser.add_argument("--model-p", type=Path, help="Override the bundle at ROOT/models/model_p")
     args = parser.parse_args()
     os.environ.update(service_environment(args.root, model_p=args.model_p))
 

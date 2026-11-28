@@ -51,8 +51,9 @@ their device is unavailable, and a failed request is never rerun on another devi
 Result metadata names the device used in `backend` and `provider`. Model weights are
 supplied separately.
 
-ModelP is a separate, opt-in `polylines` task (`MONAI_SERVICE_ENABLE_MODEL_P`)
-with the same request schema and the same environment as ModelO: the `model-o`
+ModelP is the default refinement model in Slicer when advertised. For a custom
+service configuration, enable its `polylines` task with `MONAI_SERVICE_ENABLE_MODEL_P`.
+It uses the same request schema and environment as ModelO, with the `model-o`
 extra or the `model-o`/`model-o-cuda` groups. Its settings are
 `MONAI_SERVICE_MODEL_P_BACKEND` (`auto`, `dawn`, `cuda` or `cpu`, as for ModelO),
 `MONAI_SERVICE_MODEL_P_ASSETS` for Dawn, `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH` and the session sizes
@@ -91,9 +92,9 @@ uses the matching backend. The existing `model_o` target supplies Dawn.
 
 ## Local model files
 
-For a CUDA deployment with `models/arg` and `models/model_o` beneath one root,
-the installed application entry point configures both process workers and starts
-the service on localhost:
+For a CUDA deployment with `models/arg` and a ModelP bundle at `models/model_p`
+beneath one root, the installed application entry point configures the process
+workers and starts the service on localhost:
 
 ```sh
 .venv/bin/slicerray-serve --root /absolute/deployment-directory
@@ -101,8 +102,11 @@ the service on localhost:
 
 It uses `runtime` beneath that directory for work and native sessions. The
 workers use the same Python environment as the entry point. `--port` defaults
-to 8000 and `--host` to `127.0.0.1`. `--model-p /absolute/bundle` additionally
-serves ModelP from an exported bundle directory on CUDA. Environment activation and scheduler resource selection belong to the
+to 8000 and `--host` to `127.0.0.1`. The launcher discovers ModelP through
+`models/model_p/manifest.json`. Use `--model-p /absolute/bundle` to override the
+bundle location. When `models/model_o` also exists, clients can select ModelO.
+Deployments with only ARG and ModelO can use the same command.
+Environment activation and scheduler resource selection belong to the
 deployment that invokes this command.
 
 Serve downloaded MLflow artifacts without registry access on the server:

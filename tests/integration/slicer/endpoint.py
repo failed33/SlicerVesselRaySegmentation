@@ -22,7 +22,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 DEFAULT_TOKEN = "workflow-test-token"
-MODELS = {"arg": "arg-fixture", "model_o": "model-o-fixture"}
+MODELS = {"arg": "arg-fixture", "model_o": "model-o-fixture", "model_p": "model_p"}
 
 
 @dataclass(frozen=True)
@@ -170,11 +170,12 @@ def create_application(
     @dataclass(frozen=True)
     class SyntheticWorkflow(SmokeWorkflow):
         profile: InputProfile
+        title: str
 
         @property
         def descriptor(self):
             return ModelDescriptor(
-                title="Synthetic ARG" if self.profile == "image" else "Synthetic ModelO",
+                title=self.title,
                 description="Test-only uploaded-image/geometry computation; no trained weights.",
                 labels={"background": 0, "vessel": 1},
                 dimension=3,
@@ -228,10 +229,19 @@ def create_application(
             work_dir,
             {
                 MODELS["arg"]: ModelDeployment(
-                    SyntheticWorkflow("image"), artifact, executor, NoParameters.model_validate
+                    SyntheticWorkflow("image", "Synthetic ARG"),
+                    artifact,
+                    executor,
+                    NoParameters.model_validate,
                 ),
                 MODELS["model_o"]: ModelDeployment(
-                    SyntheticWorkflow("polylines"),
+                    SyntheticWorkflow("polylines", "Synthetic ModelO"),
+                    artifact,
+                    executor,
+                    RayPatchParameters.model_validate,
+                ),
+                MODELS["model_p"]: ModelDeployment(
+                    SyntheticWorkflow("polylines", "Synthetic ModelP"),
                     artifact,
                     executor,
                     RayPatchParameters.model_validate,

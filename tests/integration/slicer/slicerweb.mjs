@@ -134,7 +134,7 @@ json.dumps(test_installed_module(sysconfig.get_paths()["purelib"] + "/slicer_hom
         if (events.filter((event) => event.kind === kind).length >= count) return;
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      throw new Error(`The final ModelO request did not reach ${kind}`);
+      throw new Error(`The final refinement request did not reach ${kind}`);
     }
     await page.exposeFunction("_workflowRequestStarted", async (number) => {
       await waitForInference("inference-start", number);
@@ -161,7 +161,7 @@ json.dumps(await test_hosted_workflow(_workflow_endpoint, _workflow_token, _work
     const events = (await readFile(path.join(output, "endpoint/events.jsonl"), "utf8"))
       .trim().split("\n").map(JSON.parse);
     report.hosted_workflow.uploads = events.filter((event) => event.method === "PUT").length;
-    assert.equal(report.hosted_workflow.uploads, 1, "ARG and ModelO must share one CT upload");
+    assert.equal(report.hosted_workflow.uploads, 1, "Presegmentation and refinement must share one CT upload");
     const starts = events.filter((event) => event.kind === "inference-start");
     const finishes = events.filter((event) => event.kind === "inference");
     assert.equal(starts.length, 5);
