@@ -1,29 +1,48 @@
-"""Download the current stable or nightly Linux Slicer application."""
+"""Download and verify the current stable or nightly Linux Slicer application."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import subprocess
 import tarfile
-import urllib.request
 from pathlib import Path
+
+DISCOVERY = "https://download.slicer.org"
+# The package server behind download.slicer.org. Its file endpoint serves byte ranges,
+# so an interrupted download resumes; the item endpoint that the discovery redirects to
+# starts over.
+PACKAGES = "https://slicer-packages.kitware.com/api/v1"
+
+
+def fetch(url: str, destination: Path) -> Path:
+    # wget resumes a cut connection where it stopped and gives up after --tries.
+    command = ["wget", "--no-verbose", "--tries=20", "--waitretry=10", "--retry-connrefused"]
+    command += ["--timeout=30", f"--output-document={destination}", url]
+    if subprocess.run(command, check=False).returncode != 0:
+        raise SystemExit(f"Slicer's download server did not deliver {url}")
+    return destination
 
 
 def download(channel: str, output: Path) -> dict[str, str]:
     stability = {"stable": "release", "nightly": "nightly"}[channel]
-    base = "https://download.slicer.org"
-    with urllib.request.urlopen(
-        f"{base}/find?os=linux&stability={stability}", timeout=60
-    ) as response:
-        metadata = json.load(response)
     output.mkdir(parents=True, exist_ok=True)
-    (output / "download.json").write_text(json.dumps(metadata, indent=2) + "\n")
-    archive = output / "slicer.tar.gz"
-    with urllib.request.urlopen(base + metadata["download_url"], timeout=120) as response:
-        with archive.open("wb") as destination:
-            while chunk := response.read(1024 * 1024):
-                destination.write(chunk)
+    query = f"{DISCOVERY}/find?os=linux&stability={stability}"
+    metadata = json.loads(fetch(query, output / "download.json").read_text())
+    # A rebuild can replace an item's file and leave the item's metadata behind; the file
+    # record describes the bytes that are served.
+    item = metadata["download_url"].rsplit("/", 1)[-1]
+    files = json.loads(fetch(f"{PACKAGES}/item/{item}/files", output / "files.json").read_text())
+    if len(files) != 1:
+        raise ValueError("Expected exactly one file in the Slicer package item")
+    record = files[0]
+    archive = fetch(f"{PACKAGES}/file/{record['_id']}/download", output / "slicer.tar.gz")
+    with archive.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha512").hexdigest()
+    if archive.stat().st_size != record["size"] or digest != record["sha512"]:
+        raise ValueError(f"The download does not match the size and SHA-512 of {record['name']}")
     with tarfile.open(archive) as package:
         package.extractall(output / "application", filter="data")
     executables = list((output / "application").glob("*/Slicer"))

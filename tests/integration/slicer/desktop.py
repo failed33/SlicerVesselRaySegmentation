@@ -1,6 +1,7 @@
 """Entry point executed by Slicer's --python-script option after module discovery."""
 
 import asyncio
+import importlib.metadata
 import json
 import os
 import subprocess
@@ -15,33 +16,41 @@ from module import test_hosted_workflow, test_installed_module
 
 report = Path(os.environ["TEST_REPORT"])
 try:
-    from slicer.packaging import load_requirements, pip_install
+    from slicer.packaging import load_pyproject_dependencies, pip_install
 
     modules = list(Path(os.environ["PACKAGE_ROOT"]).glob("lib/Slicer-*/qt-scripted-modules"))
-    requirements = modules[0] / "VesselRaySegmentationLib/Resources/requirements.txt"
-    pip_install([str(req) for req in load_requirements(requirements)], show_progress=False)
+    declared = load_pyproject_dependencies(modules[0] / "pyproject.toml")
+    preinstalled = os.environ.get("VRS_TEST_PREINSTALLED_REQUIREMENTS") == "1"
+    if preinstalled:
+        for requirement in declared:
+            assert requirement.specifier.contains(importlib.metadata.version(requirement.name))
+    else:
+        pip_install([str(req) for req in declared], show_progress=False)
     result = test_installed_module(os.environ["PACKAGE_ROOT"])
+    result["dependency_setup"] = "preinstalled-and-validated" if preinstalled else "native-pip"
     endpoint_python = os.environ.get("VRS_TEST_ENDPOINT_PYTHON")
     if endpoint_python:
         from endpoint import start_endpoint
 
         with start_endpoint(
-            report.parent / "endpoint", python=Path(endpoint_python), hold_request=4
+            report.parent / f"{report.stem}-endpoint",
+            python=Path(endpoint_python),
+            hold_request=(4, 5),
         ) as endpoint:
 
-            async def wait_for_event(kind):
+            async def wait_for_event(kind, count):
                 deadline = asyncio.get_running_loop().time() + 45
-                while sum(event["kind"] == kind for event in endpoint.events()) < 4:
+                while sum(event["kind"] == kind for event in endpoint.events()) < count:
                     if asyncio.get_running_loop().time() > deadline:
-                        raise TimeoutError("The final ModelO request did not enter inference")
+                        raise TimeoutError("The final refinement request did not enter inference")
                     await asyncio.sleep(0.01)
 
-            async def wait_for_request():
-                await wait_for_event("inference-start")
+            async def wait_for_request(number):
+                await wait_for_event("inference-start", number)
 
-            async def release_request():
-                endpoint.release_inference()
-                await wait_for_event("inference")
+            async def release_request(number):
+                endpoint.release_inference(number)
+                await wait_for_event("inference", number - 1)
 
             result["hosted_workflow"] = asyncio.run(
                 test_hosted_workflow(
@@ -54,6 +63,14 @@ try:
             result["hosted_workflow"]["uploads"] = len(uploads)
             starts = [event for event in events if event["kind"] == "inference-start"]
             finishes = [event for event in events if event["kind"] == "inference"]
+            assert len(starts) == 5 and len(finishes) == 4, events
+            cancels = [
+                event
+                for event in events
+                if event.get("method") == "DELETE"
+                and event.get("path", "").startswith("/infer/requests/")
+            ]
+            assert len(cancels) == 1 and cancels[0]["status"] == 202, events
             closed = result["hosted_workflow"]["scene_closed_at"]
             assert starts[-1]["timestamp"] < closed < finishes[-1]["timestamp"], events
     package_root = Path(os.environ["PACKAGE_ROOT"]).resolve()

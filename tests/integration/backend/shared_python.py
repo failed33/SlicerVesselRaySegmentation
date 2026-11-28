@@ -27,7 +27,7 @@ _FORBIDDEN = (
 
 
 def check_numerical_profile(application: Path) -> dict[str, object]:
-    # dawn_ort ships in the same wheel but must not load in the numerical profile.
+    # dawn_ort ships in vessel-gpu, a dependency, but must not load in the numerical profile.
     unexpected = [
         name
         for name in _FORBIDDEN
@@ -38,12 +38,13 @@ def check_numerical_profile(application: Path) -> dict[str, object]:
     modules = (
         "arg_inference",
         "arg_inference.plans",
-        "model_o_inference.geometry",
-        "model_o_inference.preparation",
-        "model_o_inference.planning",
-        "model_o_inference.stitching",
-        "model_o_inference.shader_contract",
-        "model_o_inference.shaders",
+        "ray_patch_inference.geometry",
+        "ray_patch_inference.preparation",
+        "ray_patch_inference.planning",
+        "ray_patch_inference.stitching",
+        "ray_patch_inference.shader_contract",
+        "ray_patch_inference.shaders",
+        "vessel_rays.shaders",
     )
     installed = Path(sysconfig.get_path("purelib")).resolve()
     locations = {}
@@ -60,16 +61,17 @@ def check_numerical_profile(application: Path) -> dict[str, object]:
     unexpected = sorted(loaded.intersection(_FORBIDDEN))
     if unexpected:
         raise AssertionError(f"Numerical preparation imported unrelated packages: {unexpected}")
-    load_shader = importlib.import_module("model_o_inference.shaders").load_shader
-    if not all(load_shader(name).code for name in ("patch_inputs",)):
-        raise AssertionError("The installed wheel omitted ModelO WGSL")
+    patch_shader = importlib.import_module("ray_patch_inference.shaders").patch_shader
+    raw_profile_shader = importlib.import_module("vessel_rays.shaders").raw_profile_shader
+    if not (patch_shader("wgsl").code and raw_profile_shader("wgsl").code):
+        raise AssertionError("The installed wheels omitted generated WGSL")
     return {
         "status": "passed",
         "python": sys.version.split()[0],
         "profile": "numerical",
         "versions": {
             name: importlib.metadata.version(name)
-            for name in ("vessel-inference", "numpy", "scipy")
+            for name in ("vessel-rays", "vessel-gpu", "vessel-inference", "numpy", "scipy")
         },
         "source_imports": False,
         "module_paths": locations,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
@@ -14,10 +14,10 @@ import numpy as np
 from cuda_ort import initialize_cuda
 from cuda_ort.host import CudaHost
 from model_o import attach_model, generate, generate_dense
-from model_o_inference.cuda_inputs import CudaPatchInputs
 from model_o_inference.cuda_runtime import CudaPatchInference
-from model_o_inference.inputs import PackedRayCase
-from model_o_inference.stitching import mask_from_logits
+from ray_patch_inference.cuda_inputs import CudaPatchInputs
+from ray_patch_inference.inputs import PackedRayCase
+from ray_patch_inference.stitching import mask_from_logits
 
 
 def run(directory: Path) -> dict:
@@ -36,7 +36,7 @@ def run(directory: Path) -> dict:
         resources.callback(builder.close)
         pipeline = CudaPatchInference(host, directory / "selected.onnx", case, device_volume)
         resources.callback(pipeline.close)
-        assignments = pipeline.native_session.get_provider_graph_assignment_info()
+        assignments = pipeline.session.native_session.get_provider_graph_assignment_info()
         cuda_nodes = sum(
             len(group.get_nodes())
             for group in assignments
@@ -65,8 +65,7 @@ def run(directory: Path) -> dict:
                 errors[output["name"]] = float(
                     np.abs(actual.astype(np.float64) - expected.astype(np.float64)).max()
                 )
-            with ExitStack() as pending_resources:
-                pending = pipeline.submit(case, pending_resources)
+            with closing(pipeline.submit(case)) as pending:
                 mask = pipeline.collect(pending)
                 logits = pending.logits.numpy().reshape(-1)
             reference = np.fromfile(directory / spec["model_logits"], np.float32)

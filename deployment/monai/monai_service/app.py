@@ -1,17 +1,20 @@
-"""Compose the released MONAI Label server with registered inference services."""
+"""Select the registered inference app for the released MONAI Label server."""
 
 from pathlib import Path
 
 from fastapi import FastAPI
 from monailabel.config import settings
-from monailabel.interfaces.utils.app import clear_cache
+from monailabel.interfaces.utils.app import app_instance, clear_cache
 
 from monai_service.config import ServiceSettings
-from monai_service.native_api import configure_routes
 
 
 def create_app(service_settings: ServiceSettings) -> FastAPI:
-    """Configure one released Label server per process, as upstream expects."""
+    """Configure one released Label server per process, as upstream expects.
+
+    The Label app in ``label_app/main.py`` composes the service; it is created here so
+    that its routes serve the first request.
+    """
     settings.MONAI_LABEL_APP_DIR = str(Path(__file__).resolve().parents[1] / "label_app")
     if not settings.MONAI_LABEL_STUDIES:
         settings.MONAI_LABEL_STUDIES = str(service_settings.work_dir / "studies")
@@ -22,8 +25,8 @@ def create_app(service_settings: ServiceSettings) -> FastAPI:
     settings.MONAI_LABEL_TASKS_SCORING = False
     settings.MONAI_LABEL_TASKS_BATCH_INFER = False
     clear_cache()
+    app_instance()
 
     from monailabel.app import app
 
-    configure_routes(app)
     return app

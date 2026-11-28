@@ -8,12 +8,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import BinaryIO
+
+from label_inference.control import check_cancelled
+from pydantic import TypeAdapter, ValidationError
 
 from monai_service.adapters.bindings import (
     binding_destination,
@@ -21,17 +26,17 @@ from monai_service.adapters.bindings import (
     resolve_binding_paths,
 )
 from monai_service.contracts import (
-    ExecutionCancelled,
-    ExecutionControl,
     ExecutionError,
     ExecutionResult,
     ExecutionTimeout,
     FileBinding,
     Invocation,
+    ProgressReport,
 )
 from monai_service.schemas.execution import ContainerConfig, ProcessConfig
 
 STDERR_TAIL_BYTES = 8192
+CANCELLATION_POLL_SECONDS = 0.2
 logger = logging.getLogger(__name__)
 type ProcessCleanup = Callable[[], None]
 
@@ -96,12 +101,16 @@ def _log_failure(stderr_log: BinaryIO) -> None:
 
 
 def _start_process(
-    command: list[str], environment: Mapping[str, str] | None, stderr_log: BinaryIO
+    command: list[str],
+    environment: Mapping[str, str] | None,
+    stderr_log: BinaryIO,
+    *,
+    progress: bool = False,
 ) -> subprocess.Popen[bytes]:
     try:
         return subprocess.Popen(
             command,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if progress else subprocess.DEVNULL,
             stderr=stderr_log,
             start_new_session=os.name == "posix",
             env={**os.environ, **(environment or {})},
@@ -111,10 +120,12 @@ def _start_process(
 
 
 def _wait_for_exit(process: subprocess.Popen[bytes], timeout: float) -> int:
-    try:
-        return process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as error:
-        raise ExecutionTimeout("Inference process exceeded its execution deadline") from error
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        check_cancelled()
+        with suppress(subprocess.TimeoutExpired):
+            return process.wait(timeout=min(CANCELLATION_POLL_SECONDS, remaining))
+    raise ExecutionTimeout("Inference process exceeded its execution deadline")
 
 
 def _finish_process(
@@ -134,45 +145,68 @@ def _finish_process(
                 cleanup()
 
 
+@dataclass(frozen=True)
+class _PatchCounts:
+    """A count record a worker prints on stdout; other fields and lines are ignored."""
+
+    completed: int
+    total: int
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.completed <= self.total:
+            raise ValueError("Invalid patch progress counts")
+
+
+_patch_counts = TypeAdapter(_PatchCounts)
+
+
+def _read_worker_progress(stream: BinaryIO, report: ProgressReport) -> None:
+    """Report count records and drain output even if observation is unavailable."""
+    reporting = True
+    for line in stream:
+        try:
+            counts = _patch_counts.validate_json(line, strict=True)
+        except ValidationError:
+            continue
+        if reporting:
+            try:
+                report(counts.completed, counts.total)
+            except Exception:
+                logger.warning("Inference progress updates unavailable", exc_info=True)
+                reporting = False
+
+
 def _run_process(
     command: list[str],
     timeout: float,
     environment: Mapping[str, str] | None,
+    progress: ProgressReport | None,
     cleanup: ProcessCleanup | None = None,
-    control: ExecutionControl | None = None,
 ) -> None:
+    check_cancelled()
     # Spool stderr to disk; only the bounded tail is read on failure.
-    if control is not None and control.cancelled.is_set():
-        raise ExecutionCancelled("Inference stream was cancelled")
     with tempfile.TemporaryFile() as stderr_log:
-        process = _start_process(command, environment, stderr_log)
+        process = _start_process(command, environment, stderr_log, progress=progress is not None)
         exit_code: int | None = None
+        reader: threading.Thread | None = None
         try:
-            exit_code = (
-                _wait_for_exit(process, timeout)
-                if control is None
-                else _wait_observed(process, timeout, control)
-            )
+            if progress is not None:
+                assert process.stdout is not None
+                reader = threading.Thread(
+                    target=_read_worker_progress, args=(process.stdout, progress), daemon=True
+                )
+                reader.start()
+            exit_code = _wait_for_exit(process, timeout)
         finally:
-            _finish_process(process, exit_code, stderr_log, cleanup)
+            try:
+                _finish_process(process, exit_code, stderr_log, cleanup)
+            finally:
+                if reader is not None:
+                    reader.join(timeout=5)
+                if (reader is None or not reader.is_alive()) and process.stdout is not None:
+                    process.stdout.close()
         if exit_code != 0:
             raise ExecutionError(f"Inference process exited unsuccessfully with status {exit_code}")
-
-
-def _wait_observed(
-    process: subprocess.Popen[bytes], timeout: float, control: ExecutionControl
-) -> int:
-    deadline = time.monotonic() + timeout
-    while True:
-        if control.cancelled.is_set():
-            raise ExecutionCancelled("Inference stream was cancelled")
-        control.poll()
-        if (exit_code := process.poll()) is not None:
-            return exit_code
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ExecutionTimeout("Inference process exceeded its execution deadline")
-        control.cancelled.wait(min(0.1, remaining))
 
 
 def _container_bindings(
@@ -192,30 +226,27 @@ def _container_bindings(
 
 @dataclass(frozen=True)
 class LocalProcessExecutor:
+    supports_progress = True
+    supports_cancellation = True
+
     config: ProcessConfig
 
-    def run(self, invocation: Invocation) -> ExecutionResult:
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
         paths = resolve_binding_paths(invocation.bindings)
         _run_process(
             [*self.config.command, *expand_arguments(invocation, paths)],
             self.config.timeout_seconds,
             self.config.environment,
-        )
-        return ExecutionResult("process", " ".join(self.config.command))
-
-    def run_observed(self, invocation: Invocation, control: ExecutionControl) -> ExecutionResult:
-        paths = resolve_binding_paths(invocation.bindings)
-        _run_process(
-            [*self.config.command, *expand_arguments(invocation, paths)],
-            self.config.timeout_seconds,
-            self.config.environment,
-            control=control,
+            progress,
         )
         return ExecutionResult("process", " ".join(self.config.command))
 
 
 @dataclass(frozen=True)
 class DockerExecutor:
+    supports_progress = True
+    supports_cancellation = True
+
     config: ContainerConfig
 
     def _command(self, invocation: Invocation, name: str) -> list[str]:
@@ -249,23 +280,13 @@ class DockerExecutor:
             return
         raise ExecutionError("Could not clean up inference container")
 
-    def run(self, invocation: Invocation) -> ExecutionResult:
+    def run(self, invocation: Invocation, progress: ProgressReport | None) -> ExecutionResult:
         name = f"inference-{uuid.uuid4().hex}"
         _run_process(
             self._command(invocation, name),
             self.config.timeout_seconds,
             None,
+            progress,
             cleanup=lambda: self._remove_container(name),
-        )
-        return ExecutionResult("docker", self.config.image)
-
-    def run_observed(self, invocation: Invocation, control: ExecutionControl) -> ExecutionResult:
-        name = f"inference-{uuid.uuid4().hex}"
-        _run_process(
-            self._command(invocation, name),
-            self.config.timeout_seconds,
-            None,
-            cleanup=lambda: self._remove_container(name),
-            control=control,
         )
         return ExecutionResult("docker", self.config.image)

@@ -19,7 +19,6 @@ settings.MONAI_LABEL_AUTH_ENABLE = True
 # ORT 1.30 imports otherwise write a telemetry session file into the working directory.
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 PROJECT = Path(__file__).resolve().parents[1]
-WORKER_PATHS = (PROJECT, PROJECT.parent / "inference/src")
 
 
 @pytest.fixture
@@ -34,9 +33,9 @@ def live_service(tmp_path):
             "MLFLOW_DISABLE_TELEMETRY": "true",
             **overrides,
         }
-        # pytest's pythonpath setting does not reach the real server/worker processes.
+        # The service's tests package (for example tests.asgi) is not installed.
         environment["PYTHONPATH"] = os.pathsep.join(
-            [*map(str, WORKER_PATHS), environment.get("PYTHONPATH", "")]
+            [str(PROJECT), environment.get("PYTHONPATH", "")]
         )
         with socket.socket() as listener, (tmp_path / "server.log").open("w+") as log:
             listener.bind(("127.0.0.1", 0))

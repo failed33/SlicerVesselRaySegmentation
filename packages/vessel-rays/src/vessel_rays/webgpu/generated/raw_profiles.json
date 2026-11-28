@@ -1,0 +1,347 @@
+{
+  "parameters": [
+    {
+      "name": "config",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 0
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "struct",
+          "name": "RawConfig",
+          "fields": [
+            {
+              "name": "depth",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 0,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "height",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 4,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "width",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 8,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "rayCount",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 12,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "samples",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 16,
+                "size": 4,
+                "elementStride": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "volume_zyx",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 1
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "lattice",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 2
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "resultType": {
+          "kind": "struct",
+          "name": "RayLattice",
+          "fields": [
+            {
+              "name": "originZ",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 0,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "originY",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 4,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "originX",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 8,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stepZ",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 12,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stepY",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 16,
+                "size": 4,
+                "elementStride": 0
+              }
+            },
+            {
+              "name": "stepX",
+              "type": {
+                "kind": "scalar",
+                "scalarType": "int32"
+              },
+              "binding": {
+                "kind": "uniform",
+                "offset": 20,
+                "size": 4,
+                "elementStride": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "hu",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 3
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "access": "readWrite",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "float32"
+        }
+      }
+    },
+    {
+      "name": "voxel_indices",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 4
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "access": "readWrite",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "int32"
+        }
+      }
+    },
+    {
+      "name": "valid_lengths",
+      "binding": {
+        "kind": "descriptorTableSlot",
+        "index": 5
+      },
+      "type": {
+        "kind": "resource",
+        "baseShape": "structuredBuffer",
+        "access": "readWrite",
+        "resultType": {
+          "kind": "scalar",
+          "scalarType": "int32"
+        }
+      }
+    }
+  ],
+  "entryPoints": [
+    {
+      "name": "main",
+      "stage": "compute",
+      "parameters": [
+        {
+          "name": "id",
+          "semanticName": "SV_DISPATCHTHREADID",
+          "type": {
+            "kind": "vector",
+            "elementCount": 3,
+            "elementType": {
+              "kind": "scalar",
+              "scalarType": "uint32"
+            }
+          }
+        }
+      ],
+      "threadGroupSize": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "config",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 0,
+            "used": 1
+          }
+        },
+        {
+          "name": "volume_zyx",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 1,
+            "used": 1
+          }
+        },
+        {
+          "name": "lattice",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 2,
+            "used": 1
+          }
+        },
+        {
+          "name": "hu",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 3,
+            "used": 1
+          }
+        },
+        {
+          "name": "voxel_indices",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 4,
+            "used": 1
+          }
+        },
+        {
+          "name": "valid_lengths",
+          "binding": {
+            "kind": "descriptorTableSlot",
+            "index": 5,
+            "used": 1
+          }
+        }
+      ]
+    }
+  ],
+  "bindlessSpaceIndex": 1,
+  "build": {
+    "compiler": "2026.12",
+    "flags": [
+      "-target",
+      "wgsl",
+      "-entry",
+      "main",
+      "-stage",
+      "compute",
+      "-fp-mode",
+      "precise",
+      "-I",
+      "packages/vessel-rays/src/vessel_rays/webgpu",
+      "-DFIXED_POINT_SCALE=65536",
+      "-DWORKGROUP_SIZE=64"
+    ],
+    "constants": {
+      "FIXED_POINT_SCALE": 65536,
+      "WORKGROUP_SIZE": 64
+    },
+    "source_sha256": "9a9e7934b44a0d4cfcce45f519c71d6fed2d9aa0b115192986c9b1948fea7188",
+    "include_sha256": {
+      "ray_lattice.slang": "9b4c16bc7f4a733a7c37079b996dac6ce408e81429cee3e3e177dc47eb4f95fa",
+      "rays.slang": "252504593eaf2b492948417fdc7ed8bfefce4fbcb2e868e3c9e94d5d373f9ae3"
+    },
+    "wgsl_sha256": "1fb27780eb1284e559361220f3c6cb87cf111c92a6fb81a55a879e3409d0233e"
+  }
+}

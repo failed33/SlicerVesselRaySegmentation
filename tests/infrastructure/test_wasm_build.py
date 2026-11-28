@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tools.packaging.build_wasm import (
-    INFERENCE,
+    GPU_PACKAGE,
     RUNTIME_FILES,
     build_command,
     ensure_commonjs_boundary,
@@ -130,7 +130,7 @@ class WasmBuildTest(unittest.TestCase):
             self.assertFalse((root / "dist").exists())
 
     def test_esm_hunk_applies_and_rejects_changed_upstream_context(self) -> None:
-        patch = INFERENCE / "wasm/ort-webgpu-esm.patch"
+        patch = GPU_PACKAGE / "wasm/ort-webgpu-esm.patch"
         excerpt = """      format: 'iife',
     });
   }

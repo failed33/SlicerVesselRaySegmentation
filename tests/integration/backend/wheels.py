@@ -31,11 +31,15 @@ if TYPE_CHECKING:
 def check_installed_packages() -> dict[str, str]:
     locations = {}
     for name in (
+        "vessel_rays",
         "dawn_ort",
         "cuda_ort",
         "arg_inference",
+        "ray_patch_inference",
         "model_o_inference",
         "monai_service",
+        "label_inference",
+        "model_artifacts",
         "asgi",
         "vessel_deployment",
         "label_app.main",
@@ -45,11 +49,12 @@ def check_installed_packages() -> dict[str, str]:
         path = Path(spec.origin).resolve()
         assert path.is_relative_to(Path(sys.prefix).resolve()), (name, path, sys.prefix)
         locations[name] = str(path.relative_to(sys.prefix))
-    from model_o_inference.shaders import load_shader
+    from ray_patch_inference.shaders import patch_shader
+    from vessel_rays.shaders import raw_profile_shader
 
-    for name in ("patch_inputs",):
-        assert "@compute" in load_shader(name).code
-        assert "__global__" in load_shader(name, "cuda").code
+    for load in (patch_shader, raw_profile_shader):
+        assert "@compute" in load("wgsl").code
+        assert "__global__" in load("cuda").code
     return locations
 
 
@@ -227,6 +232,8 @@ def check_worker_container(root: Path, case: ArgCase, image: str) -> dict:
             str(metadata),
             "--device",
             "cpu",
+            "--model-file",
+            "model.onnx",
         ],
         check=True,
         timeout=90,
@@ -291,7 +298,13 @@ def main() -> None:
             "packages": locations,
             "versions": {
                 name: importlib.metadata.version(name)
-                for name in ("vessel-inference", "monai-label-service", "onnxruntime", "monailabel")
+                for name in (
+                    "vessel-gpu",
+                    "vessel-inference",
+                    "monai-label-service",
+                    "onnxruntime",
+                    "monailabel",
+                )
             },
             "http": checks,
             "worker_container": worker,

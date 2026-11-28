@@ -47,10 +47,20 @@ the platform packages when the extension is submitted. The retired VPT C++ appli
   pending response and reject stale result imports. Browser requests cross the
   real fetch/CORS boundary. Endpoint dependencies live in a separate test
   environment and are not installed in Slicer or Pyodide.
-- Automatic VMTK extraction is checked when ExtractCenterline is installed,
-  including endpoint coverage. Otherwise the test verifies an explicit unavailable
-  state; manual/imported editable Markups remain supported. SlicerWeb currently
-  does not bundle VMTK.
+  The synthetic tasks run through the production process executor and native
+  inference route. A server-side barrier holds completion while the test checks
+  request activity and locked controls. Playwright also checks that feedback in the DOM.
+- Automatic VMTK extraction is checked when VMTK is installed, including endpoint
+  coverage. Where SlicerVMTK's ExtractCenterline is installed too, each surface's
+  network must equal the one its logic computes. Otherwise the test verifies an
+  explicit unavailable state; manual/imported editable Markups remain supported.
+  SlicerWeb currently does not bundle VMTK.
+- The workflow library also runs in a host with only the `slicer-core`, `vtk` and
+  `vmtk` wheels: no Qt, no CTK, no SimpleITK and no Slicer module system. In a bare
+  MRML scene it imports ARG from the native endpoint, copies and filters the
+  segment, extracts VMTK centerlines and submits them to ModelO, with requests
+  scheduled on an asyncio loop. Import Linter keeps its logic, transport, task and
+  vessel modules free of Qt, CTK and the module's user interface.
 - Local infrastructure tests use real temporary Git repositories to check
   publication rules, and CMake/CPack to check archive contents and source bytes.
 
@@ -87,7 +97,10 @@ when checking a different executor. It can start independently of the automatic
 pipeline's prerequisites. Set the runner-tag variable when creating a web/API
 pipeline; variables supplied when playing a manual job do not reselect its runner.
 
-GitLab caches uv dependencies by lockfile and job role, and compiler results by
+Every job installs the pinned mise and only the tools it needs from `mise.lock`
+with `mise install --locked` (see [Tools](#tools)); GitLab caches those installs by
+`mise.toml` and `mise.lock`, and GitHub's `jdx/mise-action` caches them by the same
+files. GitLab caches uv dependencies by lockfile and job role, and compiler results by
 platform and pinned runtime/toolchain. Native and WASM compiler caches are
 separate and bounded to 2 GiB each. Emscripten system libraries and npm downloads
 are cached alongside the corresponding build. No virtual environment, application
@@ -153,31 +166,74 @@ after selecting the extension revision it should use.
 
 ## Run locally
 
+### Tools
+
+`mise.toml` pins the standalone developer and CI tools. `mise.lock` records the
+download URL and SHA-256 checksum of each for Linux x86-64, Linux ARM64 and macOS
+ARM64 (`lockfile_platforms`); `mise install` verifies every download against it.
+Install mise 2026.11.4 or newer, because older releases cannot read this lockfile
+format. Then, once per checkout:
+
+```sh
+mise trust
+mise install --locked
+```
+
+Run the commands below in a shell where `mise activate` is loaded, or prefix them
+with `mise exec --`. Shader generation needs the real compiler directory on `PATH`,
+which both provide; mise shims do not.
+
+| Tool | Owner | Reason |
+| --- | --- | --- |
+| uv, CMake, Ninja, ccache, Node.js, ShellCheck, Slang compiler | `mise.toml` | Standalone release binaries that must match locally, in CI and on clusters |
+| Python interpreters | uv (`requires-python`, `uv python`) | The workspace selects its interpreter; mise pins only the `uv` binary |
+| Ruff, Pyrefly, Import Linter, pytest and other Python tools | `uv.lock` | Resolved with the workspace |
+| Dawn, ONNX Runtime, their patches and the Emscripten SDK | `packages/vessel-gpu/native/pins.cmake`, `packages/vessel-gpu/wasm/toolchain.json` | Fetched or built from pinned commits |
+| Compilers, Make, Git, wget, Vulkan/Mesa, Xvfb, GUI libraries, Docker | apt (`tools/ci/bootstrap.sh`, workflow steps) | System packages tied to the OS image |
+| uv and CMake inside images | `deployment/monai/Dockerfile.workers` | Container builds pin their own build tools |
+
+To change a tool, edit its version in `mise.toml`, run `mise lock` to record all
+three platforms, run `mise install --locked` and commit both files. A Slang update
+also changes `VERSION` in `tools/packaging/compile_shaders.py` and regenerates the
+shaders.
+
 ### Python quality
 
 `Python quality` runs required Pyrefly type checks separately from Ruff linting
-and formatting. The root virtual development project pins Pyrefly 0.55.0 and
-Ruff 0.15.6; it is not an installable extension or runtime dependency.
+and formatting. The root virtual development project is the uv workspace root.
+It pins Pyrefly 0.55.0 and Ruff 0.15.6 and holds their only configuration; it is
+not an installable extension or runtime dependency. `uv sync` installs only these
+tools. The workspace environment adds `vessel-rays`, `vessel-gpu`, `vessel-inference` and the
+MONAI service as editable installs from the one lockfile:
 
 ```sh
 uv sync --frozen
 uv run --frozen ruff check .
 uv run --frozen ruff format --check .
-UV_PROJECT_ENVIRONMENT="$PWD/deployment/inference/.venv-typecheck" \
-  uv sync --project deployment/inference --python 3.12 --frozen --all-extras --group test
-UV_PROJECT_ENVIRONMENT="$PWD/deployment/monai/.venv-typecheck" \
-  uv sync --project deployment/monai --python 3.12 --frozen --all-extras --group dev
-uv run --frozen pyrefly check --config pyproject.toml
-uv run --frozen pyrefly check --config deployment/inference/pyproject.toml
-uv run --frozen pyrefly check --config deployment/monai/pyproject.toml
+uv sync --frozen --all-packages --all-extras --group native --group test
+uv run --frozen pyrefly check
+uv run --frozen lint-imports
+.venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-gpu/tests packages/vessel-inference/tests
+.venv/bin/python -m pytest -q deployment/monai/tests
 ```
 
-The application configuration covers the Slicer module, packaging/publication
-tools and infrastructure/integration tests. It explicitly permits missing host
-modules supplied by Slicer, SlicerVMTK and Pyodide; real application tests still
-validate those APIs. Backend checks keep their package-specific environments so
-native and MONAI dependency profiles are not mixed. No type-error categories are
-disabled to pass these gates.
+The Pyrefly configuration covers the distributions, the Slicer module,
+packaging/publication tools and infrastructure/integration tests. It explicitly
+permits missing host modules supplied by Slicer, SlicerVMTK and Pyodide; real
+application tests still validate those APIs. The root `pyproject.toml` declares
+the service's CUDA groups in conflict with every name of an extra or group that
+installs CPU ONNX Runtime. uv rejects a request by those names in every workspace
+package, so one entry per name covers the service, `vessel-inference` and `vessel-gpu`.
+The CUDA groups are excluded from this environment
+and selected only with `--package monai-label-service --group ...`.
+No type-error categories are disabled to pass these gates. Import Linter contracts
+in the root `pyproject.toml` layer the distributions (`vessel_rays` below the GPU
+runtimes, below model inference, below the service) and keep the service's
+adapters, tasks and schemas separated. The ARG, ModelO and ModelP tasks are
+independent; ModelO and ModelP share only `monai_service.models.ray_patch`, and
+`model_o_inference` and `model_p_inference` share only `ray_patch_inference`. The AST
+and subprocess boundary tests
+additionally pin each package's third-party allow-list and lazy imports.
 
 Infrastructure tests:
 
@@ -202,7 +258,12 @@ xvfb-run -a /path/to/Slicer --no-splash --no-main-window --testing \
   --python-script "$PWD/tests/integration/slicer/desktop.py"
 ```
 
-Browser tests need Python 3.12+, CMake, Make, Git, Node 22+ and Chrome:
+Acceptance installs the module's declared requirements through Slicer's Python
+launcher. If that launcher is unavailable, install them into an isolated directory
+on Slicer's Python path and set `VRS_TEST_PREINSTALLED_REQUIREMENTS=1`. The harness
+validates their installed versions and records this setup in the report.
+
+Browser tests need Python 3.12+, Make, Git, Chrome and the mise tools:
 
 ```sh
 python3 tools/runtimes/prepare_slicerweb.py --output build/web-runtime
@@ -218,22 +279,37 @@ node tests/integration/slicer/slicerweb.mjs build/web-runtime/SlicerWeb build/we
 
 ## Application workflow acceptance
 
-The shipped module implements endpoint setup, ARG inference, connected-component
-cleanup and trimming, editable centerlines, and ModelO inference. Cleanup uses
-component count or minimum physical volume and preserves the raw ARG segmentation.
+The shipped module implements endpoint setup, ARG inference, island
+cleanup and trimming, editable centerlines, and ModelO inference. Cleanup removes
+islands below a minimum voxel size and preserves the raw ARG segmentation.
 Trimming opens the host's Segment Editor on the selected cleanup segment.
 
 Pure geometry/transport tests live in `VesselRaySegmentation/Testing/Python`.
+Native response decoding is checked there with binary payloads and malformed
+responses. Real socket tests hold inference behind a server barrier and verify
+that the request stays pending without endpoint polling. Service tests cover
+SSE counts, disconnect/reconnection, cancellation, terminal errors and cleanup.
+Keep these checks at their
+owning seams rather than repeating every failure scenario in the GUI matrix.
+MIME fixtures use HTTPX's encoder. Event validation and ordering tests consume
+typed events without HTTP or Qt; the HTTP test holds the real worker behind an
+explicit release barrier instead of asserting response timing.
 Run them with the installed Label test environment to include real HTTP tests:
 
 ```sh
-uv sync --project deployment/monai --frozen --group dev
-VRS_TEST_ENDPOINT_PYTHON="$PWD/deployment/monai/.venv/bin/python" \
-  deployment/monai/.venv/bin/python -m pytest -q VesselRaySegmentation/Testing/Python
+uv sync --frozen --all-packages --all-extras
+VRS_TEST_ENDPOINT_PYTHON="$PWD/.venv/bin/python" \
+  .venv/bin/python -m pytest -q VesselRaySegmentation/Testing/Python
+```
+
+The library acceptance without Qt runs the same endpoint:
+
+```sh
+bash tools/ci/mrml.sh
 ```
 
 Set the same `VRS_TEST_ENDPOINT_PYTHON` for the desktop command above. For browser
-acceptance, add `--endpoint-python "$PWD/deployment/monai/.venv/bin/python"` to
+acceptance, add `--endpoint-python "$PWD/.venv/bin/python"` to
 `slicerweb.mjs`. Reports distinguish MRML tests, automatic VMTK availability,
 synthetic endpoint workflow and compiled inference runtime acceptance.
 
@@ -254,9 +330,9 @@ release gates. Scripted packaging does not establish a catalog-ready SDK build.
 ## Backend validation
 
 `backend-ci.yml` runs independently from the stable/nightly/SlicerWeb application checks.
-It builds wheel and source distributions for both production packages using uv
-0.12.23. A fresh dependency environment comes from the existing lockfile; built
-wheels replace source-built packages before acceptance. `python -I` and package
+It builds wheel and source distributions for all workspace distributions using the
+uv pinned in `mise.toml`. A fresh dependency environment comes from the workspace
+lockfile; built wheels replace source-built packages before acceptance. `python -I` and package
 origin assertions reject accidental source imports. Tests start the installed
 `asgi:app`, use a temporary MLflow registry and execute an input-dependent ONNX
 fixture in both direct and process modes through real HTTP. Container acceptance
@@ -305,10 +381,16 @@ parity, clinical accuracy, the complete workflow or a catalog-ready SDK release.
 Build a desktop package after compiling and bundling native assets:
 
 ```sh
-uv build deployment/inference --out-dir build/backend/dist
+uv build packages/vessel-rays --out-dir build/backend/dist
+uv build packages/vessel-gpu --out-dir build/backend/dist
+uv build packages/vessel-inference --out-dir build/backend/dist
 python tools/packaging/bundle_desktop.py --native-archive build/backend/native/dawn-ort-linux-x86_64.zip \
+  --wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl \
+  --wheel build/backend/dist/vessel_gpu-0.1.0-py3-none-any.whl \
   --wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl --output build/desktop-runtime
 python tools/packaging/build_scripted.py --slicer-version 5.10 \
+  --inference-wheel build/backend/dist/vessel_rays-0.1.0-py3-none-any.whl \
+  --inference-wheel build/backend/dist/vessel_gpu-0.1.0-py3-none-any.whl \
   --inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl \
   --desktop-runtime build/desktop-runtime/desktop-linux-x86_64 --output build/desktop-package
 build/desktop-runtime/desktop-linux-x86_64/python/bin/python3 tests/integration/runtime/fixtures.py --output build/runtime-fixtures
@@ -319,9 +401,9 @@ Software-only hosts also need `VRS_RUNTIME_ALLOW_SOFTWARE=1` and
 `ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER=1`. Select the native archive and bundle
 directory for the current platform; use the downloaded Slicer's reported version.
 
-For browser acceptance, build the [WASM component](../deployment/inference/wasm/README.md),
-then add `--inference-wheel build/backend/dist/vessel_inference-0.1.0-py3-none-any.whl`
-and `--wasm-runtime build/wasm/dist` to the scripted packaging command above.
+For browser acceptance, build the [WASM component](../packages/vessel-gpu/wasm/README.md),
+then add the three `--inference-wheel` arguments and `--wasm-runtime build/wasm/dist`
+to the scripted packaging command above.
 After creating the SlicerWeb wheel and building its web app, invoke:
 
 ```sh
@@ -330,7 +412,7 @@ node tests/integration/slicer/slicerweb.mjs build/web-runtime/SlicerWeb build/we
 ```
 
 The separate shared-Python matrix accepts installed wheels on Python 3.12 and
-3.14 with only NumPy/SciPy. Native/Label lockfiles remain scoped to Python 3.12
+3.14 with only NumPy/SciPy. The workspace lockfile remains scoped to Python 3.12
 because the Label dependency set requires NumPy below 2, while newer Python
 versions need newer numerical wheels. Generated WGSL/reflection resources are packaged from the typed Slang sources;
 the compiler and SlangPy are not runtime dependencies.
@@ -383,22 +465,32 @@ under ignored `build/shader-research/`, including `compiler.json`,
 
 ### Production shader build and contract
 
-The ModelO ray builder is authored in
-`deployment/inference/src/model_o_inference/webgpu/patch_inputs.slang`. Slang 2026.12 generates the WGSL and reflection resources in
+The v6 ray-patch input builder, shared by ray-patch models, is authored in
+`packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang`. It
+textually includes the shared Q16 rounding, clamped trilinear sampling and ray
+stepping in `packages/vessel-rays/src/vessel_rays/webgpu/rays.slang`; a Slang
+module `import` cannot reference the including kernel's buffers, and inclusion
+keeps the generated ModelO WGSL byte-identical to the previously inlined source.
+The raw-profile kernel `vessel_rays/webgpu/raw_profiles.slang` includes the same
+source and implements `CpuRawProfileSampler`'s contract on a GPU. Slang 2026.12
+generates WGSL, CUDA and reflection resources in each kernel's
 `webgpu/generated/`. Python does not rewrite shader source at runtime.
 
-Regenerate after editing the shader or the shared constants:
+Regenerate every kernel after editing a shader or the shared constants:
 
 ```sh
-python tools/packaging/compile_shaders.py
-python tools/packaging/compile_shaders.py --check
+mise exec -- python tools/packaging/compile_shaders.py
+mise exec -- python tools/packaging/compile_shaders.py --check
 ```
 
-The tool downloads an official compiler archive pinned by platform and SHA-256
-into ignored `build/slang/`. Linux x86-64 and macOS ARM64 are supported build
-hosts. `--compiler /path/to/slangc` uses an existing 2026.12 compiler. Generation
-uses precise floating-point mode and records source/WGSL digests, compiler flags
-and the shared Python constants in the reflection JSON. CI regenerates on Linux
+The tool runs the `slangc` on `PATH`, which is the official 2026.12 release that
+mise installs; `--compiler /path/to/slangc` selects another 2026.12 compiler. mise
+keeps the whole release archive, because generation copies
+`include/slang-cuda-prelude.h` and `LICENSE` from beside the compiler's `bin/`.
+`--check` compiles into a temporary directory and writes nothing. Generation
+uses precise floating-point mode and records source, included-source and
+generated-code digests, compiler flags and the Python constants in the
+reflection JSON; `vessel_rays.shaders.load_shader` verifies them at load time. CI regenerates on Linux
 and rejects stale checked resources. Ordinary source-distribution and wheel
 builds consume those resources without downloading or installing a compiler.
 SlangPy and Slang-RHI are not application dependencies.
@@ -408,8 +500,8 @@ The ray shader directly declares ten storage buffers, a 32-byte config record,
 int64 indices. Three-scalar output records preserve ONNX's 12-byte `(N,3)` row
 stride; plain float3 arrays would have a 16-byte stride under the
 [WGSL layout rules](https://www.w3.org/TR/WGSL/#alignment-and-size). Each
-120-sample ray owns complete packed mask words. Regeneration and resource loading
-reject ray lengths not divisible by four.
+120-sample ray owns complete packed mask words; `ray_patch_inference.constants`
+rejects ray lengths not divisible by four.
 
 | Owner | Responsibility |
 | --- | --- |
@@ -418,24 +510,136 @@ reject ray lengths not divisible by four.
 | Python tensor contract | ONNX names, logical shapes, dtypes and byte lengths |
 | Existing GPU hosts | Shared device/buffer ownership, dispatch, ORT binding and readback |
 
-`shaders.py` loads and verifies resources. `shader_contract.py` retains semantic
+`vessel_rays.shaders` loads and verifies resources; `ray_patch_inference.shaders`
+supplies the kernel directory and constants. `shader_contract.py` retains semantic
 ONNX types because reflection cannot infer that uint storage holds bool bytes or
-int64 words. `dawn_inputs.py` binds buffers by reflected resource name and reuses
-the request's CT buffer. Config marshalling supports the explicit contiguous
+int64 words. The `vessel-gpu` hosts bind buffers by reflected resource name;
+`dawn_inputs.py` reuses the request's CT buffer. Config marshalling supports the explicit contiguous
 32-bit scalar record only; it rejects implicit layout changes rather than
 attempting a general-purpose Slang serializer. Native and browser dispatches
 use the reflected workgroup size.
 
 ### Production shader acceptance
 
+Two GPU parity tests run when `DAWN_ORT_NATIVE_ASSETS` names a native asset set;
+the native CI job runs them on Lavapipe. `packages/vessel-gpu/tests/test_raw_sampling_parity.py`
+compares the raw-profile kernel with `CpuRawProfileSampler` on randomized lattices
+with negative coordinates, half-voxel ties, volume exits, zero-length prefixes,
+anisotropic volumes and coordinates above voxel 256: voxel indices and valid lengths
+are exact, and HU stays within eight float32 ulps of the largest volume magnitude,
+the bound of three rounded float32 lerps against SciPy's float64 interpolation. On
+a CUDA device it repeats on `CudaHost`. `tests/integration/runtime/test_patch_parity.py`
+requires ModelO's mask and HU on the acceptance fixtures to equal the raw kernel's
+physical prefix, and its patch indices to equal the raw voxel indices mapped into
+the patch with -1 off the patch or beyond the prefix, bit for bit. Capacity padding
+rays stay all-invalid with index -1.
+
+ModelP adds four kernels in `model_p_inference/webgpu/` and chunked ray input. The
+patch kernel's `rayStart` lets one geometry upload serve every ray chunk: output row
+`i` holds geometry row `rayStart + i`, and dispatching only the chunk's rays leaves
+`ct_patch` untouched. The CT context is encoded once per request in stride-aligned
+tiles that `model_p_inference.tiles.plan_tiles` selects from the rays' extents.
+`context_crop.slang` crops one tile input from the resident CT into `ct_context`
+with edge replication and HU / 1000; `model_p_inference.context.crop_context` is
+its specification. `store_core.slang` copies the kept core of one encoder level into
+the tile's atlas slot, and `sample_context.slang` samples the three atlas levels at
+a ray chunk's Q16 sample positions with `grid_sample` trilinear, zero-padding
+semantics into `context_features`; `model_p_inference.atlas` specifies both.
+`merge_partials.slang` assigns a patch's first chunk of deposits and then adds sums
+and counts and keeps maxima, as `model_p_inference.accumulation.merge_partials`
+specifies, without atomics. All stride over their elements so a dispatch stays
+within 65535 workgroups. `tests/integration/runtime/test_model_p_kernels.py` compares
+them and the chunked patch kernel with their NumPy specifications on Dawn and CUDA,
+also with a two-workgroup budget: the context is exact on CUDA and within three ulp
+on WGSL, whose float32 division may be off by 2.5 ulp; stores, merges, indices,
+masks and masked or tile-less zeros are exact, and sampled features stay within
+eight float32 ulps of the largest atlas magnitude.
+
+`tests/integration/runtime/test_model_p_operators.py` states the operator patterns
+ModelP's graphs need: 5D GridSample and its Gather-based trilinear form, channel
+LayerNormalization, 3D/1D Conv, ConvTranspose, 3D MaxPool, the MoE finite guard and
+routing, safe-sink ScatterElements add/max and the surrounding glue and casts. Each runs as a
+tiny synthetic graph at the shipped opset with the production session options, CPU
+fallback disabled explicitly and every node required on the device; the CPU provider supplies
+the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
+lists the observed gaps per provider, so the test fails when support changes in
+either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+,
+MaxPool at the shipped opset, ReduceMin/ReduceMax of INT64 and IsNaN/IsInf/Or. ModelP therefore samples its context with `sample_context.slang`
+outside the graphs, ships the finite guard `|x| <= float32 max`, and `ray_patch_inference.graph_preparation` lowers
+ConvTranspose with kernel equal to stride and no padding, dilation or groups into a
+pointwise Conv followed by Reshape/Transpose depth-to-space; other ConvTranspose forms
+are rejected. On ONNX Runtime's CPU provider the lowering equals ConvTranspose bit
+for bit in FP32 and FP16. Preparation also lowers MaxPool with kernel equal to stride
+and no padding, dilation or ceiling into a Reshape and one ReduceMax, bit for bit, and
+runs the ReduceMin/ReduceMax that exporters write for `all` and `any` over integer
+casts of booleans in FP32. The raw operators remain listed as unsupported. The test
+runs with `DAWN_ORT_NATIVE_ASSETS` in the native CI job and on CUDA when a device is
+present:
+
+```sh
+python -m unittest discover -s tests/integration/runtime -p test_model_p_operators.py -v
+```
+
+A session that ONNX Runtime rejects keeps its partially created native session alive
+in the exception's traceback; released after the Dawn host and provider library are
+gone, it crashed the process. `dawn_ort.GpuSession` and `cuda_ort.session`
+(`create_cuda_session`, `CudaSession.submit`) therefore raise plain `RuntimeError`s
+that hold no native object. `packages/vessel-gpu/tests/test_native_session_errors.py`
+keeps such an error past device teardown in a subprocess and requires a clean exit;
+its CUDA case disables CPU fallback explicitly.
+
+CUDA sessions keep ONNX Runtime's default node-level fallback: nodes without a CUDA
+kernel run on the CPU provider. Dawn sessions refuse CPU fallback unless the caller's
+options state a policy. Measured on Metal with the pinned 1.30.0 provider on
+2026-11-11, a fallback session on the shared Dawn device runs and tears down cleanly,
+but a CPU node that reads a graph input bound to a caller-owned Dawn buffer computes
+on zeros: the `grid_sample`, `conv_transpose3d_unprepared`, `max_pool3d_unprepared`
+and `moe_finite_guard_isnan` patterns equal the CPU provider on all-zero inputs.
+CPU nodes that read device intermediates (`moe_finite_guard_unprepared`) and CPU
+outputs copied into bound buffers are correct. Fallback on Dawn would therefore return
+wrong values silently, so production Dawn graphs still run whole on the device.
+Measured on a GB10 (CUDA 13, onnxruntime-gpu 1.30.0) on 2026-11-11, the CUDA provider
+assigns only the `max_pool3d_unprepared` pattern to the CPU provider; production
+graphs carry its lowering. The values of a CUDA session with a CPU node are not
+measured.
+
+Without a GPU, both models run on the CPU (`CpuExecution`, or the automatic policy
+`ray_patch_inference.device_selection.select_execution`, which prefers CUDA, then a
+hardware Dawn adapter, then the CPU). The CPU runtimes compute the kernels' NumPy
+specifications (`reference_patch_inputs`, `crop_context`, `build_atlas`,
+`sample_atlas`, `merge_partials`, `request_tiles`) and run the device paths' prepared
+graphs on ONNX Runtime's CPU provider, with the same patch schedule and chunking.
+They are the reference of the device parity tests.
+
+`tests/integration/runtime/test_model_p_runtime.py` runs whole ModelP requests
+without a trained model. `model_p_bundle.py` writes a synthetic bundle with
+deterministic weights that satisfies the serving contract, including the safe-sink
+partial scatter. Its decoder maps occupied voxels to logits above 0.25 and empty
+ones below -0.25, so masks compare exactly while the logits carry every numerical
+step. The request has three patches near the CT faces, 48-ray chunks with padded last
+chunks and 8-voxel tile cores. CPU checks prove that the rays graph deposits as
+`deposit` specifies and that the CPU runtime does not depend on ray chunk or tile
+core. On Dawn and CUDA, `predict_model_p_image` must reproduce the CPU runtime's
+merged mask exactly and every patch's logits within `rtol=atol=1e-5`; Metal measured
+at most 4.7e-6 across runs. `tests/integration/runtime/test_model_o.py` does the same for ModelO
+with a synthetic seven-input graph over several capacity groups, within the trained
+model tolerance below; Metal measured at most 9.6e-7. Device doubles in
+`packages/vessel-inference/tests/test_model_p_runtime.py` check chunk order, tile
+encoding, progress, cancellation and resource release on failure and abandonment.
+Realistic chunk sizes and tile cores need a large-memory GPU host.
+
 `tests/integration/runtime/fixtures.py` generates the existing shared ORT cases
-and `model_o/` fixtures from an independent NumPy sampling oracle.
+and `model_o/` fixtures from `ray_patch_inference.inputs.reference_patch_inputs`,
+the NumPy specification of the kernel. It reuses the SciPy raw sampler and the
+lattice's patch-index rule, and its float32 operations follow the training batch
+adapter.
 The native runner executes the installed Python package. SlicerWeb's Python job
 worker loads its installed shader resources and supplies them to the browser
 adapter, which runs the same fixtures on the same device as ORT.
 
 The four production cases exercise 65-ray workgroup tails, negative Q16 ties,
-zero-valid rays, patch and volume exits, patch padding, constant and varying CT volumes,
+zero-valid rays, physical samples beyond the patch, volume exits, capacity padding
+rays, patch padding, constant and varying CT volumes,
 zero patch normalization, all seven ONNX input layouts, and repeated buffer
 reuse across changed configurations. A synthetic seven-input ONNX graph casts
 and reduces each actual shader output on the shared device, verifying ORT's
@@ -457,15 +661,20 @@ before exposing the session; repeated inference does not add caller completion
 waits. Counters measure submissions separately from initialization. The provider's
 internal cause and the performance cost of bypassing prepacking remain open.
 
-The ray tensor contains only normalized HU and position. The position denominator
-uses the number of samples before the first patch or volume exit, matching the
-training adapter. Invalid HU/features are zero; invalid scatter indices are zero
-and always masked. Gradient, prefix/suffix statistics, Fisher score and running-max
+The ray tensor contains only normalized HU and position. Rays keep their full
+physical prefix up to the first volume exit, also beyond the patch, and the position
+denominator is that physical length, matching v6 training. HU and features beyond
+the prefix are zero. Samples beyond the prefix or outside the patch carry voxel
+index -1 and never scatter. Gradient, prefix/suffix statistics, Fisher score and running-max
 drop are removed, so there is no flat-profile CPU-parity exception.
 
 `graph.py` requires exactly the seven named inputs, a two-channel feature tensor,
 matching tensor dtypes and `mask_logits` output, plus ONNX metadata
-`feature_channels='["hu_normalized", "position"]'`. Two channels alone cannot
+`feature_channels='["hu_normalized", "position"]'` and every v6 sampling and
+planner key in `ray_patch_inference.metadata.V6_METADATA`: `ray_context_policy=full_physical`,
+`origin_sampling_policy=max_spacing`, `origin_hu_policy=trilinear`,
+`source_grid=native`, `patch_overlap=0.5`, `context_margin_voxels=12` and
+`gather_margin_voxels=1`. Missing keys are rejected. Two channels alone cannot
 identify the feature semantics. Legacy seven-channel and unnamed exports fail
 explicitly instead of reaching a GPU shape error.
 
@@ -480,7 +689,7 @@ The generator validates and prepares the supplied graph, stages it under ignored
 build output and computes CPU ONNX references. Native acceptance uses the actual
 production submission, readback and binary-mask path. Browser acceptance runs the
 same model with caller-owned GPU buffers and checks its masks in the SlicerWeb
-Python worker. Neither path permits CPU fallback. Trained weights are not part
+Python worker. Both run on WebGPU without CPU fallback. Trained weights are not part
 of the public repository or default synthetic CI fixtures.
 
 Model logits use `atol=0.0005`, `rtol=0.003`, with exact binary-mask agreement.

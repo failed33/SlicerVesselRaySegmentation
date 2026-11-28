@@ -60,11 +60,11 @@ try {
     endpointProcess = spawn(path.resolve(values["endpoint-python"]), [
       fileURLToPath(new URL("endpoint.py", import.meta.url)), "--work-dir", directory,
       "--ready-file", ready, "--events-file", path.join(directory, "events.jsonl"),
-      "--hold-request", "4",
+      "--hold-request", "4", "--hold-request", "5",
     ], { stdio: "inherit", env: { ...process.env, ORT_DISABLE_TELEMETRY: "1",
       MONAI_LABEL_AUTH_ENABLE: "true", MONAI_LABEL_DATASTORE_AUTO_RELOAD: "false",
       MLFLOW_DISABLE_TELEMETRY: "true",
-      PYTHONPATH: [path.join(root, "deployment/monai"), path.join(root, "deployment/inference/src")].join(path.delimiter),
+      PYTHONPATH: path.join(root, "deployment/monai"),
     } });
     for (let attempt = 0; ; attempt++) {
       if (endpointProcess.exitCode !== null) throw new Error("Workflow endpoint exited");
@@ -119,28 +119,31 @@ json.dumps(test_installed_module(sysconfig.get_paths()["purelib"] + "/slicer_hom
   report.slicerweb_revision = info.slicerweb.commit;
   report.browser = browser.version();
   await page.evaluate(() => window.slicerWeb.pyodide.runPython('slicer.util.selectModule("VesselRaySegmentation")'));
-  // Before model discovery, a real ARG click reaches request validation and unlocks again.
-  const argButton = page.getByRole("button", { name: "Run ARG inference", exact: true });
-  await argButton.click();
-  await page.getByText("Refresh the endpoint and select an available model").waitFor();
-  assert(await argButton.isEnabled());
+  // Before model discovery, presegmentation is disabled and its step says what is missing.
+  const argButton = page.getByRole("button", { name: "Run presegmentation", exact: true });
+  await page.getByText("Refresh models to choose a presegmentation model.", { exact: true }).waitFor();
+  assert(await argButton.isDisabled());
   report.browser_button_click = "passed";
   assert.equal(await page.locator('input[type="password"]').count(), 1,
     "Bearer token must be masked by the browser input");
   if (endpoint) {
-    async function waitForInference(kind) {
+    async function waitForInference(kind, count) {
       for (let attempt = 0; attempt < 4500; attempt++) {
         const events = (await readFile(path.join(output, "endpoint/events.jsonl"), "utf8"))
           .trim().split("\n").filter(Boolean).map(JSON.parse);
-        if (events.filter((event) => event.kind === kind).length >= 4) return;
+        if (events.filter((event) => event.kind === kind).length >= count) return;
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      throw new Error(`The final ModelO request did not reach ${kind}`);
+      throw new Error(`The final refinement request did not reach ${kind}`);
     }
-    await page.exposeFunction("_workflowRequestStarted", () => waitForInference("inference-start"));
-    await page.exposeFunction("_workflowReleaseRequest", async () => {
-      await writeFile(path.join(output, "endpoint/inference-released"), "");
-      await waitForInference("inference");
+    await page.exposeFunction("_workflowRequestStarted", async (number) => {
+      await waitForInference("inference-start", number);
+      await page.getByText("Processing: 1 / 2", { exact: true }).waitFor();
+      assert(await page.getByRole("button", { name: "Running refinement...", exact: true }).isDisabled());
+    });
+    await page.exposeFunction("_workflowReleaseRequest", async (number) => {
+      await writeFile(path.join(output, `endpoint/inference-released-${number}`), "");
+      await waitForInference("inference", number - 1);
     });
     report.hosted_workflow = await page.evaluate(async ({ endpoint, token }) => {
       const pyodide = window.slicerWeb.pyodide;
@@ -148,19 +151,24 @@ json.dumps(test_installed_module(sysconfig.get_paths()["purelib"] + "/slicer_hom
       pyodide.globals.set("_workflow_token", token);
       return JSON.parse(await pyodide.runPythonAsync(`
 from js import window
-async def _workflow_request_started():
-    await window._workflowRequestStarted()
-async def _workflow_release_request():
-    await window._workflowReleaseRequest()
+async def _workflow_request_started(number):
+    await window._workflowRequestStarted(number)
+async def _workflow_release_request(number):
+    await window._workflowReleaseRequest(number)
 json.dumps(await test_hosted_workflow(_workflow_endpoint, _workflow_token, _workflow_request_started, _workflow_release_request))
 `));
     }, endpoint);
     const events = (await readFile(path.join(output, "endpoint/events.jsonl"), "utf8"))
       .trim().split("\n").map(JSON.parse);
     report.hosted_workflow.uploads = events.filter((event) => event.method === "PUT").length;
-    assert.equal(report.hosted_workflow.uploads, 1, "ARG and ModelO must share one CT upload");
+    assert.equal(report.hosted_workflow.uploads, 1, "Presegmentation and refinement must share one CT upload");
     const starts = events.filter((event) => event.kind === "inference-start");
     const finishes = events.filter((event) => event.kind === "inference");
+    assert.equal(starts.length, 5);
+    assert.equal(finishes.length, 4);
+    const cancels = events.filter((event) => event.method === "DELETE" && event.path.startsWith("/infer/requests/"));
+    assert.equal(cancels.length, 1);
+    assert.equal(cancels[0].status, 202);
     assert(starts.at(-1).timestamp < report.hosted_workflow.scene_closed_at);
     assert(finishes.at(-1).timestamp > report.hosted_workflow.scene_closed_at);
   }
@@ -223,7 +231,7 @@ packages=["scipy"], onDone=_runtime_done, onFailed=_runtime_failed)
   await page.evaluate(() => window.slicerWeb.pyodide.runPython('slicer.util.selectModule("VesselRaySegmentation")'));
   await page.getByRole("button", { name: "Refresh models", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(output, "results/slicerweb.png") });
-  await page.getByRole("button", { name: "Run ModelO inference", exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "Run refinement", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(output, "results/slicerweb-model-o.png") });
   console.log(JSON.stringify({ status: report.status, tests_run: report.tests_run,
     browser: report.browser, slicerweb_revision: report.slicerweb_revision,

@@ -1,0 +1,81 @@
+"""Run the production patch-input shader on the Dawn device used by ORT.
+
+Only compact geometry and patch metadata enter through Python. The seven
+generated tensors remain in caller-owned buffers, in the shipped ONNX dtypes.
+"""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+
+import numpy as np
+from dawn_ort import DeviceTensor
+from dawn_ort.host import Buffer, DawnHost
+
+from .constants import PATCH_SIZE
+from .inputs import PackedRayCase
+from .shader_contract import config_dtype, config_record, output_specs
+from .shaders import patch_shader
+
+
+class DawnPatchInputs:
+    """Own patch buffers and a shader, optionally borrowing the request's CT.
+
+    Each patch uploads its geometry with ``write_geometry``, then ``generate`` builds it.
+    """
+
+    def __init__(
+        self, host: DawnHost, case: PackedRayCase, *, ct_buffer: Buffer | None = None
+    ) -> None:
+        self.host = host
+        self.case = case
+        self.specs = output_specs(case.n_rays)
+        if ct_buffer is not None and (
+            ct_buffer.host is not host or ct_buffer.closed or ct_buffer.size != case.volume.nbytes
+        ):
+            raise ValueError(
+                "Borrowed CT buffer must be live on this host and match the volume size"
+            )
+        with ExitStack() as resources:
+            config = host.empty((config_dtype().itemsize,), np.uint8)
+            resources.callback(config.close)
+            volume = ct_buffer
+            if volume is None:
+                volume = host.empty(case.volume.shape, case.volume.dtype)
+                resources.callback(volume.close)
+                host.upload(volume, case.volume)
+            geometry = host.empty((case.n_rays, 7), np.uint32)
+            resources.callback(geometry.close)
+            self.storage = {"config": config, "volume_zyx": volume, "ray_geometry": geometry}
+            for spec in self.specs:
+                buffer = host.empty(spec.shape, spec.dtype)
+                resources.callback(buffer.close)
+                self.storage[spec.name] = buffer
+            self.kernel = host.kernel(patch_shader("wgsl"), self.storage)
+            resources.callback(self.kernel.close)
+            self._resources = resources.pop_all()
+
+    def write_geometry(self, geometry: np.ndarray) -> None:
+        """Upload an existing packed lattice for this builder's ray capacity."""
+        if geometry.dtype != np.uint32 or geometry.shape != (self.case.n_rays, 7):
+            raise ValueError("Packed geometry must contain seven uint32 words per ray")
+        self.host.upload(self.storage["ray_geometry"], geometry)
+
+    def generate(self, center: np.ndarray, h0: float) -> None:
+        depth, height, width = self.case.volume.shape
+        z, y, x = center - PATCH_SIZE // 2
+        record = config_record(
+            (depth, height, width), self.case.n_rays, h0, (int(z), int(y), int(x)), ray_start=0
+        )
+        self.host.upload(self.storage["config"], record)
+        self.kernel.dispatch(self.case.n_rays + PATCH_SIZE**3)
+
+    @property
+    def gpu_inputs(self) -> dict[str, DeviceTensor]:
+        return {
+            spec.name: DeviceTensor(self.storage[spec.name], spec.shape, spec.dtype)
+            for spec in self.specs
+        }
+
+    def close(self) -> None:
+        self._resources.close()

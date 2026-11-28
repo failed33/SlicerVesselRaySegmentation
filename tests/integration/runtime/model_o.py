@@ -1,76 +1,18 @@
-"""Production Slang shader fixtures with a CPU sampling/feature oracle."""
+"""Production Slang shader fixtures with the package's NumPy patch-input reference."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import ExitStack
-from itertools import product
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from model_o_inference.constants import PATCH_SIZE, RAY_LENGTH
-from model_o_inference.lattice import FIXED_POINT_SCALE
-from model_o_inference.shader_contract import config_record, output_specs
-
-
-def interpolate(volume: np.ndarray, positions: np.ndarray) -> np.ndarray:
-    lower = np.floor(positions).astype(np.int64)
-    fraction = positions - lower
-    result = np.zeros(len(positions), np.float64)
-    for corner in product((0, 1), repeat=3):
-        index = np.clip(lower + corner, 0, np.array(volume.shape) - 1)
-        weight = np.prod(np.where(np.array(corner), fraction, 1 - fraction), axis=1)
-        result += volume[tuple(index.T)] * weight
-    return result
-
-
-def reference(
-    volume: np.ndarray, geometry: np.ndarray, center: np.ndarray, h0: float
-) -> dict[str, np.ndarray]:
-    """Independent float64 sampling with training-compatible per-patch truncation."""
-    lattice = geometry[:, 1:].view(np.int32).astype(np.int64)
-    origins = lattice[:, :3]
-    steps = lattice[:, 3:]
-    corner = center - PATCH_SIZE // 2
-    outputs = {s.name: np.zeros(s.shape, s.dtype) for s in output_specs(len(geometry))}
-    outputs["origin_zyx_norm"][:] = (origins / FIXED_POINT_SCALE - corner) / PATCH_SIZE
-    outputs["direction_zyx_norm"][:] = steps / FIXED_POINT_SCALE / PATCH_SIZE
-    for ray in range(len(geometry)):
-        positions = origins[ray] + np.arange(1, RAY_LENGTH + 1)[:, None] * steps[ray]
-        voxels = np.rint(positions.astype(np.float64) / FIXED_POINT_SCALE).astype(np.int64)
-        local = voxels - corner
-        valid = np.all((voxels >= 0) & (voxels < volume.shape), axis=1) & np.all(
-            (local >= 0) & (local < PATCH_SIZE), axis=1
-        )
-        count = int(np.flatnonzero(~valid)[0]) if not valid.all() else RAY_LENGTH
-        if count == 0:
-            continue
-        hu = interpolate(volume, positions[:count] / FIXED_POINT_SCALE)
-        outputs["voxel_indices"][ray, :count] = np.ravel_multi_index(
-            local[:count].T, (PATCH_SIZE,) * 3
-        )
-        outputs["ray_mask"][ray, :count] = True
-        outputs["ray_hu"][ray, :count] = hu
-        scale = max(abs(float(geometry[ray, 0:1].view(np.float32)[0])), 1.0)
-        outputs["ray_features"][ray, :count] = np.column_stack(
-            (hu / scale, np.arange(count) / max(count - 1, 1))
-        )
-    patch = outputs["ct_patch"][0]
-    for z in range(PATCH_SIZE):
-        for y in range(PATCH_SIZE):
-            absolute = corner + [z, y, 0]
-            if np.any(absolute[:2] < 0) or np.any(absolute[:2] >= volume.shape[:2]):
-                continue
-            lo, hi = max(0, -corner[2]), min(PATCH_SIZE, volume.shape[2] - corner[2])
-            if hi > lo:
-                patch[z, y, lo:hi] = volume[
-                    absolute[0], absolute[1], corner[2] + lo : corner[2] + hi
-                ]
-    if h0 > 1e-6:
-        patch /= h0
-    return outputs
+from ray_patch_inference.constants import PATCH_SIZE
+from ray_patch_inference.inputs import reference_patch_inputs, unpack_ray_geometry
+from ray_patch_inference.shader_contract import config_record, output_specs
+from vessel_rays.geometry import FIXED_POINT_SCALE
 
 
 def make_tensor_bridge(output: Path, rays: int) -> None:
@@ -96,8 +38,94 @@ def make_tensor_bridge(output: Path, rays: int) -> None:
     (output / "tensor_bridge.onnx").write_bytes(model.SerializeToString())
 
 
+def synthetic_model() -> Any:
+    """A ModelO export with deterministic weights that reads all seven inputs.
+
+    Each valid in-patch sample deposits a value of its features, HU and ray geometry
+    into its voxel. Occupied voxels get logits above 0.25 and empty voxels below
+    -0.25, so masks compare exactly while the logits carry every numerical step.
+    """
+    import json
+
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+    from ray_patch_inference.constants import FEATURE_CHANNELS
+    from ray_patch_inference.metadata import V6_METADATA
+
+    voxels = PATCH_SIZE**3
+    rng = np.random.default_rng(41)
+    nodes, initializers = [], []
+
+    def node(op: str, *inputs: str, **attributes: Any) -> str:
+        name = f"{op}_{len(nodes)}"
+        nodes.append(helper.make_node(op, inputs, [name], **attributes))
+        return name
+
+    def constant(value: Any) -> str:
+        initializers.append(numpy_helper.from_array(np.asarray(value), f"c{len(initializers)}"))
+        return initializers[-1].name
+
+    def scatter(rows: str, updates: str) -> str:
+        target = constant(np.zeros(voxels + 1, np.float32))
+        deposited = node("ScatterElements", target, rows, updates, axis=0, reduction="add")
+        return node("Slice", deposited, constant([0]), constant([voxels]), constant([0]))
+
+    features = node("MatMul", "ray_features", constant(rng.normal(0, 0.8, (2, 1)).astype("f4")))
+    hu = node("Unsqueeze", node("Mul", "ray_hu", constant(np.float32(1e-3))), constant([2]))
+    geometry = node("Concat", "origin_zyx_norm", "direction_zyx_norm", axis=1)
+    weighted = node("MatMul", geometry, constant(rng.normal(0, 0.8, (6, 1)).astype("f4")))
+    ray = node("Unsqueeze", weighted, constant([1]))
+    value = node("Reshape", node("Add", node("Add", features, hu), ray), constant([-1]))
+    index = node("Reshape", "voxel_indices", constant([-1]))
+    in_patch = node(
+        "And",
+        node("GreaterOrEqual", index, constant(np.int64(0))),
+        node("Less", index, constant(np.int64(voxels))),
+    )
+    valid = node("And", node("Reshape", "ray_mask", constant([-1])), in_patch)
+    safe = node("Where", valid, index, constant(np.int64(voxels)))
+    total = scatter(safe, node("Where", valid, value, constant(np.float32(0))))
+    count = scatter(safe, node("Cast", valid, to=TensorProto.FLOAT))
+    ct = node("Reshape", "ct_patch", constant([-1]))
+    occupied = node("Greater", count, constant(np.float32(0)))
+    latent = node("Add", total, node("Mul", ct, constant(np.float32(0.5))))
+    positive = node("Add", node("Sigmoid", latent), constant(np.float32(0.25)))
+    empty = node("Sigmoid", node("Mul", ct, constant(np.float32(0.7))))
+    negative = node("Sub", constant(np.float32(-0.25)), empty)
+    logits = node("Where", occupied, positive, negative)
+    nodes.append(
+        helper.make_node(
+            "Reshape",
+            [logits, constant([1, 1, PATCH_SIZE, PATCH_SIZE, PATCH_SIZE])],
+            ["mask_logits"],
+        )
+    )
+    types = {"float32": TensorProto.FLOAT, "bool": TensorProto.BOOL, "int64": TensorProto.INT64}
+    inputs = [
+        helper.make_tensor_value_info(
+            spec.name,
+            types[str(spec.dtype)],
+            spec.shape if spec.name == "ct_patch" else ["n_rays", *spec.shape[1:]],
+        )
+        for spec in output_specs(1)
+    ]
+    output = helper.make_tensor_value_info(
+        "mask_logits", TensorProto.FLOAT, [1, 1, PATCH_SIZE, PATCH_SIZE, PATCH_SIZE]
+    )
+    graph = helper.make_graph(nodes, "synthetic_model_o", inputs, [output], initializers)
+    opsets = [helper.make_opsetid("", 24)]
+    model = helper.make_model(
+        graph, opset_imports=opsets, ir_version=helper.find_min_ir_version_for(opsets)
+    )
+    helper.set_model_props(
+        model, {"feature_channels": json.dumps(list(FEATURE_CHANNELS)), **V6_METADATA}
+    )
+    onnx.checker.check_model(model, full_check=True)
+    return model
+
+
 def generate(output: Path) -> dict[str, Any]:
-    """Include signed ties, large-coordinate Q16 fractions, tails and padding."""
+    """Include signed ties, large-coordinate Q16 fractions, patch exits, tails and padding."""
     output.mkdir(parents=True, exist_ok=True)
     z, y, x = np.indices((4096, 13, 14))
     volume = (130 + 5 * z - 3 * y + 0.25 * x + 20 * np.sin(z / 3)).astype(np.float32)
@@ -117,6 +145,8 @@ def generate(output: Path) -> dict[str, Any]:
             [3072.5 - 1 / FIXED_POINT_SCALE, 5, 6, 0, 0, 0],
             [3072.5, 5, 6, 0, 0, 0],
             [3073.5, 5, 6, 0, 0, 0],
+            # The runtime's capacity padding: stationary, two voxels before the grid.
+            [-2, -2, -2, 0, 0, 0],
         ]
     )
     lattice = np.rint(patterns[np.arange(65) % len(patterns)] * FIXED_POINT_SCALE).astype(np.int32)
@@ -170,10 +200,13 @@ def write_case(
     data.tofile(output / f"{name}-volume.bin")
     depth, height, width = data.shape
     z, y, x = center - PATCH_SIZE // 2
-    config = config_record((depth, height, width), len(geometry), h0, (int(z), int(y), int(x)))
+    config = config_record(
+        (depth, height, width), len(geometry), h0, (int(z), int(y), int(x)), ray_start=0
+    )
     config.tofile(output / f"{name}-config.bin")
     specs = []
-    expected = reference(data, geometry, center, h0)
+    lattice, origin_hu = unpack_ray_geometry(geometry)
+    expected = reference_patch_inputs(data, lattice, origin_hu, center, h0)
     for spec in output_specs(len(geometry)):
         filename = f"{name}-{spec.name}.bin"
         expected[spec.name].tofile(output / filename)
@@ -224,42 +257,42 @@ def generate_dense(output: Path) -> None:
 def run_native(host: Any, directory: Path) -> dict[str, Any]:
     import onnxruntime as ort
     from dawn_ort import DeviceTensor, GpuSession
-    from model_o_inference.dawn_inputs import DawnPatchInputs
-    from model_o_inference.inputs import PackedRayCase
+    from ray_patch_inference.dawn_inputs import DawnPatchInputs
+    from ray_patch_inference.inputs import PackedRayCase
 
     manifest = json.loads((directory / "model_o.json").read_text())
     geometry = np.fromfile(directory / manifest["geometry"], np.uint32).reshape(-1, 7)
     results = []
     with ExitStack() as resources:
-        ct = host.buffer(int(np.prod(manifest["volume_shape"])) * 4)
+        ct = host.empty(tuple(manifest["volume_shape"]), np.float32)
         resources.callback(ct.close)
         first = manifest["cases"][0]
         volume = np.fromfile(directory / first["volume"], np.float32).reshape(
             manifest["volume_shape"]
         )
         case = PackedRayCase(volume, (1, 1, 1), geometry, np.array(first["center"]), first["h0"])
-        builder = DawnPatchInputs(host, case, ct_buffer=ct, initialize=False)
+        builder = DawnPatchInputs(host, case, ct_buffer=ct)
         resources.callback(builder.close)
         assert builder.storage["volume_zyx"] is ct
         addresses = {name: tensor.owner.address for name, tensor in builder.gpu_inputs.items()}
         options = ort.SessionOptions()
         options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
+        totals = {}
+        for spec in builder.specs:
+            buffer = host.empty((), np.float32)
+            resources.callback(buffer.close)
+            totals[spec.name + "_total"] = DeviceTensor(buffer, (), np.float32)
         session = GpuSession(
             host,
             (directory / "tensor_bridge.onnx").read_bytes(),
+            builder.gpu_inputs,
+            totals,
             options=options,
-            provider_options={"enableInt64": "1"},
         )
         resources.callback(session.close)
         session.native_session.disable_fallback()
-        totals = {}
-        for spec in builder.specs:
-            buffer = host.buffer(4)
-            resources.callback(buffer.close)
-            totals[spec.name + "_total"] = DeviceTensor(buffer, (), np.float32)
-        session.bind(builder.gpu_inputs, outputs=totals)
         for spec in manifest["cases"]:
-            host.write(ct, np.fromfile(directory / spec["volume"], np.float32))
+            host.upload(ct, np.fromfile(directory / spec["volume"], np.float32))
             builder.write_geometry(geometry)
             builder.generate(np.array(spec["center"]), spec["h0"])
             assert addresses == {
@@ -269,7 +302,7 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
             errors = {}
             for output in spec["outputs"]:
                 dtype = np.dtype(output["dtype"])
-                actual = host.read(builder.input_buffers[output["name"]], dtype)
+                actual = host.read(builder.storage[output["name"]], dtype)
                 expected = np.fromfile(directory / output["expected"], dtype)
                 total = float(host.read(totals[output["name"] + "_total"].owner)[0])
                 np.testing.assert_allclose(
@@ -306,16 +339,16 @@ def run_native(host: Any, directory: Path) -> dict[str, Any]:
         builder.close()
         assert not ct.closed, "Borrowed CT was released by the input builder"
         trained = run_trained_native(host, directory, manifest, ct) if "model" in manifest else None
-        from model_o_inference.stitching import mask_from_logits
+        from ray_patch_inference.stitching import mask_from_logits
 
         values = np.fromfile(directory / "logits.bin", np.float32)
-        logits = host.buffer(values.nbytes)
+        logits = host.empty(values.shape, values.dtype)
         resources.callback(logits.close)
         for nonfinite in (None, np.nan, np.inf, -np.inf, None):
             data = values.copy()
             if nonfinite is not None:
                 data[-1] = nonfinite
-            host.write(logits, data)
+            host.upload(logits, data)
             actual = host.read(logits)
             if nonfinite is None:
                 np.testing.assert_array_equal(
@@ -385,34 +418,26 @@ def attach_model(directory: Path, path: Path) -> None:
 def run_trained_native(
     host: Any, directory: Path, manifest: dict[str, Any], ct: Any
 ) -> dict[str, Any]:
-    from model_o_inference.inputs import PackedRayCase
-    from model_o_inference.runtime import _dawn_pipeline
+    from model_o_inference.dawn_runtime import DawnPatchInference
+    from ray_patch_inference.inputs import PackedRayCase
 
     model_path = directory / manifest["model"]["file"]
     assert hashlib.sha256(model_path.read_bytes()).hexdigest() == manifest["model"]["sha256"]
     geometry = np.fromfile(directory / manifest["geometry"], np.uint32).reshape(-1, 7)
     cases = []
-    with ExitStack() as resources:
-        first = manifest["cases"][0]
-        volume = np.fromfile(directory / first["volume"], np.float32).reshape(
-            manifest["volume_shape"]
-        )
-        pipeline = _dawn_pipeline(
-            resources,
-            host,
-            model_path,
-            PackedRayCase(volume, (1, 1, 1), geometry, np.array(first["center"]), first["h0"]),
-            ct,
-        )
+    first = manifest["cases"][0]
+    volume = np.fromfile(directory / first["volume"], np.float32).reshape(manifest["volume_shape"])
+    first_case = PackedRayCase(volume, (1, 1, 1), geometry, np.array(first["center"]), first["h0"])
+    with closing(DawnPatchInference(host, model_path, first_case, ct)) as pipeline:
         pipeline.session.native_session.disable_fallback()
         for spec in manifest["cases"]:
             volume = np.fromfile(directory / spec["volume"], np.float32).reshape(
                 manifest["volume_shape"]
             )
-            host.write(ct, volume)
+            host.upload(ct, volume)
             case = PackedRayCase(volume, (1, 1, 1), geometry, np.array(spec["center"]), spec["h0"])
-            with ExitStack() as pending:
-                mask = pipeline.collect(pipeline.submit(case, pending))
+            with closing(pipeline.submit(case)) as readback:
+                mask = pipeline.collect(readback)
             expected = np.fromfile(directory / spec["model_logits"], np.float32)
             actual = host.read(pipeline.logits)
             np.testing.assert_allclose(

@@ -5,31 +5,31 @@ from __future__ import annotations
 import logging
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
-from threading import Event, Lock
 from typing import Generic
 
+from label_inference.control import check_cancelled
 from label_inference.files import ResultFileError, retain_result
 
 from monai_service.contracts import (
-    ExecutionCancelled,
-    ExecutionControl,
     ExecutionError,
     ExecutionResult,
     InferenceError,
-    InferencePreview,
     InferenceRequest,
     InferenceResult,
     ModelDeployment,
     ModelDescriptor,
-    ObservableExecutor,
     Parameters,
+    ProgressReport,
     ResolvedArtifact,
-    StreamingWorkflow,
 )
 
 logger = logging.getLogger(__name__)
+
+_DIRECT_EXECUTION = ExecutionResult("direct", "python")
 
 
 def _with_provenance(
@@ -46,64 +46,15 @@ def _with_provenance(
     return InferenceResult(result.path, metadata)
 
 
-class _PreviewDelivery:
-    """Hold a single worker snapshot until its HTTP consumer releases it."""
-
-    def __init__(
-        self,
-        workflow: StreamingWorkflow,
-        workspace: Path,
-        control: Event,
-        receive: Callable[[InferencePreview], None],
-    ) -> None:
-        self.workflow = workflow
-        self.workspace = workspace
-        self.cancelled = control
-        self.receive = receive
-        self.pending: Event | None = None
-        self.release_pending: Callable[[], None] | None = None
-
-    def poll(self) -> None:
-        if self.pending is not None and not self.pending.is_set():
-            return
-        self.pending = None
-        candidate = self.workflow.read_preview(self.workspace)
-        if candidate is None:
-            return
-        preview = candidate
-        acknowledged = Event()
-        release_lock = Lock()
-        self.pending = acknowledged
-
-        def release() -> None:
-            with release_lock:
-                if acknowledged.is_set():
-                    return
-                try:
-                    preview.release()
-                finally:
-                    acknowledged.set()
-
-        self.release_pending = release
-        try:
-            self.receive(InferencePreview(preview.path, preview.metadata, release))
-        except BaseException:
-            release()
-            raise
-
-    def wait_pending(self) -> None:
-        while self.pending is not None and not self.pending.wait(0.1):
-            if self.cancelled.is_set():
-                if self.release_pending is not None:
-                    self.release_pending()
-                raise ExecutionCancelled("Inference stream was cancelled")
-
-    def finish(self) -> None:
-        while True:
-            self.wait_pending()
-            self.poll()
-            if self.pending is None:
-                return
+@contextmanager
+def _request_workspace(work_dir: Path) -> Generator[Path]:
+    """Yield a private directory that is removed when the request ends."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    temporary = tempfile.TemporaryDirectory(prefix="inference-", dir=work_dir)
+    try:
+        yield Path(temporary.name).resolve()
+    finally:
+        temporary.cleanup()
 
 
 class InferenceService(Generic[Parameters]):
@@ -113,80 +64,56 @@ class InferenceService(Generic[Parameters]):
 
     @property
     def descriptor(self) -> ModelDescriptor:
-        return self.deployment.workflow.descriptor
-
-    @property
-    def supports_streaming(self) -> bool:
-        return isinstance(self.deployment.workflow, StreamingWorkflow) and isinstance(
-            self.deployment.executor, ObservableExecutor
+        descriptor = self.deployment.workflow.descriptor
+        executor = self.deployment.executor
+        if executor is None:
+            return descriptor
+        return replace(
+            descriptor,
+            progress=descriptor.progress and executor.supports_progress,
+            cancellable=executor.supports_cancellation,
         )
 
-    def stream(
-        self,
-        request: InferenceRequest[Parameters],
-        cancelled: Event,
-        receive: Callable[[InferencePreview], None],
+    def infer(
+        self, request: InferenceRequest[Parameters], progress: ProgressReport | None
     ) -> InferenceResult:
-        """Emit owned previews and return the final file after isolated execution."""
-        workflow, executor = self.deployment.workflow, self.deployment.executor
-        if not isinstance(workflow, StreamingWorkflow) or not isinstance(
-            executor, ObservableExecutor
-        ):
-            raise ExecutionError("Streaming requires a supported workflow and isolated executor")
-        artifact = self.deployment.artifacts.resolve()
-        self.work_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="inference-", dir=self.work_dir) as temporary:
-            workspace = Path(temporary).resolve()
-            invocation = workflow.prepare_stream(request, artifact, workspace)
-            delivery = _PreviewDelivery(workflow, workspace, cancelled, receive)
-            try:
-                execution = executor.run_observed(
-                    invocation, ExecutionControl(cancelled, delivery.poll)
-                )
-                delivery.finish()
-                result = self.deployment.workflow.read_result(request, workspace)
-                result = _with_provenance(result, artifact, execution)
-                output = self._transfer_result(result.path, workspace)
-                return InferenceResult(output, result.metadata)
-            finally:
-                delivery.wait_pending()
+        """Return one validated file whose deletion belongs to the caller.
 
-    def infer(self, request: InferenceRequest[Parameters]) -> InferenceResult:
-        """Return one validated file whose deletion belongs to the caller."""
-        artifact = self.deployment.artifacts.resolve()
-        self.work_dir.mkdir(parents=True, exist_ok=True)
-        output: Path | None = None
-        try:
-            with tempfile.TemporaryDirectory(prefix="inference-", dir=self.work_dir) as temporary:
-                workspace = Path(temporary).resolve()
+        Workflows and executors that count patches report them to ``progress``.
+        """
+        with ExitStack() as rollback:
+            with _request_workspace(self.work_dir) as workspace:
                 started = time.monotonic()
                 logger.info("Request %s: inference accepted", workspace.name)
-                result = self._run_workflow(request, artifact, workspace)
+                artifact = self.deployment.artifacts.resolve()
+                result = self._run_workflow(request, artifact, workspace, progress)
                 output = self._transfer_result(result.path, workspace)
-                logger.info(
-                    "Request %s: result ready in %.1f s", workspace.name, time.monotonic() - started
-                )
-            return InferenceResult(output, result.metadata)
-        except BaseException:
-            if output is not None:
-                output.unlink(missing_ok=True)
-            raise
+                rollback.callback(output.unlink, missing_ok=True)
+            check_cancelled()  # A cancellation that races completion discards the result.
+            rollback.pop_all()
+
+        elapsed = time.monotonic() - started
+        logger.info("Request %s: result ready in %.1f s", workspace.name, elapsed)
+        return InferenceResult(output, result.metadata)
 
     def _run_workflow(
         self,
         request: InferenceRequest[Parameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
         workflow = self.deployment.workflow
-        if self.deployment.executor is None:
-            result = self._infer_direct(request, artifact, workspace)
-            return _with_provenance(result, artifact, ExecutionResult("direct", "python"))
-        invocation = workflow.prepare(request, artifact, workspace)
+        executor = self.deployment.executor
+        if executor is None:
+            result = self._infer_direct(request, artifact, workspace, progress)
+            return _with_provenance(result, artifact, _DIRECT_EXECUTION)
+
+        invocation = workflow.prepare(request, artifact, workspace, progress is not None)
         logger.info("Request %s: starting inference worker", workspace.name)
-        execution = self.deployment.executor.run(invocation)
+        execution = executor.run(invocation, progress)
         logger.info("Request %s: worker finished; reading result", workspace.name)
-        result = workflow.read_result(request, workspace)
+        result = workflow.read_result(workspace)
         return _with_provenance(result, artifact, execution)
 
     def _infer_direct(
@@ -194,9 +121,10 @@ class InferenceService(Generic[Parameters]):
         request: InferenceRequest[Parameters],
         artifact: ResolvedArtifact,
         workspace: Path,
+        progress: ProgressReport | None,
     ) -> InferenceResult:
         try:
-            return self.deployment.workflow.infer(request, artifact, workspace)
+            return self.deployment.workflow.infer(request, artifact, workspace, progress)
         except InferenceError:
             raise
         except (ValueError, RuntimeError, OSError) as error:

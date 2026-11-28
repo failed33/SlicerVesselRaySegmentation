@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, closing
+from contextlib import closing
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from model_o_inference import runtime
-from model_o_inference.planning import PatchPlan
+from model_o_inference import dawn_runtime, runtime
+from ray_patch_inference import driver
+from ray_patch_inference.patch_execution import DawnExecution
+from ray_patch_inference.planning import PatchPlan
 
 
 class _Buffer:
@@ -22,6 +25,8 @@ class _Buffer:
 
 
 class _Host:
+    backend = "Vulkan"
+
     def __init__(self) -> None:
         self.events: list[str] = []
         self.buffers: list[_Buffer] = []
@@ -30,12 +35,12 @@ class _Host:
         self.fail_read: int | None = None
         self.reads = 0
 
-    def buffer(self, size: int) -> _Buffer:
-        buffer = _Buffer(np.zeros(size // 4, dtype=np.uint32))
+    def empty(self, shape: tuple[int, ...], dtype: np.dtype) -> _Buffer:
+        buffer = _Buffer(np.zeros(shape, dtype=dtype).view(np.uint32).reshape(-1))
         self.buffers.append(buffer)
         return buffer
 
-    def write(self, buffer: _Buffer, values: np.ndarray) -> None:
+    def upload(self, buffer: _Buffer, values: np.ndarray) -> None:
         self.events.append("write")
         buffer.values = values.copy().reshape(-1)
 
@@ -57,49 +62,79 @@ class _Host:
         staging.close()
         return values
 
+    def close(self) -> None:
+        self.events.append("host closed")
 
-def _pipeline(host: _Host, *, nonfinite: float | None = None):
-    logits = host.buffer(48**3 * 4)
+
+def _patch_dawn_group(monkeypatch, host: _Host, *, nonfinite: float | None = None, on_close=None):
+    """Replace the shader inputs and ORT session of each real Dawn pipeline."""
     current = [0.0]
+    borrowed_ct = []
 
     def generate(_center, h0):
         host.events.append("generate")
         current[0] = h0
 
-    def submit():
-        host.events.append("ort")
-        logits.values = np.full(48**3, current[0] - 0.5, dtype=np.float32)
-        if nonfinite is not None:
-            logits.values[0] = nonfinite
+    class Session:
+        def __init__(self, _host, _model, _inputs, outputs):
+            self.logits = outputs["mask_logits"].owner
 
-    builder = SimpleNamespace(
-        write_geometry=lambda _geometry: host.events.append("geometry"), generate=generate
+        def submit(self):
+            host.events.append("ort")
+            self.logits.values = np.full(48**3, current[0] - 0.5, dtype=np.float32)
+            if nonfinite is not None:
+                self.logits.values[0] = nonfinite
+
+        def close(self):
+            if on_close is not None:
+                on_close()
+
+    def inputs(_host, _case, *, ct_buffer):
+        borrowed_ct.append(ct_buffer)
+        return SimpleNamespace(
+            write_geometry=lambda _geometry: host.events.append("geometry"),
+            generate=generate,
+            gpu_inputs={},
+            close=lambda: None,
+        )
+
+    monkeypatch.setattr(dawn_runtime, "DawnPatchInputs", inputs)
+    monkeypatch.setattr(dawn_runtime, "prepare_model_o", lambda *_args: b"model")
+    monkeypatch.setattr(dawn_runtime, "GpuSession", Session)
+    return borrowed_ct
+
+
+def _pipeline(monkeypatch, host: _Host, *, nonfinite: float | None = None):
+    _patch_dawn_group(monkeypatch, host, nonfinite=nonfinite)
+    case = next(_cases(1))[1]
+    return dawn_runtime.DawnPatchInference(
+        host, Path("unused.onnx"), case, host.empty((1,), np.float32)
     )
-    session = SimpleNamespace(
-        submit=submit,
-        native_session=SimpleNamespace(get_providers=lambda: ["WebGpuExecutionProvider"]),
+
+
+def _case(plan: PatchPlan) -> SimpleNamespace:
+    return SimpleNamespace(
+        geometry=np.zeros((1, 7), dtype=np.uint32),
+        center=plan.center_zyx,
+        h0=plan.h0,
+        n_rays=1,
     )
-    return runtime._DawnPatchInference(host, builder, session, logits)
 
 
 def _cases(count: int):
     for index in range(count):
         plan = PatchPlan(np.array([24, 24, 24]), np.array([index]), (index + 1) / 10)
-        case = SimpleNamespace(
-            packed_geometry=np.zeros((1, 7), dtype=np.uint32), center=plan.center_zyx, h0=plan.h0
-        )
-        yield plan, case
+        yield plan, _case(plan)
 
 
 @pytest.mark.parametrize("queue_depth", [1, 2, 4])
-def test_window_copies_each_output_before_reuse_and_collects_partial_tail(queue_depth) -> None:
+def test_window_copies_each_output_before_reuse_and_collects_partial_tail(
+    monkeypatch, queue_depth
+) -> None:
     host = _Host()
-    pipeline = _pipeline(host)
-    timings = {"patch_submission": 0.0, "patch_collection": 0.0}
+    pipeline = _pipeline(monkeypatch, host)
     saved = []
-    with closing(
-        runtime._predict_windows(pipeline, _cases(7), queue_depth, timings)
-    ) as predictions:
+    with closing(driver._predict_windows(pipeline, _cases(7), queue_depth)) as predictions:
         for plan, mask in predictions:
             saved.append(mask)
             np.testing.assert_array_equal(mask, np.full((48,) * 3, plan.h0 > 0.5, bool))
@@ -110,7 +145,6 @@ def test_window_copies_each_output_before_reuse_and_collects_partial_tail(queue_
         expected.extend(submit_events * count + ["read"] * count)
     assert host.events == expected
     assert len(host.stages) == 7 and all(stage.closed for stage in host.stages)
-    assert all(value >= 0 for value in timings.values())
     for index, mask in enumerate(saved):
         np.testing.assert_array_equal(mask, np.full((48,) * 3, (index + 1) / 10 > 0.5, bool))
         assert not np.shares_memory(mask, pipeline.logits.values)
@@ -121,9 +155,12 @@ def test_window_copies_each_output_before_reuse_and_collects_partial_tail(queue_
 @pytest.mark.parametrize(
     "failure", ["second_stage", "first_map", "second_map", "nan", "positive_inf", "negative_inf"]
 )
-def test_submission_and_collection_failures_close_all_pending_stages(queue_depth, failure) -> None:
+def test_submission_and_collection_failures_close_all_pending_stages(
+    monkeypatch, queue_depth, failure
+) -> None:
     host = _Host()
     pipeline = _pipeline(
+        monkeypatch,
         host,
         nonfinite={"nan": np.nan, "positive_inf": np.inf, "negative_inf": -np.inf}.get(failure),
     )
@@ -131,11 +168,8 @@ def test_submission_and_collection_failures_close_all_pending_stages(queue_depth
         host.fail_stage = 2
     elif failure in ("first_map", "second_map"):
         host.fail_read = 1 if failure == "first_map" else 2
-    timings = {"patch_submission": 0.0, "patch_collection": 0.0}
     with pytest.raises(RuntimeError, match="stage failed|map failed|non-finite"):
-        with closing(
-            runtime._predict_windows(pipeline, _cases(7), queue_depth, timings)
-        ) as predictions:
+        with closing(driver._predict_windows(pipeline, _cases(7), queue_depth)) as predictions:
             list(predictions)
     assert host.stages and all(stage.closed for stage in host.stages)
     expected_stages = (
@@ -149,58 +183,102 @@ def test_submission_and_collection_failures_close_all_pending_stages(queue_depth
 @pytest.mark.parametrize("queue_depth", [2, 4])
 @pytest.mark.parametrize("failure", ["observer", "merge"])
 def test_consumer_failure_closes_uncollected_stages_before_group_and_ct(
-    monkeypatch, queue_depth, failure
+    monkeypatch, tmp_path, queue_depth, failure
 ) -> None:
     host = _Host()
     plans = [plan for plan, _case in _cases(7)]
+    volume = np.zeros((48,) * 3, dtype=np.float32)
     closed = []
 
-    def group(resources, _host, _model, _case, ct_buffer):
-        pipeline = _pipeline(host)
-
-        def close_group():
-            assert all(stage.closed for stage in host.stages)
-            assert not ct_buffer.closed
-            closed.append("group")
-            pipeline.logits.close()
-
-        resources.callback(close_group)
-        return pipeline
+    def close_group():
+        assert all(stage.closed for stage in host.stages)
+        assert not any(ct.closed for ct in borrowed_ct)
+        closed.append("group")
 
     def fail(*_args):
         raise RuntimeError("consumer failed")
 
-    monkeypatch.setattr(runtime, "_dawn_pipeline", group)
-    monkeypatch.setattr(
-        runtime,
-        "_ray_case",
-        lambda _image, _context, plan, _capacity: SimpleNamespace(
-            packed_geometry=np.zeros((1, 7), dtype=np.uint32), center=plan.center_zyx, h0=plan.h0
-        ),
-    )
+    borrowed_ct = _patch_dawn_group(monkeypatch, host, on_close=close_group)
+    monkeypatch.setattr(dawn_runtime, "open_host", lambda _assets: closing(host))
+    monkeypatch.setattr(driver, "_ray_case", lambda _volume, _context, plan, _capacity: _case(plan))
     if failure == "merge":
-        from model_o_inference.stitching import MaskMerger
+        from ray_patch_inference.stitching import MaskMerger
 
         monkeypatch.setattr(MaskMerger, "aggregate", fail)
-    execution = runtime._PatchExecution(
-        SimpleNamespace(array=np.zeros((48,) * 3, dtype=np.float32)),
-        Path("unused.onnx"),
-        SimpleNamespace(on_progress=fail) if failure == "observer" else None,
+    run = driver._PatchRun(
+        SimpleNamespace(array=volume), None, driver._capacity_groups(plans), queue_depth
     )
+    execution = DawnExecution(
+        assets=tmp_path,
+        queue_depth=queue_depth,
+        observer=fail if failure == "observer" else None,
+    )
+    open_backend = partial(runtime._open_backend, execution, Path("unused.onnx"))
     with pytest.raises(RuntimeError, match="consumer failed"):
-        runtime._infer_dawn_patches(host, None, plans, execution, queue_depth=queue_depth)
+        driver._infer(run, open_backend, execution.observer)
     assert closed == ["group"]
+    assert len(borrowed_ct) == 1 and borrowed_ct[0].closed
+    assert host.events[-1] == "host closed"
     assert len(host.stages) == queue_depth
     assert all(stage.closed for stage in host.stages)
     assert all(buffer.closed for buffer in host.buffers)
     assert host.reads == 1
 
 
-def test_each_prediction_reads_current_logits_without_stale_invalid_state() -> None:
+def test_each_prediction_reads_current_logits_without_stale_invalid_state(monkeypatch) -> None:
     host = _Host()
-    pipeline = _pipeline(host)
+    pipeline = _pipeline(monkeypatch, host)
     pipeline.logits.values = np.full(48**3, np.nan, np.float32)
-    with ExitStack() as resources:
-        _plan, case = next(_cases(1))
-        pending = pipeline.submit(case, resources)
+    _plan, case = next(_cases(1))
+    with closing(pipeline.submit(case)) as pending:
         np.testing.assert_array_equal(pipeline.collect(pending), np.zeros((48,) * 3, bool))
+
+
+_ACQUIRED = ["logits", "inputs"]
+_RELEASED = ["close inputs", "close logits"]
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        ("inputs", _ACQUIRED[:1] + _RELEASED[1:]),
+        ("session", _ACQUIRED + _RELEASED),
+    ],
+)
+def test_dawn_pipeline_construction_failure_releases_acquired_resources_in_reverse(
+    monkeypatch, stage, expected
+) -> None:
+    events = []
+
+    def acquire(name, **members):
+        if name == stage:
+            raise RuntimeError(f"{name} failed")
+        events.append(name)
+        return SimpleNamespace(close=lambda: events.append(f"close {name}"), **members)
+
+    monkeypatch.setattr(
+        dawn_runtime, "DawnPatchInputs", lambda *_args, **_kwargs: acquire("inputs", gpu_inputs={})
+    )
+    monkeypatch.setattr(dawn_runtime, "prepare_model_o", lambda *_args: b"model")
+    monkeypatch.setattr(dawn_runtime, "GpuSession", lambda *_args: acquire("session"))
+    host = SimpleNamespace(empty=lambda _shape, _dtype: acquire("logits"))
+    case = next(_cases(1))[1]
+    with pytest.raises(RuntimeError, match=f"{stage} failed"):
+        dawn_runtime.DawnPatchInference(host, Path("unused.onnx"), case, _Buffer(np.zeros(1)))
+    assert events == expected
+
+
+def test_cuda_pipeline_close_drops_session_state_when_input_release_fails() -> None:
+    from model_o_inference.cuda_runtime import CudaPatchInference
+
+    def fail():
+        raise RuntimeError("synchronize failed")
+
+    closed = []
+    state = {"session": SimpleNamespace(close=lambda: closed.append(True)), "logits": object()}
+    pipeline = object.__new__(CudaPatchInference)
+    vars(pipeline).update(state, _inputs=SimpleNamespace(close=fail))
+    with pytest.raises(RuntimeError, match="synchronize failed"):
+        pipeline.close()
+    assert closed == [True]
+    assert not vars(pipeline).keys() & {*state, "_inputs"}

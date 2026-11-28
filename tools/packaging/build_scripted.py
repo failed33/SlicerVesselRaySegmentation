@@ -6,6 +6,7 @@ import argparse
 import shutil
 import subprocess
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 
 
@@ -13,7 +14,7 @@ def build_package(
     output: Path,
     version: str,
     *,
-    inference_wheel: Path | None = None,
+    inference_wheels: Sequence[Path] = (),
     desktop_runtime: Path | None = None,
     wasm_runtime: Path | None = None,
 ) -> Path:
@@ -33,7 +34,7 @@ def build_package(
             str(output),
             f"-DSLICER_VERSION={version}",
             f"-DCMAKE_INSTALL_PREFIX={install}",
-            f"-DVRS_INFERENCE_WHEEL={inference_wheel.resolve() if inference_wheel else ''}",
+            f"-DVRS_INFERENCE_WHEELS={';'.join(str(wheel.resolve()) for wheel in inference_wheels)}",
             f"-DVRS_DESKTOP_RUNTIME_DIR={desktop_runtime.resolve() if desktop_runtime else ''}",
             f"-DVRS_WASM_RUNTIME_DIR={wasm_runtime.resolve() if wasm_runtime else ''}",
         ],
@@ -56,7 +57,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--slicer-version", required=True)
-    parser.add_argument("--inference-wheel", type=Path)
+    parser.add_argument("--inference-wheel", type=Path, action="append", default=[])
     parser.add_argument("--desktop-runtime", type=Path)
     parser.add_argument("--wasm-runtime", type=Path)
     arguments = parser.parse_args()
@@ -64,7 +65,7 @@ if __name__ == "__main__":
         build_package(
             arguments.output,
             arguments.slicer_version,
-            inference_wheel=arguments.inference_wheel,
+            inference_wheels=arguments.inference_wheel,
             desktop_runtime=arguments.desktop_runtime,
             wasm_runtime=arguments.wasm_runtime,
         )

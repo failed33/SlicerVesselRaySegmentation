@@ -1,0 +1,68 @@
+"""ONNX Runtime WebGPU execution with Slang inputs on one shared Dawn device."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import ExitStack, closing, contextmanager
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
+from dawn_ort.host import Buffer
+from dawn_ort.session import PROVIDER
+from ray_patch_inference.constants import PATCH_SIZE
+from ray_patch_inference.dawn_inputs import DawnPatchInputs
+from ray_patch_inference.graph_contract import LOGITS, LOGITS_SHAPE
+from ray_patch_inference.inputs import PackedRayCase
+from ray_patch_inference.patch_execution import PatchBackend
+from ray_patch_inference.stitching import mask_from_logits
+
+from .graph import prepare_model_o
+
+
+class DawnPatchInference:
+    """Own one capacity group's session, inputs and logits on a borrowed CT buffer."""
+
+    def __init__(
+        self, host: DawnHost, model_path: Path, case: PackedRayCase, volume: Buffer
+    ) -> None:
+        self.host = host
+        with ExitStack() as resources:
+            self.logits = host.empty(LOGITS_SHAPE, np.float32)
+            resources.callback(self.logits.close)
+            self._inputs = DawnPatchInputs(host, case, ct_buffer=volume)
+            resources.callback(self._inputs.close)
+            self.session = GpuSession(
+                host,
+                prepare_model_o(str(model_path), case.n_rays),
+                self._inputs.gpu_inputs,
+                {LOGITS: DeviceTensor(self.logits, LOGITS_SHAPE, np.float32)},
+            )
+            resources.callback(self.session.close)
+            self._resources = resources.pop_all()
+
+    def submit(self, case: PackedRayCase) -> Buffer:
+        self._inputs.write_geometry(case.geometry)
+        self._inputs.generate(case.center, case.h0)
+        self.session.submit()
+        # Copy the logits before the next patch overwrites them.
+        return self.host.stage_readback(self.logits)
+
+    def collect(self, pending: Buffer) -> np.ndarray:
+        logits = self.host.read_staging(pending).reshape((PATCH_SIZE,) * 3)
+        return mask_from_logits(logits)
+
+    def close(self) -> None:
+        self._resources.close()
+
+
+@contextmanager
+def open_dawn(
+    assets: Path, model_path: Path, volume: np.ndarray
+) -> Iterator[PatchBackend[PackedRayCase]]:
+    """Open the Dawn host of ``assets`` and keep the CT resident."""
+    with open_host(assets) as host, closing(host.empty(volume.shape, volume.dtype)) as ct:
+        host.upload(ct, volume)
+        open_pipeline = partial(DawnPatchInference, host, model_path, volume=ct)
+        yield PatchBackend(host.backend, PROVIDER, open_pipeline)

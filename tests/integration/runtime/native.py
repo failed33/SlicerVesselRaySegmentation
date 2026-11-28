@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import ctypes as ct
 import hashlib
 import json
 import os
-import sys
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -17,30 +15,40 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 import numpy as np
 import onnxruntime as ort
 from application import application_summary
-from dawn_ort import DawnHost, DeviceTensor, GpuSession
-from dawn_ort.platforms import platform_config
+from dawn_ort import DawnHost, DeviceTensor, GpuSession, open_host
+from dawn_ort.host import Buffer, Kernel
 from model_o import run_native as run_model_o
+from vessel_rays.shaders import Shader
 
 
 def adapter_info(host: DawnHost, allow_software: bool) -> dict[str, object]:
-    w = host.w
-    info = w.WGPUAdapterInfo()
-    if w.wgpuAdapterGetInfo(host.adapter, ct.byref(info)) != w.WGPUStatus_Success:
-        raise RuntimeError("Dawn could not query its actual adapter")
-    try:
-        assert info.backendType == getattr(w, f"WGPUBackendType_{host.backend}")
-        assert info.backendType != w.WGPUBackendType_Null
-        software = info.adapterType == w.WGPUAdapterType_CPU
-        assert allow_software or not software, "Software adapter requires --allow-software"
-        return {
-            "backend": host.backend,
-            "software": software,
-            "description": host._message(info.description),
-            "vendor": host._message(info.vendor),
-            "device": host._message(info.device),
+    info = host.adapter_info()
+    assert info.backend_type == getattr(host.w, f"WGPUBackendType_{host.backend}")
+    assert info.backend_type != host.w.WGPUBackendType_Null
+    assert allow_software or not info.software, "Software adapter requires --allow-software"
+    return {
+        "backend": host.backend,
+        "software": info.software,
+        "description": info.description,
+        "vendor": info.vendor,
+        "device": info.device,
+    }
+
+
+def fixture_kernel(host: DawnHost, code: str, entry_point: str, buffers: list[Buffer]) -> Kernel:
+    """Describe a hand-written 64-wide fixture shader as Slang reflection would."""
+    parameters = [
+        {
+            "name": str(index),
+            "binding": {"kind": "descriptorTableSlot", "index": index},
+            "type": {"kind": "resource", "baseShape": "structuredBuffer"},
         }
-    finally:
-        w.wgpuAdapterInfoFreeMembers(info)
+        for index in range(len(buffers))
+    ]
+    entry = {"name": entry_point, "stage": "compute", "threadGroupSize": [64, 1, 1]}
+    metadata = {"entryPoints": [entry], "parameters": parameters}
+    named = {str(index): buffer for index, buffer in enumerate(buffers)}
+    return host.kernel(Shader(entry_point, code, metadata), named)
 
 
 def run_case(host: DawnHost, fixtures: Path, spec: dict[str, Any]) -> dict[str, object]:
@@ -48,13 +56,13 @@ def run_case(host: DawnHost, fixtures: Path, spec: dict[str, Any]) -> dict[str, 
     assert hashlib.sha256(model).hexdigest() == spec["sha256"], "Model fixture hash changed"
     dtype = np.dtype(spec["dtype"])
     with ExitStack() as resources:
-        x = host.buffer(spec["input_elements"] * dtype.itemsize)
-        y = host.buffer(spec["output_elements"] * dtype.itemsize)
-        audit = host.buffer(spec["output_elements"] * spec["iterations"] * 4)
+        x = host.empty((spec["input_elements"],), dtype)
+        y = host.empty((spec["output_elements"],), dtype)
+        audit = host.empty((spec["output_elements"] * spec["iterations"],), np.float32)
         for buffer in (x, y, audit):
             resources.callback(buffer.close)
-        producer = host.kernel(spec["producer"], [x], entry_point="produce")
-        consumer = host.kernel(spec["consumer"], [y, x, audit], entry_point="consume")
+        producer = fixture_kernel(host, spec["producer"], "produce", [x])
+        consumer = fixture_kernel(host, spec["consumer"], "consume", [y, x, audit])
         resources.callback(producer.close)
         resources.callback(consumer.close)
         options = ort.SessionOptions()
@@ -63,23 +71,22 @@ def run_case(host: DawnHost, fixtures: Path, spec: dict[str, Any]) -> dict[str, 
         options.enable_profiling = True
         options.profile_file_prefix = str(fixtures / spec["name"])
         session = GpuSession(
-            host, model, options=options, provider_options={"preferredLayout": "NCHW"}
+            host,
+            model,
+            {"x": DeviceTensor(x, tuple(spec["input_shape"]), dtype)},
+            {"y": DeviceTensor(y, tuple(spec["output_shape"]), dtype)},
+            options=options,
         )
         resources.callback(session.close)
         session.native_session.disable_fallback()
-        session.bind(
-            {"x": DeviceTensor(x, tuple(spec["input_shape"]), dtype)},
-            outputs={"y": DeviceTensor(y, tuple(spec["output_shape"]), dtype)},
-        )
         providers = session.native_session.get_providers()
         assert "WebGpuExecutionProvider" in providers
         # These counters observe DawnHost's Python calls, not ORT/Dawn internals.
         before = (host.wait_count, host.write_bytes, host.readback_count)
         for _ in range(spec["iterations"]):
-            producer.dispatch((spec["input_elements"] + 63) // 64)
-            outputs = session.submit()
-            assert outputs["y"].owner.address == y.address, "ORT replaced the caller-owned output"
-            consumer.dispatch((spec["output_elements"] + 63) // 64)
+            producer.dispatch(spec["input_elements"])
+            session.submit()
+            consumer.dispatch(spec["output_elements"])
         assert host.wait_count == before[0], "Intermediate GPU completion wait"
         assert host.write_bytes == before[1], "Shader-owned input was uploaded from the CPU"
         actual = host.read(audit)
@@ -122,13 +129,7 @@ def run(fixtures: Path, assets: Path, *, allow_software: bool, require_f16: bool
         os.environ["ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER"] = "1"
     cases = json.loads((fixtures / "cases.json").read_text())
     assert len(cases) == 4
-    with ExitStack() as resources:
-        ort.register_execution_provider_library(
-            "runtime_acceptance", str(assets / platform_config(sys.platform).provider_library)
-        )
-        resources.callback(ort.unregister_execution_provider_library, "runtime_acceptance")
-        host = DawnHost(assets / "webgpu.py")
-        resources.callback(host.close)
+    with open_host(assets) as host:
         adapter = adapter_info(host, allow_software)
         supports_f16 = bool(
             host.w.wgpuDeviceHasFeature(host.device, host.w.WGPUFeatureName_ShaderF16)

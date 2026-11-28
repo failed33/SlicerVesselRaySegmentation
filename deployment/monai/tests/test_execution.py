@@ -7,7 +7,9 @@ import math
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -16,7 +18,9 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 from pydantic import ValidationError
+from ray_patch_inference.schemas import RayPatchParameters
 
+from monai_service import application
 from monai_service.adapters import execution
 from monai_service.adapters.execution import DockerExecutor, LocalProcessExecutor
 from monai_service.application import InferenceService
@@ -32,11 +36,17 @@ from monai_service.contracts import (
     ResolvedArtifact,
 )
 from monai_service.models.arg import ArgPolicy, ArgWorkflow
-from monai_service.models.model_o import ModelOParameters, ModelOSettings, ModelOWorkflow
+from monai_service.models.model_o import ModelOSettings
 from monai_service.schemas.base import NoParameters
 from monai_service.schemas.execution import ContainerConfig, DeviceMapping, ProcessConfig
 from monai_service.worker_io import prepare_worker_files, read_worker_result
-from tests.fixtures import FixedArtifactSource, smoke_deployment
+from tests.fixtures import (
+    FixedArtifactSource,
+    NativeRequestHarness,
+    RecordingProgress,
+    model_o_workflow,
+    smoke_deployment,
+)
 
 
 @pytest.fixture
@@ -81,13 +91,15 @@ def _smoke_service(tmp_path: Path, executor=None) -> InferenceService:
     return InferenceService(smoke_deployment(executor), tmp_path / "requests")
 
 
-def _model_o_parameters() -> ModelOParameters:
-    return ModelOParameters.model_validate({"polylines_zyx": [[[1.25, 1.0, 1.0], [2.0, 1.0, 1.0]]]})
+def _model_o_parameters() -> RayPatchParameters:
+    return RayPatchParameters.model_validate(
+        {"polylines_zyx": [[[1.25, 1.0, 1.0], [2.0, 1.0, 1.0]]]}
+    )
 
 
 def test_output_survives_request_cleanup(input_path: Path, tmp_path: Path) -> None:
     service = _smoke_service(tmp_path)
-    result = service.infer(InferenceRequest(input_path, NoParameters()))
+    result = service.infer(InferenceRequest(input_path, NoParameters()), None)
     image = sitk.ReadImage(str(result.path))
     assert np.array_equal(
         sitk.GetArrayFromImage(image), sitk.GetArrayFromImage(sitk.ReadImage(str(input_path))) > 0
@@ -123,7 +135,7 @@ def test_failed_or_missing_output_is_cleaned(
 ) -> None:
     service = _smoke_service(tmp_path, _script_executor(tmp_path, contents))
     with pytest.raises(ExecutionError, match=message):
-        service.infer(InferenceRequest(input_path, NoParameters()))
+        service.infer(InferenceRequest(input_path, NoParameters()), None)
     assert not list(service.work_dir.iterdir())
 
 
@@ -141,7 +153,7 @@ def test_missing_model_does_not_start_process(
     )
     service = InferenceService(deployment, tmp_path / "requests")
     with pytest.raises(ExecutionError, match="bindings"):
-        service.infer(InferenceRequest(input_path, NoParameters()))
+        service.infer(InferenceRequest(input_path, NoParameters()), None)
     assert not list(service.work_dir.iterdir())
 
 
@@ -158,7 +170,7 @@ def test_failed_or_timed_out_parent_stops_descendants(parent_exit: str, tmp_path
     started = time.monotonic()
     expected = ExecutionTimeout if parent_exit == "time.sleep(10)" else ExecutionError
     with pytest.raises(expected):
-        executor.run(Invocation((), ()))
+        executor.run(Invocation((), ()), None)
     assert time.monotonic() - started < 5
     time.sleep(1)
     assert not child_output.exists()
@@ -228,6 +240,7 @@ def test_runtime_cleanup_runs_even_when_signaling_fails(
             [sys.executable, "-c", f"import sys; sys.exit({exit_code})"],
             10,
             None,
+            None,
             cleanup=lambda: cleanups.append("container removed"),
         )
     assert cleanups == ["container removed"]
@@ -261,7 +274,7 @@ def test_missing_binding_is_rejected_before_launch(
     )
     invocation = Invocation((FileArgument("input"),), (FileBinding("input", tmp_path / "missing"),))
     with pytest.raises(ExecutionError, match="existing files or directories"):
-        executor.run(invocation)
+        executor.run(invocation, None)
 
 
 @pytest.mark.skipif(
@@ -272,7 +285,7 @@ def test_local_container_handoff(input_path: Path, tmp_path: Path) -> None:
     service = _smoke_service(
         tmp_path, DockerExecutor(ContainerConfig(mode="container", image=image, timeout_seconds=30))
     )
-    result = service.infer(InferenceRequest(input_path, NoParameters()))
+    result = service.infer(InferenceRequest(input_path, NoParameters()), None)
     assert result.path.is_file()
     assert result.metadata["runtime"] == "docker" and result.metadata["runtime_reference"] == image
     assert list(service.work_dir.iterdir()) == [result.path]
@@ -282,12 +295,12 @@ def test_local_container_handoff(input_path: Path, tmp_path: Path) -> None:
 def test_docker_translates_bindings_and_cleans_failed_container(
     input_path: Path, artifact: ResolvedArtifact, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    workflow = ModelOWorkflow(settings=ModelOSettings(assets=tmp_path))
+    workflow = model_o_workflow(ModelOSettings(assets=tmp_path))
     request = InferenceRequest(input_path, _model_o_parameters())
-    invocation = workflow.prepare(request, artifact, tmp_path)
+    invocation = workflow.prepare(request, artifact, tmp_path, False)
     captured = {}
 
-    def fail_process(command, timeout, environment, cleanup):
+    def fail_process(command, timeout, environment, progress, cleanup):
         captured["command"] = command
         assert environment is None
         cleanup()
@@ -306,7 +319,7 @@ def test_docker_translates_bindings_and_cleans_failed_container(
                 image="model-o:configured",
                 environment={"ORT_DISABLE_TELEMETRY": "0"},
             )
-        ).run(invocation)
+        ).run(invocation, None)
     command = captured["command"]
     for binding in invocation.bindings:
         suffix = f"/{binding.path.name}" if binding.path.is_file() else ""
@@ -356,13 +369,13 @@ def test_docker_translates_bindings_and_cleans_failed_container(
 def test_docker_launches_with_only_configured_accelerator_flags(settings, expected, monkeypatch):
     captured = []
 
-    def run_process(command, timeout, environment, cleanup):
+    def run_process(command, timeout, environment, progress, cleanup):
         captured.extend(command)
 
     monkeypatch.setattr(execution, "_run_process", run_process)
     result = DockerExecutor(
         ContainerConfig(mode="container", image="worker-image", **settings)
-    ).run(Invocation(("--input", "image.nrrd"), ()))
+    ).run(Invocation(("--input", "image.nrrd"), ()), None)
     assert captured == [
         "docker",
         "run",
@@ -399,8 +412,8 @@ def test_arg_handoff_uses_captured_artifact_and_fixed_policy(
         ),
         tmp_path / "requests",
     )
-    result = service.infer(InferenceRequest(input_path, NoParameters()))
-    assert result.metadata["test_only"] is False and result.metadata["worker"] == "arg"
+    result = service.infer(InferenceRequest(input_path, NoParameters()), None)
+    assert result.metadata["worker"] == "arg"
     assert result.metadata["preprocessing"] == "native-plans"
     assert result.metadata["device_preference"] == "auto"
     assert result.metadata["model_file"] == "model.onnx"
@@ -430,16 +443,16 @@ def test_model_o_stages_polylines_and_executor_supplies_runtime_environment(
     )
     service = InferenceService(
         ModelDeployment(
-            ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
+            model_o_workflow(ModelOSettings(assets=tmp_path)),
             FixedArtifactSource(artifact),
             executor,
-            ModelOParameters.model_validate,
+            RayPatchParameters.model_validate,
         ),
         tmp_path / "requests",
     )
-    result = service.infer(InferenceRequest(input_path, _model_o_parameters()))
+    result = service.infer(InferenceRequest(input_path, _model_o_parameters()), None)
     assert result.metadata["fixture_marker"] == 7 and result.metadata["worker"] == "model_o"
-    assert result.metadata["test_only"] is False and result.metadata["telemetry_disabled"] == "0"
+    assert result.metadata["telemetry_disabled"] == "0"
     assert list(service.work_dir.iterdir()) == [result.path]
     result.path.unlink()
 
@@ -458,17 +471,15 @@ def test_workflow_preserves_worker_metadata(model: str, tmp_path: Path) -> None:
             model_file="cpu.onnx",
         )
         workflow = ArgWorkflow()
-        parameters = NoParameters()
     else:
         metadata.update(model_file="modelo.onnx")
-        workflow = ModelOWorkflow(settings=ModelOSettings(assets=tmp_path))
-        parameters = _model_o_parameters()
+        workflow = model_o_workflow(ModelOSettings(assets=tmp_path))
     (output / "metadata.json").write_text(json.dumps(metadata))
 
-    result = workflow.read_result(InferenceRequest(tmp_path / "ct.nii.gz", parameters), tmp_path)
+    result = workflow.read_result(tmp_path)
 
     assert result.path == output / "mask.nii.gz"
-    assert result.metadata == {**metadata, "test_only": False}
+    assert result.metadata == metadata
 
 
 def test_failure_logs_only_bounded_stderr_tail(
@@ -478,7 +489,7 @@ def test_failure_logs_only_bounded_stderr_tail(
         tmp_path, "import sys\nsys.stderr.write('FIRST'+('x'*20000)+'LAST')\nsys.exit(7)\n"
     )
     with pytest.raises(ExecutionError, match="status 7"):
-        executor.run(Invocation((), ()))
+        executor.run(Invocation((), ()), None)
     assert "LAST" in caplog.text and "FIRST" not in caplog.text
     assert len(caplog.text) < execution.STDERR_TAIL_BYTES + 500
 
@@ -511,8 +522,8 @@ def test_model_o_invalid_polylines_rejected_before_artifact_resolution(
 ) -> None:
     deployment = replace(
         smoke_deployment(),
-        workflow=ModelOWorkflow(settings=ModelOSettings(assets=tmp_path)),
-        parse_parameters=ModelOParameters.model_validate,
+        workflow=model_o_workflow(ModelOSettings(assets=tmp_path)),
+        parse_parameters=RayPatchParameters.model_validate,
     )
     monkeypatch.setattr(
         type(deployment.artifacts), "resolve", lambda _: pytest.fail("Resolved artifact")
@@ -521,11 +532,11 @@ def test_model_o_invalid_polylines_rejected_before_artifact_resolution(
     data = _model_o_parameters().model_dump(mode="json")
     data["polylines_zyx"][0][0][0] = float("nan")
     with pytest.raises(ValidationError):
-        service.infer(InferenceRequest(input_path, deployment.parse_parameters(data)))
+        service.infer(InferenceRequest(input_path, deployment.parse_parameters(data)), None)
     assert not service.work_dir.exists()
 
 
-@pytest.mark.parametrize("schema", [NoParameters, ModelOParameters])
+@pytest.mark.parametrize("schema", [NoParameters, RayPatchParameters])
 @pytest.mark.parametrize(
     "key",
     [
@@ -541,7 +552,9 @@ def test_model_o_invalid_polylines_rejected_before_artifact_resolution(
     ],
 )
 def test_client_cannot_select_model_or_runtime_policy(schema, key: str) -> None:
-    parameters = _model_o_parameters().model_dump(mode="json") if schema is ModelOParameters else {}
+    parameters = (
+        _model_o_parameters().model_dump(mode="json") if schema is RayPatchParameters else {}
+    )
     with pytest.raises(ValidationError) as failure:
         schema.model_validate({**parameters, key: "caller-selected"})
     assert any(
@@ -555,3 +568,133 @@ def test_arg_model_file_cannot_escape_artifact(model_file: str) -> None:
     with pytest.raises(ValidationError) as failure:
         ArgPolicy(model_file=model_file)
     assert failure.value.errors()[0]["loc"] == ("model_file",)
+
+
+def test_process_progress_arrives_before_completion_and_ignores_unstructured_output(tmp_path):
+    release = tmp_path / "release"
+    observed = threading.Event()
+    executor = _script_executor(
+        tmp_path,
+        "import json,time\nfrom pathlib import Path\n"
+        "print('unstructured output', flush=True)\n"
+        "print(json.dumps({'completed':3,'total':2}), flush=True)\n"
+        "print(json.dumps({'completed':True,'total':2}), flush=True)\n"
+        "print(json.dumps({'completed':1,'total':2}), flush=True)\n"
+        f"while not Path({str(release)!r}).exists(): time.sleep(0.01)\n"
+        "print(json.dumps({'completed':2,'total':2}), flush=True)\n",
+    )
+    progress = RecordingProgress(lambda *_counts: observed.set())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(executor.run, Invocation((), ()), progress.publish)
+        try:
+            assert observed.wait(5), "Counts were buffered until process completion"
+            assert not future.done()
+        finally:
+            release.touch()
+        assert future.result(timeout=5).runtime == "process"
+    assert progress.counts == [(1, 2), (2, 2)]
+
+
+def test_progress_consumer_failure_keeps_draining_process_output(tmp_path):
+    def unavailable(*_counts):
+        raise ValueError("observer unavailable")
+
+    executor = _script_executor(
+        tmp_path,
+        "import json\n"
+        "for count in range(5000): print(json.dumps({'completed':count,'total':5000}), flush=True)\n",
+    )
+    progress = RecordingProgress(unavailable)
+    assert executor.run(Invocation((), ()), progress.publish).runtime == "process"
+    assert len(progress.counts) == 1
+
+
+def test_cancellation_stops_real_process_and_removes_request_files(input_path, tmp_path):
+    pid_file = tmp_path / "worker-pid"
+    executor = _script_executor(
+        tmp_path,
+        "import os,json,time\nfrom pathlib import Path\n"
+        f"Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+        "print(json.dumps({'completed':1,'total':2}), flush=True)\n"
+        "time.sleep(60)\n",
+    )
+    service = _smoke_service(tmp_path, executor)
+    request = NativeRequestHarness()
+    progress = RecordingProgress(lambda *_counts: request.cancel())
+    started = time.monotonic()
+    inference = InferenceRequest(input_path, NoParameters())
+    assert request.run(lambda: service.infer(inference, progress.publish)) is None
+    assert request.cancelled
+    assert time.monotonic() - started < 10
+    assert not list(service.work_dir.iterdir())
+    if os.name == "posix":
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
+
+
+def test_cancelled_request_does_not_start_a_process(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        execution.subprocess, "Popen", lambda *_a, **_kw: pytest.fail("Started cancelled work")
+    )
+    request = NativeRequestHarness()
+
+    def cancel_then_run():
+        request.cancel()
+        return _script_executor(tmp_path, "pass").run(Invocation((), ()), None)
+
+    assert request.run(cancel_then_run) is None
+    assert request.cancelled
+
+
+def test_request_workspace_cleanup_failure_is_raised_after_cancellation(
+    input_path, tmp_path, monkeypatch
+):
+    original = application.tempfile.TemporaryDirectory
+    directories = []
+    request = NativeRequestHarness()
+
+    class FailedCleanup(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            directories.append(self)
+
+        def cleanup(self):
+            request.cancel()
+            raise OSError("Workspace cleanup failed")
+
+    monkeypatch.setattr(application.tempfile, "TemporaryDirectory", FailedCleanup)
+    service = _smoke_service(tmp_path)
+    try:
+        with pytest.raises(OSError, match="Workspace cleanup failed"):
+            request.run(lambda: service.infer(InferenceRequest(input_path, NoParameters()), None))
+        assert not list(service.work_dir.glob("inference-result-*"))
+    finally:
+        for directory in directories:
+            original.cleanup(directory)
+
+
+def test_cancelled_retained_result_cleanup_failure_is_visible(input_path, tmp_path, monkeypatch):
+    transfer = InferenceService._transfer_result
+    unlink = Path.unlink
+    retained = []
+    request = NativeRequestHarness()
+
+    def retain_then_cancel(service, source, workspace):
+        result = transfer(service, source, workspace)
+        retained.append(result)
+        request.cancel()
+        return result
+
+    def cannot_remove_result(path, *args, **kwargs):
+        if path in retained:
+            raise PermissionError("Retained result cleanup failed")
+        return unlink(path, *args, **kwargs)
+
+    service = _smoke_service(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(InferenceService, "_transfer_result", retain_then_cancel)
+        patch.setattr(Path, "unlink", cannot_remove_result)
+        with pytest.raises(PermissionError, match="Retained result cleanup failed"):
+            request.run(lambda: service.infer(InferenceRequest(input_path, NoParameters()), None))
+    assert retained and retained[0].is_file()
+    retained[0].unlink()

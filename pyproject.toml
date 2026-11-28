@@ -6,16 +6,49 @@ requires-python = ">=3.12,<3.13"
 dependencies = []
 
 [dependency-groups]
-dev = ["pyrefly==0.55.0", "ruff==0.15.6"]
+dev = ["import-linter==2.16", "pyrefly==0.55.0", "ruff==0.15.6"]
 
 [tool.uv]
 package = false
 required-version = ">=0.10.7"
+constraint-dependencies = ["scipy==1.13.1", "scikit-image==0.26.0"]
+# onnxruntime-gpu (service CUDA groups) and onnxruntime (every CPU selector) install
+# the same `onnxruntime` package; uv must never resolve them together. uv rejects a
+# request by the names of its extras and groups in every workspace package, so one
+# entry per CPU selector name guards every package that defines it: the extras arg,
+# model-o and dawn and the groups test, arg, arg-webgpu, model-o and dev. Each entry
+# names a package that installs ONNX Runtime under that name. Further entries only
+# multiply resolver forks: 24 package-precise pairs did not lock within 15 minutes.
+conflicts = [
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", extra = "arg" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-inference", extra = "model-o" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-gpu", extra = "dawn" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "vessel-gpu", group = "test" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "arg" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "arg-webgpu" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "model-o" }],
+    [{ package = "monai-label-service", group = "arg-cuda" }, { package = "monai-label-service", group = "dev" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", extra = "arg" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-inference", extra = "model-o" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-gpu", extra = "dawn" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "vessel-gpu", group = "test" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "arg" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "arg-webgpu" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "model-o" }],
+    [{ package = "monai-label-service", group = "model-o-cuda" }, { package = "monai-label-service", group = "dev" }],
+]
+
+[tool.uv.workspace]
+members = ["packages/*", "deployment/monai", "VesselRaySegmentation"]
+
+# The three packages name some test modules alike; importlib mode keeps them apart.
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["build"]
+extend-exclude = ["build", "node_modules"]
 
 [tool.ruff.lint]
 select = ["E401", "F401", "F541", "I"]
@@ -24,18 +57,32 @@ select = ["E401", "F401", "F541", "I"]
 "**/__init__.py" = ["F401"]
 "**/conftest.py" = ["F401"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["monai_service", "label_app", "vessel_deployment"]
+
+# One check over the workspace environment: `uv sync --all-packages --all-extras`.
 [tool.pyrefly]
 python-version = "3.12"
-python-interpreter-path = "deployment/monai/.venv-typecheck/bin/python"
+python-interpreter-path = ".venv/bin/python"
 search-path = [
-    "VesselRaySegmentation",
-    "deployment/inference/src",
+    "packages/vessel-rays/src",
+    "packages/vessel-gpu/src",
+    "packages/vessel-inference/src",
     "deployment/monai",
+    "VesselRaySegmentation",
     "tests/integration/runtime",
     "tests/integration/slicer",
     ".",
 ]
 project-includes = [
+    "packages/*/src/**/*.py",
+    "packages/*/tests/**/*.py",
+    "deployment/monai/monai_service/**/*.py",
+    "deployment/monai/label_app/**/*.py",
+    "deployment/monai/label_inference/**/*.py",
+    "deployment/monai/model_artifacts/**/*.py",
+    "deployment/monai/asgi.py",
+    "deployment/monai/vessel_deployment.py",
     "VesselRaySegmentation/**/*.py",
     "tools/**/*.py",
     "tests/infrastructure/**/*.py",
@@ -49,10 +96,384 @@ ignore-missing-imports = [
     "vtk.*",
     "qt",
     "ctk",
+    "qSlicerSegmentationsEditorEffectsPythonQt",
+    "SegmentEditorEffects",
+    "SegmentEditorEffects.*",
     "ExtractCenterline",
     "slicerweb",
     "slicerweb.*",
     "js",
     "pyodide",
     "pyodide.*",
+]
+
+# Run `lint-imports` in the workspace environment, where every root package is installed.
+[tool.importlinter]
+root_packages = [
+    "vessel_rays",
+    "dawn_ort",
+    "cuda_ort",
+    "arg_inference",
+    "model_o_inference",
+    "model_p_inference",
+    "ray_patch_inference",
+    "label_inference",
+    "model_artifacts",
+    "monai_service",
+    "VesselRaySegmentationLib",
+]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "distribution-layers"
+name = "Ray numerics, GPU runtimes, ray-patch and model inference and the service depend downwards"
+type = "layers"
+layers = [
+    "monai_service",
+    "label_inference | model_artifacts",
+    "arg_inference | model_o_inference | model_p_inference",
+    "ray_patch_inference",
+    "dawn_ort | cuda_ort",
+    "vessel_rays",
+]
+
+[[tool.importlinter.contracts]]
+id = "shared-inference-isolation"
+name = "Shared inference is independent of the Slicer application"
+type = "forbidden"
+source_modules = [
+    "vessel_rays",
+    "ray_patch_inference",
+    "model_o_inference",
+    "model_p_inference",
+    "dawn_ort",
+    "cuda_ort",
+    "arg_inference",
+    "model_artifacts",
+    "label_inference",
+]
+forbidden_modules = ["VesselRaySegmentationLib", "slicer", "vtk", "qt", "ctk"]
+
+[[tool.importlinter.contracts]]
+id = "workflow-library-host"
+name = "The workflow library runs in an MRML scene without Qt or Slicer's module system"
+type = "forbidden"
+source_modules = [
+    "VesselRaySegmentationLib.logic",
+    "VesselRaySegmentationLib.monai",
+    "VesselRaySegmentationLib.tasks",
+    "VesselRaySegmentationLib.vessels",
+]
+forbidden_modules = [
+    "VesselRaySegmentationLib.parameters",
+    "VesselRaySegmentationLib.ui",
+    "VesselRaySegmentationLib.widgets",
+    "qt",
+    "ctk",
+    "SegmentEditorEffects",
+    "ExtractCenterline",
+]
+
+[[tool.importlinter.contracts]]
+id = "contracts-leaf"
+name = "Application contracts are a dependency leaf"
+type = "forbidden"
+source_modules = ["monai_service.contracts"]
+forbidden_modules = [
+    "monai_service.schemas",
+    "pydantic",
+    "pydantic_settings",
+    "monai_service.application",
+    "monai_service.adapters",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "vessel_deployment",
+    "monai_service.config",
+    "monai_service.tasks",
+    "monai_service.app",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+    "numpy",
+    "SimpleITK",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
+]
+
+[[tool.importlinter.contracts]]
+id = "application-core"
+name = "Application orchestration is independent of adapters and model libraries"
+type = "forbidden"
+source_modules = ["monai_service.application"]
+forbidden_modules = [
+    "monai_service.schemas",
+    "pydantic",
+    "pydantic_settings",
+    "monai_service.adapters",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "vessel_deployment",
+    "monai_service.tasks",
+    "monai_service.app",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+    "numpy",
+    "SimpleITK",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
+]
+
+[[tool.importlinter.contracts]]
+id = "execution-adapter"
+name = "Execution knows no model interpretation or artifact infrastructure"
+type = "forbidden"
+source_modules = [
+    "monai_service.adapters.bindings",
+    "monai_service.adapters.execution",
+    "monai_service.adapters.kubernetes",
+    "monai_service.adapters.kubernetes_files",
+]
+forbidden_modules = [
+    "monai_service.application",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "arg_inference",
+    "model_o_inference",
+    "model_p_inference",
+    "ray_patch_inference",
+    "vessel_deployment",
+    "monai_service.adapters.mlflow",
+    "monai_service.app",
+    "monai_service.tasks",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+    "numpy",
+    "SimpleITK",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
+]
+
+[[tool.importlinter.contracts]]
+id = "execution-independence"
+name = "Local and Kubernetes execution adapters do not depend on each other"
+type = "independence"
+modules = ["monai_service.adapters.execution", "monai_service.adapters.kubernetes"]
+
+[[tool.importlinter.contracts]]
+id = "binding-utilities"
+name = "Shared file bindings have no executor or configuration dependencies"
+type = "forbidden"
+source_modules = ["monai_service.adapters.bindings"]
+forbidden_modules = [
+    "monai_service.schemas",
+    "monai_service.adapters.execution",
+    "monai_service.adapters.kubernetes",
+    "monai_service.adapters.kubernetes_files",
+    "monai_service.adapters.executor_config",
+]
+
+[[tool.importlinter.contracts]]
+id = "artifact-adapter"
+name = "MLflow does not orchestrate inference or depend on HTTP"
+type = "forbidden"
+source_modules = ["monai_service.adapters.mlflow"]
+forbidden_modules = [
+    "monai_service.application",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "vessel_deployment",
+    "monai_service.adapters.execution",
+    "monai_service.app",
+    "monai_service.tasks",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "monailabel",
+    "fastapi",
+]
+
+[[tool.importlinter.contracts]]
+id = "task-boundary"
+name = "Model tasks are independent of hosting and artifact infrastructure"
+type = "forbidden"
+source_modules = ["monai_service.models"]
+forbidden_modules = [
+    "monai_service.application",
+    "monai_service.adapters",
+    "monai_service.registry",
+    "monai_service.config",
+    "vessel_deployment",
+    "monai_service.app",
+    "monai_service.tasks",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+    "subprocess",
+]
+
+[[tool.importlinter.contracts]]
+id = "task-independence"
+name = "Model tasks do not depend on each other"
+type = "independence"
+modules = [
+    "monai_service.models.arg",
+    "monai_service.models.model_o",
+    "monai_service.models.model_p",
+]
+
+[[tool.importlinter.contracts]]
+id = "worker-io"
+name = "Shared worker file exchange knows no model or deployment choices"
+type = "forbidden"
+source_modules = ["monai_service.worker_io"]
+forbidden_modules = [
+    "monai_service.models",
+    "arg_inference",
+    "model_o_inference",
+    "model_p_inference",
+    "ray_patch_inference",
+    "monai_service.registry",
+    "monai_service.adapters",
+    "monai_service.application",
+    "vessel_deployment",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
+]
+
+[[tool.importlinter.contracts]]
+id = "registry"
+name = "Registry composes task contracts without concrete model imports"
+type = "forbidden"
+source_modules = ["monai_service.registry"]
+forbidden_modules = [
+    "monai_service.models",
+    "monai_service.worker_io",
+    "monai_service.application",
+    "monai_service.app",
+    "monai_service.tasks",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "vessel_deployment",
+    "monailabel",
+    "fastapi",
+    "numpy",
+    "SimpleITK",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
+]
+
+[[tool.importlinter.contracts]]
+id = "input-schemas"
+name = "Shared input schemas have no hosting or inference dependencies"
+type = "forbidden"
+source_modules = ["monai_service.schemas"]
+forbidden_modules = [
+    "monai_service.application",
+    "monai_service.contracts",
+    "monai_service.adapters",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "monai_service.config",
+    "monai_service.tasks",
+    "monai_service.app",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "vessel_deployment",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+    "numpy",
+    "SimpleITK",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
+]
+
+[[tool.importlinter.contracts]]
+id = "label-adapter"
+name = "Native Label adapter depends on application abstractions"
+type = "forbidden"
+source_modules = ["monai_service.tasks"]
+forbidden_modules = [
+    "monai_service.adapters",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "vessel_deployment",
+    "monai_service.app",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "mlflow",
+    "numpy",
+    "SimpleITK",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+id = "configuration"
+name = "Generic configuration contains no concrete model registrations"
+type = "forbidden"
+source_modules = ["monai_service.config"]
+forbidden_modules = [
+    "monai_service.adapters",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "vessel_deployment",
+    "monai_service.application",
+    "monai_service.tasks",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+]
+
+[[tool.importlinter.contracts]]
+id = "executor-configuration"
+name = "Executor configuration contains no model or interpreter assumptions"
+type = "forbidden"
+source_modules = ["monai_service.adapters.executor_config"]
+forbidden_modules = [
+    "vessel_deployment",
+    "monai_service.application",
+    "monai_service.models",
+    "monai_service.registry",
+    "monai_service.worker_io",
+    "monai_service.adapters.mlflow",
+    "monai_service.tasks",
+    "monai_service.app",
+    "label_inference.routes",
+    "label_inference.tracking",
+    "monailabel",
+    "fastapi",
+    "mlflow",
+    "numpy",
+    "SimpleITK",
+    "torch",
+    "nnunetv2",
+    "onnxruntime",
 ]

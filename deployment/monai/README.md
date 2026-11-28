@@ -1,7 +1,7 @@
 # MONAI Label service
 
-This service exposes ARG and ModelO through native MONAI Label discovery and
-inference routes. Both tasks use `vessel-inference`. Direct execution is the
+This service exposes ARG, ModelO and ModelP through native MONAI Label discovery
+and inference routes. All tasks use `vessel-inference`. Direct execution is the
 default; optional process, Docker and Kubernetes executors call the same workers.
 Training, model publication and private deployment configuration remain outside
 this repository.
@@ -11,8 +11,7 @@ this repository.
 From the repository root:
 
 ```sh
-uv build deployment/inference --out-dir build/backend/dist
-uv build deployment/monai --out-dir build/backend/dist
+uv build --all-packages --out-dir build/backend/dist
 uv venv --python 3.12 build/backend/installed
 uv pip install --python build/backend/installed/bin/python \
   --find-links build/backend/dist 'monai-label-service[arg]'
@@ -33,26 +32,50 @@ export MONAI_SERVICE_WORK_DIR=/absolute/writable/service-directory
 build/backend/installed/bin/python -m uvicorn asgi:app --host 127.0.0.1 --port 8000
 ```
 
-The wheel includes `asgi.py`, `vessel_deployment.py`, `label_app/main.py` and
-`monai_service`. Standard `python -m monailabel.main start_server --app <label_app>
+The wheel includes `asgi.py`, `vessel_deployment.py`, `label_app/main.py`,
+`monai_service`, `label_inference` and `model_artifacts`. Standard `python -m monailabel.main start_server --app <label_app>
 --studies <studies>` discovery is also supported. Keep the app directory writable
 for native Label's logs and auxiliary files. Use a persistent writable work
 and session directory. Configure authentication and TLS for external hosting.
 
-ModelO defaults to Dawn and needs the `model-o` extra and the separately built
-matched native bundle. `MONAI_SERVICE_MODEL_O_ASSETS` points to its extracted
-location. Model weights are supplied separately.
+ModelO needs the `model-o` extra. `MONAI_SERVICE_MODEL_O_BACKEND` is `auto`
+(default), `dawn`, `cuda` or `cpu`. `auto` selects the device in the worker or
+direct-execution process that runs the request: CUDA when CUDA Python finds a device
+and ONNX Runtime offers its CUDA provider, else Dawn when
+`MONAI_SERVICE_MODEL_O_ASSETS` points to an extracted matched native bundle whose
+adapter is a hardware GPU, else ONNX Runtime's CPU provider; the worker log states
+the choice and why earlier devices were skipped. A software Dawn adapter (Lavapipe,
+WARP, SwiftShader) is skipped because the CPU is faster. `dawn` requires the native
+bundle and also runs on a software adapter; `dawn`, `cuda` and `cpu` fail when
+their device is unavailable, and a failed request is never rerun on another device.
+Result metadata names the device used in `backend` and `provider`. Model weights are
+supplied separately.
+
+ModelP is the default refinement model in Slicer when advertised. For a custom
+service configuration, enable its `polylines` task with `MONAI_SERVICE_ENABLE_MODEL_P`.
+It uses the same request schema and environment as ModelO, with the `model-o`
+extra or the `model-o`/`model-o-cuda` groups. Its settings are
+`MONAI_SERVICE_MODEL_P_BACKEND` (`auto`, `dawn`, `cuda` or `cpu`, as for ModelO),
+`MONAI_SERVICE_MODEL_P_ASSETS` for Dawn, `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH` and the session sizes
+`MONAI_SERVICE_MODEL_P_RAY_CHUNK_SIZE` and `MONAI_SERVICE_MODEL_P_TILE_CORE`, whose
+defaults are `model_p_inference.constants.RAY_CHUNK_SIZE` and `TILE_CORE`. Its model artifact is a bundle
+directory holding `manifest.json`, `context.onnx`, `rays.onnx` and `decoder.onnx`;
+the worker validates it before opening a device. Process workers run
+`python -m monai_service.models.model_p`. ModelO and ModelP share their workflow,
+polyline check, worker CLI and progress records in `monai_service.models.ray_patch`.
+There is no ModelP container target yet.
 
 ## CUDA execution
 
 The CUDA environment supports both ARG and ModelO, including NVIDIA MIG devices.
-It needs a CUDA 13 compatible driver, Python 3.12 and uv 0.10.7 or newer:
+It needs a CUDA 13 compatible driver, Python 3.12 and the uv pinned in `mise.toml`
+(`mise install`):
 
 ```sh
-uv sync --project deployment/monai --python 3.12 --frozen --no-dev --group model-o-cuda
+uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group model-o-cuda
 export MONAI_SERVICE_ARG_DEVICE=gpu
 export MONAI_SERVICE_MODEL_O_BACKEND=cuda
-uv run --project deployment/monai --no-sync python -m uvicorn \
+uv run --no-sync python -m uvicorn \
   asgi:app --app-dir deployment/monai --host 127.0.0.1 --port 8000
 ```
 
@@ -69,17 +92,21 @@ uses the matching backend. The existing `model_o` target supplies Dawn.
 
 ## Local model files
 
-For a CUDA deployment with `models/arg` and `models/model_o` beneath one root,
-the installed application entry point configures both process workers and starts
-the service on localhost:
+For a CUDA deployment with `models/arg` and a ModelP bundle at `models/model_p`
+beneath one root, the installed application entry point configures the process
+workers and starts the service on localhost:
 
 ```sh
-deployment/monai/.venv/bin/slicerray-serve --root /absolute/deployment-directory
+.venv/bin/slicerray-serve --root /absolute/deployment-directory
 ```
 
 It uses `runtime` beneath that directory for work and native sessions. The
 workers use the same Python environment as the entry point. `--port` defaults
-to 8000. Environment activation and scheduler resource selection belong to the
+to 8000 and `--host` to `127.0.0.1`. The launcher discovers ModelP through
+`models/model_p/manifest.json`. Use `--model-p /absolute/bundle` to override the
+bundle location. When `models/model_o` also exists, clients can select ModelO.
+Deployments with only ARG and ModelO can use the same command.
+Environment activation and scheduler resource selection belong to the
 deployment that invokes this command.
 
 Serve downloaded MLflow artifacts without registry access on the server:
@@ -87,6 +114,7 @@ Serve downloaded MLflow artifacts without registry access on the server:
 ```sh
 export MONAI_SERVICE_ARG_MODEL_DIR=/absolute/models/arg-onnx/1
 export MONAI_SERVICE_MODEL_O_MODEL_DIR=/absolute/models/model-o/1
+export MONAI_SERVICE_MODEL_P_MODEL_DIR=/absolute/models/model-p-onnx/1
 ```
 
 Use `<registered-model-name>/<MLflow-version>` directories containing the ordinary
@@ -94,9 +122,51 @@ serving files. The service derives the response's model name and version from
 that path. These settings take precedence over registry lookup. A symlink to the
 selected version can be used for updates.
 
+## Inference requests
+
+The client follows the [MONAI Label Slicer extension](https://github.com/Project-MONAI/MONAILabel/blob/main/plugins/slicer/MONAILabel/MONAILabelLib/client.py):
+upload the CT into a native image session, submit `POST /infer/{model}?output=all&session_id=...`,
+and import the returned segmentation and metadata. The service retains MONAI
+Label's native response and background-task cleanup. Request workspaces use
+`TemporaryDirectory`; the terminal result transfers to the response owner.
+[MONAIAuto3DSeg's remote server](https://github.com/lassoan/SlicerMONAIAuto3DSeg/blob/main/MONAIAuto3DSeg/MONAIAuto3DSegServer/main.py)
+uses the same response-owned cleanup pattern.
+
+ModelO and ModelP publish completed and total patch counts through a task-scoped SSE
+subscription. Clients connect `GET /infer/requests/{request_id}/events` and pass
+the same UUID in `X-Inference-Request-ID` on the native POST. Explicit cancellation
+uses `DELETE /infer/requests/{request_id}`, which requests cancellation and returns
+202. As for long-running operations, the POST's response reports the outcome: 409
+once execution and request cleanup have stopped, or the cleanup error. These
+routes use native Label authentication and isolate requests by owner.
+
+Model discovery advertises `progress` and `cancellable` capabilities. Direct and
+process/container ModelO and ModelP execution support counts; Kubernetes execution supports
+cancellation through its existing Job lifecycle. Models without counts retain
+request activity feedback. Scene closure discards the result locally. A lost
+native response leaves the outcome unknown.
+
+Request contexts live in the API process. Route SSE, inference and cancellation
+to that same process; the supplied launcher runs one API process. See the
+[progress design](../../docs/model-o-inference-progress-prd.md) for call traces.
+
+Errors use FastAPI's `{"detail": ...}` body, which MONAI Label clients read.
+Validation failures are 422 with a list of `{type, loc, msg}` entries, such as
+`loc: ["body", "params", "polylines_zyx"]`. Polylines with a vertex outside
+the submitted CT are 422 `invalid_parameters` before any worker starts. Other
+statuses carry a message:
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Malformed multipart body or a part above `MONAI_LABEL_INFER_MAX_PART_SIZE` (Starlette) |
+| 404 | Unknown model, session, datastore image or request ID |
+| 409 | Inference cancelled, or request ID already used |
+| 501 | Deferred feature: training, scoring, DICOM SEG output, label uploads |
+| 502 / 504 | The model registry or worker executor failed / exceeded its deadline |
+
 ## Containers
 
-The build context is this repository, including both deployment packages:
+The build context is the repository root, which holds the uv workspace:
 
 ```sh
 docker build -f deployment/monai/Dockerfile.workers --target arg -t vessel-arg:local .
@@ -126,8 +196,8 @@ then checks discovery, direct/process HTTP inference, exact mask voxels, oblique
 image geometry, runtime metadata and request cleanup. It repeats HTTP inference
 in the built `label_arg` container and runs the separate ARG container.
 
-The standalone backend tests include authentication, validation, cancellation,
-streaming, session lifetime and executor behavior. Desktop-client and cluster
-manifest tests remain in the internal repository until those components migrate.
+The standalone backend tests include authentication, validation, native response
+cleanup, session lifetime and executor behavior. Client and real Slicer/SlicerWeb
+acceptance tests live in this repository.
 Synthetic inference proves packaging and integration. It does not establish
 trained-model quality or accelerator parity.

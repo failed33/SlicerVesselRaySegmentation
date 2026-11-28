@@ -1,5 +1,3 @@
-"""Native MONAI Label transport and image lifetime."""
+"""MONAI Label contracts, transports and image sessions."""
 
-from .client import ConnectionSettings, ModelDescriptor, MonaiClient, MonaiClientError
-
-__all__ = ["ConnectionSettings", "ModelDescriptor", "MonaiClient", "MonaiClientError"]
+__all__ = []

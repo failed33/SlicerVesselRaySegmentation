@@ -1,0 +1,20 @@
+[project]
+name = "vessel-ray-segmentation"
+version = "0.1.0"
+description = "Vessel Ray Segmentation workflow logic for Slicer's MRML scene, without its user interface"
+license = "Apache-2.0"
+license-files = ["LICENSE.txt"]
+requires-python = ">=3.12"
+# The host supplies MRML and VTK: desktop Slicer, SlicerWeb or the slicer-core wheel.
+# Desktop Slicer bundles NumPy and SciPy, so its package manager checks only HTTPX.
+dependencies = ["httpx>=0.28.1,<1", "httpx-sse==0.4.*", "numpy", "scipy"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["VesselRaySegmentationLib"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/VesselRaySegmentationLib", "/LICENSE.txt", "/pyproject.toml"]
