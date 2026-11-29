@@ -71,14 +71,31 @@ def test_alias_is_resolved_once_before_download(monkeypatch, tmp_path):
 
 
 @pytest.mark.usefixtures("model_download_client")
-def test_complete_download_is_reused_and_versions_stay_separate(monkeypatch, tmp_path):
+@pytest.mark.parametrize("native_pyfunc", [False, True])
+def test_complete_download_is_reused_and_versions_stay_separate(
+    monkeypatch, tmp_path, native_pyfunc
+):
+    from mlflow.models import Model
+
     calls = []
 
     def download(**kwargs):
         calls.append(kwargs["artifact_uri"])
         output = Path(kwargs["dst_path"]) / "artifact"
         output.mkdir()
-        (output / "weights").write_text(kwargs["artifact_uri"])
+        bundle = output
+        if native_pyfunc:
+            Model(
+                flavors={
+                    "python_function": {
+                        "loader_module": "monai_service.adapters.pyfunc",
+                        "data": "data/bundle",
+                    }
+                }
+            ).save(str(output / "MLmodel"))
+            bundle = output / "data" / "bundle"
+            bundle.mkdir(parents=True)
+        (bundle / "weights").write_text(kwargs["artifact_uri"])
         return str(output)
 
     monkeypatch.setattr(models.mlflow.artifacts, "download_artifacts", download)

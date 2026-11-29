@@ -64,7 +64,7 @@ def download_model(model: SelectedModel, cache_root: Path) -> Path:
     destination = cache_root / model.cache_key
     with FileLock(str(destination.with_suffix(".lock")), timeout=60):
         if destination.is_dir():
-            return destination
+            return _bundle_directory(destination)
         with TemporaryDirectory(prefix="download-", dir=cache_root) as temporary:
             # MLflow 3.16 resolves models:/ downloads through the global registry.
             client = MlflowClient(tracking_uri=model.tracking_uri, registry_uri=model.registry_uri)
@@ -81,5 +81,20 @@ def download_model(model: SelectedModel, cache_root: Path) -> Path:
                 raise ValueError("MLflow did not download the model into the requested directory")
             if not downloaded.is_dir() or not any(downloaded.iterdir()):
                 raise ValueError("The model artifact must be a nonempty directory")
+            bundle = _bundle_directory(downloaded).relative_to(downloaded)
             downloaded.rename(destination)
-    return destination
+    return destination / bundle
+
+
+def _bundle_directory(model: Path) -> Path:
+    from mlflow.models import Model
+
+    metadata = model / "MLmodel"
+    if metadata.is_file():
+        flavor = Model.load(str(metadata)).flavors.get("python_function", {})
+        if flavor.get("loader_module") == "monai_service.adapters.pyfunc":
+            bundle = (model / flavor["data"]).resolve()
+            if not bundle.is_relative_to(model) or not bundle.is_dir():
+                raise ValueError("Invalid serving bundle path in MLmodel")
+            return bundle
+    return model
