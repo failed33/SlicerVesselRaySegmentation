@@ -20,10 +20,10 @@ if TYPE_CHECKING:
 @parameterNodeWrapper
 class VesselRaySegmentationParameterNode:
     ctVolume: vtkMRMLScalarVolumeNode
-    presegmentation: vtkMRMLSegmentationNode
-    presegmentationSegmentID: str
-    cleanedSegmentation: vtkMRMLSegmentationNode
-    cleanedSegmentID: str
+    vesselSegmentation: vtkMRMLSegmentationNode
+    vesselSegmentID: str
+    refinedSegmentation: vtkMRMLSegmentationNode
+    refinedSegmentID: str
     centerlines: Optional[Union[vtkMRMLMarkupsCurveNode, vtkMRMLMarkupsLineNode]]  # noqa: UP007
     timeoutSeconds: Annotated[int, WithinRange(1, 86400)] = 900
 

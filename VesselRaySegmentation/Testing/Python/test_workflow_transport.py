@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import socket
 import ssl
 import subprocess
 import sys
@@ -240,6 +241,19 @@ def test_session_inference_sends_only_parameters_and_decodes_the_response(label_
     assert json.loads(parts["params"].get_payload(decode=True)) == parameters
     assert result.image == b"result\x00\xff" and result.filename == "mask.nrrd"
     assert result.metadata == {"test_only": True}
+
+
+def test_unreachable_server_names_its_url_and_logs_the_cause(caplog):
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        endpoint = f"http://127.0.0.1:{unused.getsockname()[1]}"
+    with pytest.raises(contracts.MonaiClientError) as failure:
+        client.fetch_models(contracts.ConnectionSettings(endpoint, 2))
+    # Nothing was sent, so the message neither calls the connection lost nor quotes an errno.
+    assert str(failure.value) == (
+        f"The server is not reachable at {endpoint}. Check the URL and that the server is running."
+    )
+    assert endpoint in caplog.text and "refused" in caplog.text.lower()
 
 
 def test_session_deletion_is_idempotent(label_server, tmp_path):
@@ -834,7 +848,9 @@ def test_browser_failed_inference_releases_cancel_and_discard(web):
 
 
 def test_browser_cancel_ends_when_the_server_takes_the_request_and_never_answers(web):
+    from VesselRaySegmentationLib.monai import browser
     from VesselRaySegmentationLib.tasks import TaskController
+    from VesselRaySegmentationLib.ui.background import run_on_event_loop
 
     models = {"smoke-test": {"config": {"input_profile": "image", "cancellable": True}}}
     connection = contracts.ConnectionSettings("http://127.0.0.1:9999/", 60, "private-token")
@@ -851,8 +867,7 @@ def test_browser_cancel_ends_when_the_server_takes_the_request_and_never_answers
 
     async def scenario():
         web.respond = respond
-        controller = TaskController(lambda *_: pytest.fail("Browser requests run on the loop"))
-        controller.browser = True
+        controller = TaskController(run_on_event_loop, browser.fetch_models, browser.BrowserSession)
         outcome = asyncio.get_running_loop().create_future()
         controller.infer(
             InferenceRequest(snapshot, connection, "smoke-test", {}, "image"),

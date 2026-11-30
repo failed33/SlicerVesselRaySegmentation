@@ -5,6 +5,7 @@ HTTPX is imported lazily: the desktop panel installs it before its first discove
 
 from __future__ import annotations
 
+import logging
 import ssl
 import threading
 import time
@@ -38,6 +39,8 @@ if TYPE_CHECKING:
 
 UPLOAD_REPORT_INTERVAL_SECONDS = 0.25
 PROGRESS_RECONNECT_SECONDS = 1.0
+
+logger = logging.getLogger(__name__)
 
 
 def fetch_models(connection: ConnectionSettings) -> dict[str, ModelDescriptor]:
@@ -93,6 +96,13 @@ class MonaiClient:
                 return WireResponse(
                     status, response.headers.get("Content-Type", ""), response.read()
                 )
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            # Nothing was sent. The status line says what to check; the cause goes to the log.
+            logger.warning("No connection to %s: %s", self.connection.endpoint, error)
+            raise MonaiClientError(
+                f"The server is not reachable at {self.connection.endpoint}. "
+                "Check the URL and that the server is running."
+            ) from error
         except httpx.TimeoutException as error:
             raise MonaiClientError(
                 "The server request timed out; its outcome is unknown."

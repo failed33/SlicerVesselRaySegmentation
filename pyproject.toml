@@ -160,8 +160,10 @@ name = "The workflow library runs in an MRML scene without Qt or Slicer's module
 type = "forbidden"
 source_modules = [
     "VesselRaySegmentationLib.logic",
+    "VesselRaySegmentationLib.messages",
     "VesselRaySegmentationLib.monai",
     "VesselRaySegmentationLib.tasks",
+    "VesselRaySegmentationLib.validation",
     "VesselRaySegmentationLib.vessels",
 ]
 forbidden_modules = [

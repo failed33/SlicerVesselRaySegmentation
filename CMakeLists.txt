@@ -12,7 +12,7 @@ set(EXTENSION_ICONURL
     "${EXTENSION_HOMEPAGE}/raw/main/VesselRaySegmentation/Resources/Icons/VesselRaySegmentation.png"
 )
 set(EXTENSION_SCREENSHOTURLS "")
-set(EXTENSION_DEPENDS "NA")
+set(EXTENSION_DEPENDS "SlicerVMTK")
 
 find_package(Slicer REQUIRED)
 include(${Slicer_USE_FILE})

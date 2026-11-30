@@ -23,7 +23,7 @@ def test_installed_module(package_root: str) -> dict[str, object]:
     log = io.StringIO()
     result = unittest.TextTestRunner(stream=log, verbosity=2).run(suite)
     print(log.getvalue(), flush=True)
-    if result.testsRun != 7 or not result.wasSuccessful():
+    if result.testsRun != 8 or not result.wasSuccessful():
         raise AssertionError(log.getvalue())
     return {
         "status": "passed",
@@ -44,7 +44,7 @@ def test_automatic_centerlines(scene) -> dict:
     from VesselRaySegmentationLib import VesselRaySegmentationLogic
     from VesselRaySegmentationLib.monai.contracts import ConnectionSettings
     from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult
-    from VesselRaySegmentationLib.vessels.centerlines import _markup_nodes, collect_polylines
+    from VesselRaySegmentationLib.vessels.markups import collect_polylines, markup_nodes
 
     logic = VesselRaySegmentationLogic(scene)
     if not logic.centerlines_available():
@@ -66,12 +66,14 @@ def test_automatic_centerlines(scene) -> dict:
     curve, extraction = logic.extract_centerlines(segmentation, segment_id)
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
     lines = collect_polylines(scene, hierarchy.GetItemByDataNode(curve), np.eye(4))
-    for branch_curve in _markup_nodes(scene, hierarchy.GetItemByDataNode(curve)):
-        branch_lines = collect_polylines(
-            scene, hierarchy.GetItemByDataNode(branch_curve), np.eye(4)
-        )
-        if branch_lines != lines:
-            raise AssertionError("Selecting a branch must submit the complete centerline group")
+    branch_lines = [
+        collect_polylines(scene, hierarchy.GetItemByDataNode(branch_curve), np.eye(4))
+        for branch_curve in markup_nodes(scene, hierarchy.GetItemByDataNode(curve))
+    ]
+    if any(len(branch) != 1 for branch in branch_lines) or lines != tuple(
+        branch[0] for branch in branch_lines
+    ):
+        raise AssertionError("Selecting a branch must submit that branch alone")
     coverage = float(np.ptp(np.concatenate([np.asarray(line)[:, 0] for line in lines])))
     if coverage < 25 or extraction.curve_count < 2 or extraction.failed_components:
         raise AssertionError(
@@ -110,7 +112,7 @@ def _slicervmtk_parity(segmentation, segment_id: str) -> str:
 
     reference = ExtractCenterlineLogic()
     surfaces = list(
-        centerlines._surface_components(centerlines._bridged_surface(segmentation, segment_id))
+        centerlines.surface_components(centerlines.bridged_surface(segmentation, segment_id))
     )
     for surface in surfaces:
         prepared = reference.preprocess(surface, surface.GetNumberOfPoints(), 4.0, False)
@@ -150,9 +152,9 @@ def _assert_idle(panel, outcome: str) -> None:
     assert feedback.progress.isHidden() and feedback.detail.isHidden(), status
     assert not feedback.discard_button.enabled, status
     assert all(control.enabled for control in panel.controls), status
-    assert panel.refresh_button.text == "Refresh models", status
-    assert panel.arg_button.text == "Run presegmentation", status
-    assert panel.model_o_button.text == "Run refinement", status
+    assert panel.setup_step.button.text == "Initialize", status
+    assert panel.presegmentation_step.button.text == "Run presegmentation", status
+    assert panel.refinement_step.button.text == "Run refinement", status
 
 
 async def _assert_waiting(panel) -> None:
@@ -166,8 +168,9 @@ async def _assert_waiting(panel) -> None:
     status = str(feedback.status.text)
     assert not feedback.progress.isHidden() and feedback.progress.maximum == 2, status
     assert feedback.progress.value == 1 and feedback.discard_button.text == "Cancel", status
-    assert feedback.discard_button.enabled and not panel.model_o_button.enabled, status
-    assert panel.model_o_button.text == "Running refinement...", status
+    refinement = panel.refinement_step.button
+    assert feedback.discard_button.enabled and not refinement.enabled, status
+    assert refinement.text == "Running refinement...", status
 
 
 def _workflow_scene(panel):
@@ -196,31 +199,15 @@ def _segment_mask(node, volume):
     )
 
 
-def _workflow_cleanup(panel, volume):
-    import numpy as np
-
-    raw = panel.arg_segment.currentNode()
+def _workflow_presegmentation(panel, volume):
+    """The ARG result is selected for the centerlines and carries the model's label name."""
+    raw = panel.vessel_segment.currentNode()
     if raw is None:
         raise AssertionError("ARG result missing: " + str(panel.feedback.status.text))
-    expected = np.array(_segment_mask(raw, volume), copy=True)
-    assert int(expected.sum()) == 28
-    panel.prepare_cleanup()
-    cleaned = panel.cleaned_segment.currentNode()
-    assert cleaned is not None and cleaned is not raw
-    mask = np.array(_segment_mask(cleaned, volume), copy=True)
-    assert int(mask.sum()) == 28
-    mask[1, 1, 1] = 0  # Simulate a manual edit through Slicer's native segment API.
-    segment_id = cleaned.GetSegmentation().GetNthSegmentID(0)
-    slicer.util.updateSegmentBinaryLabelmapFromArray(mask, cleaned, segment_id, volume)
-    np.testing.assert_array_equal(_segment_mask(raw, volume), expected)
-    assert int(_segment_mask(cleaned, volume).sum()) == 27
+    assert int(_segment_mask(raw, volume).sum()) == 28
     # The endpoint lists the models' labels as {"background": 0, "vessel": 1}.
-    for node in (raw, cleaned):
-        assert node.GetSegmentation().GetNthSegment(0).GetName() == "vessel", node.GetName()
-    # Cleanup opened Segment Editor where the host shows modules; the user returns.
-    if sys.platform == "emscripten" or slicer.util.mainWindow() is not None:
-        slicer.util.selectModule("VesselRaySegmentation")
-    return raw, cleaned
+    assert raw.GetSegmentation().GetNthSegment(0).GetName() == "vessel", raw.GetName()
+    return raw
 
 
 def _workflow_curve(panel):
@@ -247,32 +234,34 @@ async def test_hosted_workflow(
         volume = _workflow_scene(panel)
         panel.endpoint.text = endpoint
         panel.token.text = token
-        panel.refresh()
+        panel.initialize()
         await _settled(panel)
-        _assert_idle(panel, "Connected")
-        assert [model.name for model in panel.arg_models] == ["arg-fixture"]
-        assert [model.name for model in panel.model_o_models] == ["model_p", "model-o-fixture"]
-        assert panel.model_o_model.currentIndex == 0
-        panel.run_arg()
+        _assert_idle(panel, "Server: connected")
+        assert [model.name for model in panel.presegmentation_model.models] == ["arg-fixture"]
+        offered = [model.name for model in panel.refinement_model.models]
+        assert offered == ["model_p", "model-o-fixture"]
+        assert panel.refinement_model.current().name == "model_p"
+        panel.run_presegmentation()
         # The click is acknowledged before the deferred scene capture runs.
         assert panel.pending and not panel.feedback.progress.isHidden()
-        assert panel.arg_button.text == "Running presegmentation..."
-        assert not panel.arg_button.enabled and panel.feedback.discard_button.enabled
+        presegmentation = panel.presegmentation_step.button
+        assert presegmentation.text == "Running presegmentation..."
+        assert not presegmentation.enabled and panel.feedback.discard_button.enabled
         await _settled(panel)
         _assert_idle(panel, "Finished in")
         status = str(panel.feedback.status.text)
         assert re.fullmatch(r"Finished in \d+:\d\d:\d\d\. Created .+\.", status), status
-        raw, cleaned = _workflow_cleanup(panel, volume)
+        raw = _workflow_presegmentation(panel, volume)
         curve = _workflow_curve(panel)
-        panel.run_model_o()
+        panel.run_refinement()
         await _settled(panel)
         _assert_idle(panel, "Finished in")
         first = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")[-1]
-        assert first not in (raw, cleaned), str(panel.feedback.status.text)
+        assert first is not raw, str(panel.feedback.status.text)
         assert int(_segment_mask(first, volume).sum()) == 3
         assert first.GetSegmentation().GetNthSegment(0).GetName() == "vessel"
         curve.SetNthControlPointPositionWorld(1, vtk.vtkVector3d(11.0, -18.0, 4.0))
-        panel.run_model_o()
+        panel.run_refinement()
         await _settled(panel)
         second = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")[-1]
         assert second is not first, str(panel.feedback.status.text)
@@ -280,7 +269,7 @@ async def test_hosted_workflow(
         assert int(_segment_mask(second, volume).sum()) == 2
         _assert_idle(panel, "Finished in")
         before_cancel = slicer.mrmlScene.GetNumberOfNodesByClass("vtkMRMLSegmentationNode")
-        panel.run_model_o()
+        panel.run_refinement()
         await _assert_waiting(panel)
         await wait_for_request(4)
         panel.feedback.discard_button.click()
@@ -288,7 +277,7 @@ async def test_hosted_workflow(
         await _settled(panel)
         _assert_idle(panel, "Inference cancelled")
         assert slicer.mrmlScene.GetNumberOfNodesByClass("vtkMRMLSegmentationNode") == before_cancel
-        panel.run_model_o()
+        panel.run_refinement()
         # Pump Qt so the deferred submission is sent, then check the held request's feedback.
         await _assert_waiting(panel)
         # The harness observes the real server's start receipt, rather than guessing a delay.
@@ -300,16 +289,13 @@ async def test_hosted_workflow(
         assert "Scene closed" in str(feedback.status.text) and not feedback.discard_button.enabled
         await release_request(5)
         await _settled(panel)
-        # An idle step shows its missing input before its last result: the cleared scene
-        # holds no centerlines, and the discarded result is kept as the step's result.
-        _assert_idle(panel, "Select the centerlines.")
-        assert "Result discarded" in panel.feedback.result, panel.feedback.result
+        # The discarded result stays as the step's result.
+        _assert_idle(panel, "Result discarded")
         assert slicer.mrmlScene.GetNumberOfNodesByClass("vtkMRMLSegmentationNode") == 0
         assert panel.logic.snapshot is None
         return {
             "status": "passed",
             "arg_voxels": 28,
-            "cleaned_voxels": 26,
             "refinement_voxels": [3, 2],
             "request_feedback": "passed",
             "scene_close_discards_result": True,

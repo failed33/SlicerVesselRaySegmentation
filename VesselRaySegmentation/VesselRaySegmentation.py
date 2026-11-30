@@ -1,7 +1,9 @@
-"""Server setup → presegmentation → cleanup → centerlines → refinement."""
+"""Server setup → presegmentation → centerlines → refinement."""
 
 import sys
+from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import slicer
@@ -13,10 +15,15 @@ from slicer.ScriptedLoadableModule import (
     ScriptedLoadableModuleWidget,
 )
 from slicer.util import VTKObservationMixin
-from VesselRaySegmentationLib import VesselRaySegmentationLogic
+from VesselRaySegmentationLib.logic import VesselRaySegmentationLogic, source_is_unchanged
+from VesselRaySegmentationLib.messages import added
 from VesselRaySegmentationLib.monai.contracts import ConnectionSettings, ModelDescriptor
 from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
 from VesselRaySegmentationLib.parameters import VesselRaySegmentationParameterNode
+from VesselRaySegmentationLib.ui.background import host_tasks
+from VesselRaySegmentationLib.vessels import centerlines
+from VesselRaySegmentationLib.vessels.islands import ISLANDS_EFFECT, find_islands
+from VesselRaySegmentationLib.vessels.markups import collect_polylines
 from VesselRaySegmentationLib.widgets import WorkflowPanel
 
 
@@ -27,7 +34,7 @@ class VesselRaySegmentation(ScriptedLoadableModule):
         self.parent.categories = ["Vascular Modeling"]
         self.parent.dependencies = ["Markups", "Segmentations", "SegmentEditor"]
         self.parent.contributors = ["Moritz Kirschner"]
-        self.parent.helpText = "Presegment the vessels, clean up a copy, generate or edit centerlines, then refine the segmentation. Generating centerlines requires the SlicerVMTK extension."
+        self.parent.helpText = "Presegment the vessels, generate or edit centerlines, then refine the segmentation. Generating centerlines requires the SlicerVMTK extension."
         self.parent.acknowledgementText = "Inspiration from nnunet-interactive"
         if sys.platform != "emscripten":  # SlicerWeb opens its native Islands effect instead
             slicer.app.connect("startupCompleted()", register_islands_effect)
@@ -58,7 +65,7 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
         self.ui = slicer.util.childWidgetVariables(uiWidget)
         uiWidget.setMRMLScene(slicer.mrmlScene)
         self.logic = VesselRaySegmentationLogic(slicer.mrmlScene)
-        self.workflow = WorkflowPanel(self.ui, self.logic)
+        self.workflow = WorkflowPanel(self.ui, self.logic, host_tasks())
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
         self.initializeParameterNode()
@@ -111,13 +118,14 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
 
     def runTest(self) -> None:
         for name in (
-            "test_component_cleanup_preserves_prediction",
+            "test_islands_effect_previews_and_applies",
             "test_volume_file_geometry",
             "test_centerline_snapshot_keeps_world_geometry",
+            "test_result_is_added_to_the_selected_segment",
+            "test_all_segments_trace_as_one_vessel",
             "test_model_profiles",
             "test_widget_has_production_workflow",
             "test_missing_vmtk_is_explicit",
-            "test_editor_uses_selected_segment",
         ):
             self.setUp()
             getattr(self, name)()
@@ -147,26 +155,18 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         result = InferenceResult(mask, request, {"test_only": True})
         return VesselRaySegmentationLogic(slicer.mrmlScene).import_result(result), result
 
-    def test_component_cleanup_preserves_prediction(self) -> None:
-        import sys
-
-        from VesselRaySegmentationLib.vessels.islands import find_islands
-
-        original, result = self._prediction()
-        segment_id = original.GetSegmentation().GetNthSegmentID(0)
+    def test_islands_effect_previews_and_applies(self) -> None:
+        segmentation, result = self._prediction()
+        segment_id = segmentation.GetSegmentation().GetNthSegmentID(0)
         reference = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode")
         slicer.util.updateVolumeFromArray(reference, result.request.snapshot.array)
         matrix = vtk.vtkMatrix4x4()
         slicer.util.updateVTKMatrixFromArray(matrix, result.request.snapshot.geometry.ijk_to_ras())
         reference.SetIJKToRASMatrix(matrix)
-        cleaned = VesselRaySegmentationLogic(slicer.mrmlScene).prepare_cleanup(original, segment_id)
-        self.assertNotEqual(original.GetID(), cleaned.GetID())
-        cleaned_id = cleaned.GetSegmentation().GetNthSegmentID(0)
 
-        def mask(node, segment):
-            return slicer.util.arrayFromSegmentBinaryLabelmap(node, segment, reference)
+        def mask():
+            return slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, segment_id, reference)
 
-        np.testing.assert_array_equal(mask(cleaned, cleaned_id), result.mask)
         islands = find_islands(result.mask > 0)
         self.assertEqual(sorted(islands.sizes[1:]), [1, 27])
         self.assertEqual(int(islands.keep(2).sum()), 27)
@@ -178,33 +178,30 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         corner[0, 0, 0] = corner[1, 1, 1] = True
         self.assertEqual(len(find_islands(corner).sizes), 2, "corner contacts form one island")
         if sys.platform == "emscripten":
-            return  # SlicerWeb cannot load scripted effects; it opens native Islands
-        WorkflowPanel.open_segment_editor(cleaned, reference, cleaned_id)
+            return  # SlicerWeb cannot load scripted effects
         editor = slicer.modules.segmenteditor.widgetRepresentation().self().editor
+        editor.setSegmentationNode(segmentation)
+        editor.setSourceVolumeNode(reference)
+        editor.setCurrentSegmentID(segment_id)
+        editor.setActiveEffectByName(ISLANDS_EFFECT)
         effect = editor.activeEffect()
         self.assertEqual(effect.name, "Vessel islands")
         islands_effect = effect.self()
         self.assertFalse(islands_effect.applyButton.enabled)
         islands_effect.minimumSizeSpinBox.value = 2  # preview
-        self.assertEqual(int(mask(cleaned, cleaned_id).sum()), 27)
+        self.assertEqual(int(mask().sum()), 27)
         self.assertTrue(islands_effect.applyButton.enabled)
         editor.setActiveEffect(None)  # leaving without Apply restores the islands
-        np.testing.assert_array_equal(mask(cleaned, cleaned_id), result.mask)
+        np.testing.assert_array_equal(mask(), result.mask)
         editor.setActiveEffect(effect)
         islands_effect.minimumSizeSpinBox.value = 3
         islands_effect.applyButton.click()
         editor.setActiveEffect(None)
-        self.assertEqual(int(mask(cleaned, cleaned_id).sum()), 27)
-        np.testing.assert_array_equal(mask(original, segment_id), result.mask)
-        editor.undo()  # one undo step returns to the unfiltered copy
-        np.testing.assert_array_equal(mask(cleaned, cleaned_id), result.mask)
+        self.assertEqual(int(mask().sum()), 27)
+        editor.undo()  # one undo step returns to the unfiltered segment
+        np.testing.assert_array_equal(mask(), result.mask)
 
     def test_volume_file_geometry(self) -> None:
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-
-        from VesselRaySegmentationLib.logic import source_is_unchanged
-
         _prediction, result = self._prediction()
         snapshot = VolumeSnapshot.capture(
             result.mask,
@@ -237,8 +234,6 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(slicer.mrmlScene.GetNumberOfNodes(), nodes_before)
 
     def test_centerline_snapshot_keeps_world_geometry(self) -> None:
-        from VesselRaySegmentationLib.vessels.centerlines import collect_polylines
-
         logic = VesselRaySegmentationLogic(slicer.mrmlScene)
         root = logic.create_centerline()
         curve = logic.create_centerline()
@@ -256,6 +251,64 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(len(polylines), 1)
         np.testing.assert_allclose(polylines[0][0], [3.75, 2.5, 11.25])
         np.testing.assert_allclose(polylines[0][-1], [3.75, 2.5, 15.25])
+
+    def test_result_is_added_to_the_selected_segment(self) -> None:
+        logic = VesselRaySegmentationLogic(slicer.mrmlScene)
+        segmentation, result = self._prediction()
+        segments = segmentation.GetSegmentation()
+        presegmented = segments.GetNthSegmentID(0)
+        target = segments.AddEmptySegment("", "R-M1")
+        volume = slicer.mrmlScene.GetNodeByID(result.request.snapshot.source_id)
+
+        def mask(segment_id):
+            return slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, segment_id, volume)
+
+        overlapping = np.zeros_like(result.mask)
+        overlapping[2:5, 2:5, 2:5] = 1
+        labelled = np.zeros_like(result.mask)
+        labelled[5, 6, 7] = 3
+        for refinement in (overlapping, labelled):
+            output = logic.import_result(
+                InferenceResult(refinement, result.request, {}), segmentation, target
+            )
+            self.assertEqual(output.GetID(), segmentation.GetID())
+        np.testing.assert_array_equal(mask(target), (overlapping | labelled) > 0)
+        np.testing.assert_array_equal(mask(presegmented), result.mask)
+        self.assertEqual(segments.GetNumberOfSegments(), 2)
+        self.assertEqual(added(segmentation, target), "Added to R-M1.")
+        # Without a segment, the labels become new segments of the selected segmentation.
+        request = replace(result.request, labels=((3, "vessel"),))
+        logic.import_result(InferenceResult(labelled, request, {}), segmentation)
+        self.assertEqual(segments.GetNumberOfSegments(), 3)
+        self.assertEqual(segments.GetNthSegment(2).GetName(), "vessel")
+        np.testing.assert_array_equal(mask(segments.GetNthSegmentID(2)), labelled > 0)
+        np.testing.assert_array_equal(mask(presegmented), result.mask)
+        self.assertEqual(added(segmentation, ""), f"Added to {segmentation.GetName()}.")
+        transform = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLLinearTransformNode")
+        segmentation.SetAndObserveTransformNodeID(transform.GetID())
+        with self.assertRaisesRegex(ValueError, "Harden the segmentation"):
+            logic.import_result(InferenceResult(labelled, request, {}), segmentation, target)
+
+    def test_all_segments_trace_as_one_vessel(self) -> None:
+        segmentation, result = self._prediction()
+        labels = np.zeros_like(result.mask)
+        labels[1:4, 1:4, 4:7] = 2  # continues the prediction's vessel along x
+        request = replace(result.request, labels=((2, "R-M1"),))
+        logic = VesselRaySegmentationLogic(slicer.mrmlScene)
+        logic.import_result(InferenceResult(labels, request, {}), segmentation)
+        segments = segmentation.GetSegmentation()
+        self.assertEqual(segments.GetNumberOfSegments(), 2)
+
+        def parts(segment_id):
+            surface = centerlines.bridged_surface(segmentation, segment_id)
+            return len(list(centerlines.surface_components(surface)))
+
+        # The prediction is a vessel and a speck; the second segment joins the vessel.
+        self.assertEqual([parts(segments.GetNthSegmentID(index)) for index in range(2)], [2, 1])
+        self.assertEqual(parts(""), 2)
+        for index in range(2):
+            segments.GetNthSegment(index).RemoveAllRepresentations()
+        self.assertEqual(centerlines.bridged_surface(segmentation, "").GetNumberOfPoints(), 0)
 
     def test_model_profiles(self) -> None:
         models = {
@@ -282,61 +335,61 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertIsNone(getattr(module, "_setupError", None))
         self.assertIsInstance(widget.logic, VesselRaySegmentationLogic)
         panel = widget.workflow
-        self.assertEqual(panel.arg_button.text, "Run presegmentation")
-        self.assertEqual(panel.model_o_button.text, "Run refinement")
+        presegmentation, extraction = panel.presegmentation_step, panel.centerlines_step
+        self.assertEqual(presegmentation.button.text, "Run presegmentation")
+        self.assertEqual(panel.refinement_step.button.text, "Run refinement")
         # Each action is enabled only by valid inputs and says what is missing.
         endpoint = panel.endpoint.text
         try:
             panel.endpoint.text = "ftp://server"
-            self.assertFalse(panel.refresh_button.enabled)
-            self.assertIn("http://", panel.refresh_button.toolTip)
+            self.assertFalse(panel.setup_step.button.enabled)
+            self.assertIn("http://", panel.setup_step.button.toolTip)
             panel.endpoint.text = "http://127.0.0.1:8000"
-            self.assertTrue(panel.refresh_button.enabled)
+            self.assertTrue(panel.setup_step.button.enabled)
         finally:
             panel.endpoint.text = endpoint
-        missing = "Refresh models to choose a presegmentation model."
-        self.assertFalse(panel.arg_button.enabled)
-        self.assertIn(missing, panel.arg_button.toolTip)
-        self.assertEqual(panel.steps[1].feedback.status.text, missing)
-        self.assertTrue(panel.steps[1].feedback.discard_button.isHidden())
-        self.assertFalse(panel.cleanup_button.enabled)
+        missing = "Initialize to choose a presegmentation model."
+        self.assertFalse(presegmentation.button.enabled)
+        self.assertIn(missing, presegmentation.button.toolTip)
+        self.assertFalse(panel.presegmentation_model.enabled)
+        self.assertTrue(presegmentation.feedback.status.isHidden())
+        self.assertTrue(presegmentation.feedback.discard_button.isHidden())
         widget.initializeParameterNode()
         prediction, _result = self._prediction()
         segment_id = prediction.GetSegmentation().GetNthSegmentID(0)
-        panel.arg_segment.setCurrentNode(prediction)
-        panel.arg_segment.setCurrentSegmentID(segment_id)
-        self.assertTrue(panel.cleanup_button.enabled)
+        # A segmentation is traced as a whole unless one of its segments is chosen.
+        panel.vessel_segment.setCurrentNode(prediction)
+        self.assertEqual(panel.vessel_segment.segment_combo.currentText, "All segments")
+        self.assertEqual(panel.vessel_segment.currentSegmentID(), "")
+        if panel.logic.centerlines_available():
+            self.assertTrue(extraction.button.enabled)
+        # Segments added or renamed later are listed without reselecting the segmentation.
+        added_id = prediction.GetSegmentation().AddEmptySegment("", "R-M1")
+        self.assertTrue(panel.vessel_segment.stale)
+        panel.vessel_segment.setCurrentSegmentID(added_id)
+        self.assertEqual(panel.vessel_segment.segment_combo.currentText, "R-M1")
+        prediction.GetSegmentation().GetSegment(added_id).SetName("L-M1")
+        self.assertEqual(panel.vessel_segment.currentSegmentID(), added_id)
+        self.assertEqual(panel.vessel_segment.segment_combo.currentText, "L-M1")
+        prediction.GetSegmentation().RemoveSegment(added_id)
+        self.assertEqual(panel.vessel_segment.currentSegmentID(), "")
+        self.assertEqual(panel.refined_segment.segment_combo.currentText, "Create new segment")
+        panel.vessel_segment.setCurrentSegmentID(segment_id)
         # Selections are saved with the scene and restored from it.
         parameters = widget.getParameterNode()
-        self.assertEqual(parameters.presegmentation.GetID(), prediction.GetID())
-        self.assertEqual(parameters.presegmentationSegmentID, segment_id)
-        parameters.cleanedSegmentation = prediction
-        parameters.cleanedSegmentID = segment_id
+        self.assertEqual(parameters.vesselSegmentation.GetID(), prediction.GetID())
+        self.assertEqual(parameters.vesselSegmentID, segment_id)
+        parameters.refinedSegmentation = prediction
+        parameters.refinedSegmentID = segment_id
         widget.setParameterNode(parameters)
-        self.assertEqual(panel.cleaned_segment.currentNode().GetID(), prediction.GetID())
-        self.assertEqual(panel.cleaned_segment.currentSegmentID(), segment_id)
+        self.assertEqual(panel.refined_segment.currentNode().GetID(), prediction.GetID())
+        self.assertEqual(panel.refined_segment.currentSegmentID(), segment_id)
         panel.timeout.value = 120
         self.assertEqual(parameters.timeoutSeconds, 120)
         if not panel.logic.centerlines_available():
-            self.assertIn("SlicerVMTK", panel.extract_button.toolTip)
+            self.assertIn("SlicerVMTK", extraction.button.toolTip)
 
     def test_missing_vmtk_is_explicit(self) -> None:
         if not VesselRaySegmentationLogic.centerlines_available():
             with self.assertRaisesRegex(RuntimeError, "SlicerVMTK"):
                 VesselRaySegmentationLogic(slicer.mrmlScene).extract_centerlines(None, "")
-
-    def test_editor_uses_selected_segment(self) -> None:
-        import sys
-
-        segmentation, _result = self._prediction()
-        selected = segmentation.GetSegmentation().AddEmptySegment("edited", "Selected vessel")
-        WorkflowPanel.open_segment_editor(segmentation, None, selected)
-        if sys.platform == "emscripten":
-            from slicerweb import segment_editor
-
-            actual = segment_editor.editor().logic.GetCurrentSegmentID()
-        else:
-            actual = (
-                slicer.modules.segmenteditor.widgetRepresentation().self().editor.currentSegmentID()
-            )
-        self.assertEqual(actual, selected)
