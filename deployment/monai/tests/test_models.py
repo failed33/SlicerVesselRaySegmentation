@@ -71,14 +71,31 @@ def test_alias_is_resolved_once_before_download(monkeypatch, tmp_path):
 
 
 @pytest.mark.usefixtures("model_download_client")
-def test_complete_download_is_reused_and_versions_stay_separate(monkeypatch, tmp_path):
+@pytest.mark.parametrize("native_pyfunc", [False, True])
+def test_complete_download_is_reused_and_versions_stay_separate(
+    monkeypatch, tmp_path, native_pyfunc
+):
+    from mlflow.models import Model
+
     calls = []
 
     def download(**kwargs):
         calls.append(kwargs["artifact_uri"])
         output = Path(kwargs["dst_path"]) / "artifact"
         output.mkdir()
-        (output / "weights").write_text(kwargs["artifact_uri"])
+        bundle = output
+        if native_pyfunc:
+            Model(
+                flavors={
+                    "python_function": {
+                        "loader_module": models.SERVING_LOADER_MODULE,
+                        "data": "data/bundle",
+                    }
+                }
+            ).save(str(output / "MLmodel"))
+            bundle = output / "data" / "bundle"
+            bundle.mkdir(parents=True)
+        (bundle / "weights").write_text(kwargs["artifact_uri"])
         return str(output)
 
     monkeypatch.setattr(models.mlflow.artifacts, "download_artifacts", download)
@@ -90,6 +107,25 @@ def test_complete_download_is_reused_and_versions_stay_separate(monkeypatch, tmp
     assert (second / "weights").read_text() == "file:///artifacts/arg_vessel/2"
     assert calls == ["file:///artifacts/arg_vessel/1", "file:///artifacts/arg_vessel/2"]
     assert selected(registry="https://another.example").cache_key != selected().cache_key
+
+
+@pytest.mark.usefixtures("model_download_client")
+def test_serving_bundle_outside_its_model_is_not_cached(monkeypatch, tmp_path):
+    from mlflow.models import Model
+
+    def download(**kwargs):
+        output = Path(kwargs["dst_path"]) / "artifact"
+        output.mkdir()
+        flavor = {"loader_module": models.SERVING_LOADER_MODULE, "data": "../elsewhere"}
+        Model(flavors={"python_function": flavor}).save(str(output / "MLmodel"))
+        (output.parent / "elsewhere").mkdir()
+        return str(output)
+
+    monkeypatch.setattr(models.mlflow.artifacts, "download_artifacts", download)
+    cache = tmp_path / "cache"
+    with pytest.raises(ValueError, match="Invalid serving bundle path"):
+        models.download_model(selected(), cache)
+    assert [path.suffix for path in cache.iterdir()] == [".lock"]
 
 
 @pytest.mark.usefixtures("model_download_client")

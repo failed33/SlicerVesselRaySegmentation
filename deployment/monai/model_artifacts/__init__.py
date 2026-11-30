@@ -12,8 +12,11 @@ from tempfile import TemporaryDirectory
 import mlflow.artifacts
 from filelock import FileLock
 from mlflow import MlflowClient
+from mlflow.models import Model
 
 logger = logging.getLogger(__name__)
+# The PyFunc loader that serving releases are published with; its data directory is the bundle.
+SERVING_LOADER_MODULE = "monai_service.adapters.pyfunc"
 
 
 @dataclass(frozen=True)
@@ -58,28 +61,53 @@ def select_model(source: ModelSource) -> SelectedModel:
 
 
 def download_model(model: SelectedModel, cache_root: Path) -> Path:
-    """Reuse a completed version; a failed download never becomes a cache entry."""
+    """Reuse a completed version; a failed download never becomes a cache entry.
+
+    Returns the directory the workflows read: see ``_bundle_directory``.
+    """
     cache_root = cache_root.expanduser().resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
     destination = cache_root / model.cache_key
     with FileLock(str(destination.with_suffix(".lock")), timeout=60):
-        if destination.is_dir():
-            return destination
-        with TemporaryDirectory(prefix="download-", dir=cache_root) as temporary:
-            # MLflow 3.16 resolves models:/ downloads through the global registry.
-            client = MlflowClient(tracking_uri=model.tracking_uri, registry_uri=model.registry_uri)
-            artifact_uri = client.get_model_version_download_uri(model.name, model.version)
-            downloaded = Path(
-                mlflow.artifacts.download_artifacts(
-                    artifact_uri=artifact_uri,
-                    dst_path=temporary,
-                    tracking_uri=model.tracking_uri,
-                    registry_uri=model.registry_uri,
-                )
-            ).resolve()
-            if not downloaded.is_relative_to(Path(temporary).resolve()):
-                raise ValueError("MLflow did not download the model into the requested directory")
-            if not downloaded.is_dir() or not any(downloaded.iterdir()):
-                raise ValueError("The model artifact must be a nonempty directory")
-            downloaded.rename(destination)
-    return destination
+        if not destination.is_dir():
+            _download(model, destination)
+    return _bundle_directory(destination)
+
+
+def _download(model: SelectedModel, destination: Path) -> None:
+    """Download beside ``destination`` and move a valid artifact into place."""
+    with TemporaryDirectory(prefix="download-", dir=destination.parent) as temporary:
+        # MLflow 3.16 resolves models:/ downloads through the global registry.
+        client = MlflowClient(tracking_uri=model.tracking_uri, registry_uri=model.registry_uri)
+        artifact_uri = client.get_model_version_download_uri(model.name, model.version)
+        downloaded = Path(
+            mlflow.artifacts.download_artifacts(
+                artifact_uri=artifact_uri,
+                dst_path=temporary,
+                tracking_uri=model.tracking_uri,
+                registry_uri=model.registry_uri,
+            )
+        ).resolve()
+        if not downloaded.is_relative_to(Path(temporary).resolve()):
+            raise ValueError("MLflow did not download the model into the requested directory")
+        if not downloaded.is_dir() or not any(downloaded.iterdir()):
+            raise ValueError("The model artifact must be a nonempty directory")
+        _bundle_directory(downloaded)  # an invalid bundle never becomes a cache entry
+        downloaded.rename(destination)
+
+
+def _bundle_directory(artifact: Path) -> Path:
+    """The serving bundle of an artifact: a serving PyFunc model's data, or the artifact itself.
+
+    Artifacts registered before the PyFunc models are the bundle directory.
+    """
+    metadata = artifact / "MLmodel"
+    if not metadata.is_file():
+        return artifact
+    flavor = Model.load(str(metadata)).flavors.get("python_function", {})
+    if flavor.get("loader_module") != SERVING_LOADER_MODULE:
+        return artifact
+    bundle = (artifact / flavor["data"]).resolve()
+    if not bundle.is_relative_to(artifact) or not bundle.is_dir():
+        raise ValueError("Invalid serving bundle path in MLmodel")
+    return bundle
