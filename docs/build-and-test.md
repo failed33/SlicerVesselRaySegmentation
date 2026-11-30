@@ -35,7 +35,7 @@ the platform packages when the extension is submitted. The retired VPT C++ appli
 
 - Desktop stable and nightly use current official Linux application packages,
   not mocked Slicer imports. They import the extracted module, construct its
-  five-stage widget, and exercise real MRML volumes, segmentations and curves.
+  four-stage widget, and exercise real MRML volumes, segmentations and curves.
 - SlicerWeb uses the current `runtime-latest` wheels from
   `lassoan/slicerweb-app`. The runtime's `build-info.json` selects the matching
   `lassoan/SlicerWeb` source commit. Its wheel builder packages the CMake install
@@ -279,10 +279,9 @@ node tests/integration/slicer/slicerweb.mjs build/web-runtime/SlicerWeb build/we
 
 ## Application workflow acceptance
 
-The shipped module implements endpoint setup, ARG inference, island
-cleanup and trimming, editable centerlines, and ModelO inference. Cleanup removes
-islands below a minimum voxel size and preserves the raw ARG segmentation.
-Trimming opens the host's Segment Editor on the selected cleanup segment.
+The shipped module implements endpoint setup, ARG inference, editable centerlines
+and ModelO inference. Its "Vessel islands" Segment Editor effect removes islands
+below a minimum voxel size; trimming uses the host's Segment Editor.
 
 Pure geometry/transport tests live in `VesselRaySegmentation/Testing/Python`.
 Native response decoding is checked there with binary payloads and malformed

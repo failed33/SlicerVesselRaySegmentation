@@ -7,7 +7,13 @@ set(MODULE_PYTHON_SCRIPTS
     VesselRaySegmentationLib/ui/__init__.py
     VesselRaySegmentationLib/ui/background.py
     VesselRaySegmentationLib/ui/feedback.py
+    VesselRaySegmentationLib/ui/host.py
+    VesselRaySegmentationLib/ui/models.py
+    VesselRaySegmentationLib/ui/segments.py
+    VesselRaySegmentationLib/ui/steps.py
+    VesselRaySegmentationLib/ui/token.py
     VesselRaySegmentationLib/logic.py
+    VesselRaySegmentationLib/messages.py
     VesselRaySegmentationLib/monai/__init__.py
     VesselRaySegmentationLib/monai/browser.py
     VesselRaySegmentationLib/monai/client.py
@@ -17,9 +23,12 @@ set(MODULE_PYTHON_SCRIPTS
     VesselRaySegmentationLib/monai/sessions.py
     VesselRaySegmentationLib/parameters.py
     VesselRaySegmentationLib/tasks.py
+    VesselRaySegmentationLib/validation.py
     VesselRaySegmentationLib/vessels/__init__.py
+    VesselRaySegmentationLib/vessels/bridging.py
     VesselRaySegmentationLib/vessels/centerlines.py
     VesselRaySegmentationLib/vessels/islands.py
+    VesselRaySegmentationLib/vessels/markups.py
     VesselRaySegmentationLib/widgets.py)
 set(MODULE_PYTHON_RESOURCES Resources/Icons/${MODULE_NAME}.png
                             Resources/UI/${MODULE_NAME}.ui

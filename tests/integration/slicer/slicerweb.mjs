@@ -119,9 +119,9 @@ json.dumps(test_installed_module(sysconfig.get_paths()["purelib"] + "/slicer_hom
   report.slicerweb_revision = info.slicerweb.commit;
   report.browser = browser.version();
   await page.evaluate(() => window.slicerWeb.pyodide.runPython('slicer.util.selectModule("VesselRaySegmentation")'));
-  // Before model discovery, presegmentation is disabled and its step says what is missing.
+  // Before model discovery, presegmentation is disabled.
   const argButton = page.getByRole("button", { name: "Run presegmentation", exact: true });
-  await page.getByText("Refresh models to choose a presegmentation model.", { exact: true }).waitFor();
+  await argButton.waitFor();
   assert(await argButton.isDisabled());
   report.browser_button_click = "passed";
   assert.equal(await page.locator('input[type="password"]').count(), 1,
@@ -229,7 +229,7 @@ packages=["scipy"], onDone=_runtime_done, onFailed=_runtime_failed)
   }
   await writeFile(path.join(output, "results/slicerweb.json"), JSON.stringify(report, null, 2) + "\n");
   await page.evaluate(() => window.slicerWeb.pyodide.runPython('slicer.util.selectModule("VesselRaySegmentation")'));
-  await page.getByRole("button", { name: "Refresh models", exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "Initialize", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(output, "results/slicerweb.png") });
   await page.getByRole("button", { name: "Run refinement", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(output, "results/slicerweb-model-o.png") });

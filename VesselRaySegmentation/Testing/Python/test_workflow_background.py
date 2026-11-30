@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from VesselRaySegmentationLib import tasks
 from VesselRaySegmentationLib.monai.contracts import ConnectionSettings
 from VesselRaySegmentationLib.monai.images import InferenceRequest, VolumeSnapshot
 from VesselRaySegmentationLib.monai.progress import (
@@ -27,7 +26,7 @@ def inference_request():
 
 @pytest.fixture
 def sessions(monkeypatch):
-    """Replace the desktop image session; ``work`` runs as each request's inference."""
+    """An image session to inject; ``work`` runs as each request's inference."""
     created = []
 
     class Session:
@@ -51,7 +50,6 @@ def sessions(monkeypatch):
         def close(self):
             self.closed = True
 
-    monkeypatch.setattr(tasks, "VolumeSession", Session)
     return SimpleNamespace(type=Session, created=created)
 
 
@@ -183,7 +181,7 @@ def test_failed_thread_start_releases_timer(timers, monkeypatch, sessions, infer
         raise RuntimeError("Cannot start worker")
 
     monkeypatch.setattr(background.threading.Thread, "start", fail)
-    controller = TaskController(background.run_in_background)
+    controller = TaskController(background.run_in_background, open_session=sessions.type)
     with pytest.raises(RuntimeError, match="Cannot start worker"):
         controller.infer(inference_request, unexpected, unexpected)
     assert not controller.busy
@@ -199,7 +197,7 @@ def test_failed_thread_start_releases_timer(timers, monkeypatch, sessions, infer
 def test_controller_drains_progress_before_completion_and_finishes_after_disposal(
     timers, sessions, inference_request, dispose
 ):
-    controller = TaskController(background.run_in_background)
+    controller = TaskController(background.run_in_background, open_session=sessions.type)
     release, completed = threading.Event(), threading.Event()
     delivered = []
     update = RequestProgress(RequestPhase.WAITING)
@@ -230,7 +228,7 @@ def test_controller_drains_progress_before_completion_and_finishes_after_disposa
 def test_cancel_waits_for_confirmation_and_never_delivers_late_result(
     timers, sessions, inference_request, cancel_fails
 ):
-    controller = TaskController(background.run_in_background)
+    controller = TaskController(background.run_in_background, open_session=sessions.type)
     started, cancel_started, confirm, finished = (threading.Event() for _ in range(4))
     observer_closed = threading.Event()
     delivered = []
@@ -272,7 +270,7 @@ def test_discard_stops_progress_without_cancelling_native_request(
     timers, sessions, inference_request, cancellable
 ):
     """Discard drops the result; Cancel discards too while the model cannot be cancelled."""
-    controller = TaskController(background.run_in_background)
+    controller = TaskController(background.run_in_background, open_session=sessions.type)
     started, release, finished = (threading.Event() for _ in range(3))
     observed = []
 
@@ -302,7 +300,7 @@ def test_discard_stops_progress_without_cancelling_native_request(
 def test_controller_owns_session_reuse_replacement_and_disposal(
     timers, sessions, inference_request
 ):
-    controller = TaskController(background.run_in_background)
+    controller = TaskController(background.run_in_background, open_session=sessions.type)
     delivered = []
 
     def submit(request):

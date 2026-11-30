@@ -1,9 +1,9 @@
 """Accept the workflow library on the slicer-core wheel, without Qt or Slicer's modules.
 
 The host supplies an MRML scene with the Segmentations logic and an asyncio loop. Presegmentation,
-cleanup copy, islands, VMTK centerlines and refinement run in that scene, and the HTTPX
+islands, VMTK centerlines and refinement run in that scene, and the HTTPX
 transport reaches the real MONAI Label test endpoint through the library's controller. The host
-shows each step's missing input, progress and result with the library's texts.
+reports each step's missing input, progress and result with the library's texts.
 ``VRS_TEST_ENDPOINT_PYTHON`` names the interpreter with the endpoint's dependencies.
 """
 
@@ -23,20 +23,22 @@ import slicer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "slicer"))
 from endpoint import start_endpoint  # noqa: E402
-from VesselRaySegmentationLib.logic import (  # noqa: E402
-    VesselRaySegmentationLogic,
+from VesselRaySegmentationLib.logic import VesselRaySegmentationLogic  # noqa: E402
+from VesselRaySegmentationLib.messages import (  # noqa: E402
     centerlines_extracted,
     created,
     inference_finished,
-    missing_centerline_extraction,
-    missing_presegmentation,
-    missing_refinement,
     models_found,
 )
 from VesselRaySegmentationLib.monai.contracts import ConnectionSettings  # noqa: E402
 from VesselRaySegmentationLib.tasks import TaskController  # noqa: E402
-from VesselRaySegmentationLib.vessels.centerlines import collect_polylines  # noqa: E402
+from VesselRaySegmentationLib.validation import (  # noqa: E402
+    missing_centerline_extraction,
+    missing_presegmentation,
+    missing_refinement,
+)
 from VesselRaySegmentationLib.vessels.islands import find_islands  # noqa: E402
+from VesselRaySegmentationLib.vessels.markups import collect_polylines  # noqa: E402
 
 Segmentations = slicer.vtkSlicerSegmentationsModuleLogic
 _ABSENT = ("qt", "ctk", "SimpleITK", "slicer.ScriptedLoadableModule", "ExtractCenterline")
@@ -149,9 +151,8 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         started = loop.time()
         result = await settle(lambda done, failed: tasks.infer(request, done, failed, show))
         segmentation = logic.import_result(result)
-        messages.append(
-            inference_finished(str(timedelta(seconds=round(loop.time() - started))), segmentation)
-        )
+        elapsed = str(timedelta(seconds=round(loop.time() - started)))
+        messages.append(inference_finished(elapsed, created(segmentation)))
         return segmentation
 
     beat = loop.create_task(heartbeat())
@@ -166,9 +167,9 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
     if not missing_presegmentation([], volume):
         raise AssertionError("Presegmentation must wait for the server's models")
     models = await settle(lambda done, failed: tasks.discover(connection, done, failed))
-    arg_models, model_o_models = logic.select_models(models)
-    messages.append(models_found(arg_models, model_o_models))
-    if missing := missing_presegmentation(arg_models, volume):
+    presegmentation_models, refinement_models = logic.select_models(models)
+    messages.append(models_found(presegmentation_models, refinement_models))
+    if missing := missing_presegmentation(presegmentation_models, volume):
         raise AssertionError(f"Presegmentation still needs: {missing}")
     arg = logic.request(volume, models["arg-fixture"], connection, None)
     presegmentation = await infer(arg)
@@ -178,23 +179,6 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         raise AssertionError("The imported presegmentation differs from the CT's vessel")
     names = {"presegmentation": segment_names(presegmentation)}
 
-    try:
-        logic.prepare_cleanup(presegmentation, "no-such-segment")
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("A copy of a missing segment must fail")
-    if not presegmentation.GetDisplayNode().GetVisibility():
-        raise AssertionError("A failed cleanup copy hid its source")
-    cleaned = logic.prepare_cleanup(presegmentation, segment_id)
-    messages.append(created(cleaned))
-    # The copy is shown in place of its source, which the user can show again.
-    if presegmentation.GetDisplayNode().GetVisibility():
-        raise AssertionError("The cleanup copy's source is still shown under the copy")
-    if not cleaned.GetDisplayNode().GetVisibility():
-        raise AssertionError("The cleanup copy is hidden")
-    names["cleaned"] = segment_names(cleaned)
-    cleaned_id = cleaned.GetSegmentation().GetNthSegmentID(0)
     islands = find_islands(imported)
     starts, heights = islands.histogram(48)
     if sorted(islands.sizes[1:].tolist()) != [1, int(vessel.sum()) - 1]:
@@ -202,20 +186,20 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
     mask = islands.keep(islands.scale.size(0.5))
     box = np.zeros_like(vessel)
     box[islands.box] = mask
-    replace_segment(cleaned, cleaned_id, box, volume)
-    if not np.array_equal(segment_array(cleaned, cleaned_id, volume), box):
-        raise AssertionError("The cleanup edit did not reach the cleaned segmentation")
+    replace_segment(presegmentation, segment_id, box, volume)
+    if not np.array_equal(segment_array(presegmentation, segment_id, volume), box):
+        raise AssertionError("The island filter did not reach the presegmentation")
 
-    if missing := missing_centerline_extraction(cleaned, cleaned_id):
+    if missing := missing_centerline_extraction(presegmentation):
         raise AssertionError(f"Centerline extraction still needs: {missing}")
-    curve, extraction = logic.extract_centerlines(cleaned, cleaned_id)
+    curve, extraction = logic.extract_centerlines(presegmentation, segment_id)
     messages.append(centerlines_extracted(extraction))
     hierarchy = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(scene)
     lines = collect_polylines(scene, hierarchy.GetItemByDataNode(curve), np.eye(4))
     if extraction.curve_count < 2 or extraction.failed_components:
         raise AssertionError(f"VMTK did not cover the vessel and its branch: {extraction}")
 
-    if missing := missing_refinement(model_o_models, curve, volume):
+    if missing := missing_refinement(refinement_models, curve, volume):
         raise AssertionError(f"Refinement still needs: {missing}")
     model_o = logic.request(volume, models["model-o-fixture"], connection, curve)
     if model_o.snapshot is not arg.snapshot:
@@ -237,8 +221,7 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
     second = await infer(arg)
     if second is presegmentation:
         raise AssertionError("A second presegmentation must make a new node")
-    logic.prepare_cleanup(presegmentation, segment_id)
-    logic.extract_centerlines(cleaned, cleaned_id)
+    logic.extract_centerlines(presegmentation, segment_id)
     logic.create_centerline()
     logic.create_centerline()
     if repeated := repeated_names(scene):
@@ -251,7 +234,7 @@ async def run_workflow(connection: ConnectionSettings) -> dict[str, object]:
         "island_sizes": sorted(islands.sizes[1:].tolist()),
         "histogram_bins": len(starts),
         "histogram_peak": float(heights.max()),
-        "cleaned_voxels": int(box.sum()),
+        "filtered_voxels": int(box.sum()),
         "centerline_curves": extraction.curve_count,
         "centerline_polylines": len(lines),
         "second_presegmentation": second.GetName(),

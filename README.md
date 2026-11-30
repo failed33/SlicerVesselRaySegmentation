@@ -92,25 +92,30 @@ Physical GPU, full workflow and extension-installation checks remain release gat
 
 ## Application workflow
 
-Configure one MONAI Label endpoint and refresh its model catalogue. The module
+Configure one MONAI Label endpoint and press "Initialize". It installs the missing Python
+packages, offers the SlicerVMTK extension where VMTK is missing, loads the server's model
+catalogue and reports each of the three. The module
 uses the server's image and polyline input profiles to offer presegmentation and
 refinement models. ModelP is selected by default when the endpoint advertises it.
 ModelO remains selectable when served.
-Choose the CT and run ARG. "Clean up a copy" creates a separate segmentation and
-opens it in Segment Editor with the module's "Vessel islands" effect: a log-scale
-island-size histogram, a minimum-size slider with live preview, and Apply. Islands
-are 26-connected, matching centerline extraction. SlicerWeb cannot load scripted
-effects and opens its native Islands effect instead. The original ARG prediction
-is retained. The panel names steps by role (presegmentation, refinement), not by model.
+Choose the CT and run ARG. Clean the result in Segment Editor, where the module adds
+a "Vessel islands" effect: a log-scale island-size histogram, a minimum-size slider
+with live preview, and Apply. Islands are 26-connected, matching centerline
+extraction. SlicerWeb cannot load scripted effects; use its native Islands effect.
+The panel names steps by role (presegmentation, refinement), not by model.
 
 Automatic network extraction requires VMTK, which SlicerVMTK provides. The module
 makes the same VTK and VMTK calls as SlicerVMTK's ExtractCenterline, so every host
-with VMTK's Python modules extracts the same network.
+with VMTK's Python modules extracts the same network. All segments of the chosen
+segmentation are traced as one vessel unless a single segment is selected.
 Before meshing, vessels that touch only at a voxel edge or corner are bridged so
 each 26-connected vessel yields one network; the segmentation is not modified.
 Review and edit the resulting native Markups curves before refinement. Curves can
 also be created manually or imported; the client reads their world coordinates
 and preserves continuous positions on the submitted CT grid.
+Refinement adds its result to the segment chosen with the native segmentation and
+segment selectors, leaving the other segments unchanged. Without a segment it adds
+a new segment to the chosen segmentation; without a segmentation it creates one.
 
 The current SlicerWeb runtime does not bundle VMTK. Its manual/imported-curve
 path remains available; automatic extraction is explicitly unavailable until
@@ -119,7 +124,8 @@ endpoint accessible over HTTPS with CORS permission for the application's origin
 Bearer tokens stay in the current widget and are not saved into scenes or settings.
 Desktop MONAI requests use HTTPX. At first endpoint discovery, Slicer's native
 package manager checks the dependencies in `VesselRaySegmentation/pyproject.toml`
-and offers to install missing dependencies. SlicerWeb uses browser Fetch and
+and offers to install missing dependencies. The extension declares SlicerVMTK as a
+dependency, so the Extensions Manager installs both together. SlicerWeb uses browser Fetch and
 FormData and does not load HTTPX. Both transports retain native Label image
 sessions and reject redirects.
 

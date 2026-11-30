@@ -81,9 +81,9 @@
        </widget>
       </item>
       <item row="3" column="0" colspan="2">
-       <widget class="QPushButton" name="refreshButton">
+       <widget class="QPushButton" name="initializeButton">
         <property name="text">
-         <string>Refresh models</string>
+         <string>Initialize</string>
         </property>
        </widget>
       </item>
@@ -127,90 +127,73 @@
     </widget>
    </item>
    <item>
-    <widget class="ctkCollapsibleButton" name="cleanupCollapsibleButton">
-     <property name="text">
-      <string>Cleanup</string>
-     </property>
-     <layout class="QFormLayout" name="cleanupFormLayout">
-      <item row="0" column="0">
-       <widget class="QLabel" name="presegmentationLabel">
-        <property name="text">
-         <string>Presegmentation:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="0" column="1">
-       <widget class="qMRMLSegmentSelectorWidget" name="presegmentationSelector">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="toolTip">
-         <string>Segmentation to clean up. It stays unchanged.</string>
-        </property>
-        <property name="noneEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="horizontalLayout">
-         <bool>true</bool>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="0" colspan="2">
-       <widget class="QPushButton" name="cleanupButton">
-        <property name="text">
-         <string>Edit copy in Segment Editor</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="0" colspan="2">
-       <widget class="QWidget" name="cleanupFeedback" native="true"/>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
     <widget class="ctkCollapsibleButton" name="centerlinesCollapsibleButton">
      <property name="text">
       <string>Centerlines</string>
      </property>
      <layout class="QFormLayout" name="centerlinesFormLayout">
       <item row="0" column="0">
-       <widget class="QLabel" name="cleanedSegmentationLabel">
+       <widget class="QLabel" name="vesselSegmentationLabel">
         <property name="text">
          <string>Segmentation:</string>
         </property>
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="qMRMLSegmentSelectorWidget" name="cleanedSegmentationSelector">
+       <widget class="qMRMLNodeComboBox" name="vesselSegmentationSelector">
         <property name="sizePolicy">
-         <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
+         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
           <horstretch>0</horstretch>
           <verstretch>0</verstretch>
          </sizepolicy>
         </property>
         <property name="toolTip">
-         <string>Cleaned vessel segmentation to trace.</string>
+         <string>Vessel segmentation to trace.</string>
+        </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLSegmentationNode</string>
+         </stringlist>
         </property>
         <property name="noneEnabled">
          <bool>true</bool>
         </property>
-        <property name="horizontalLayout">
+        <property name="addEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="removeEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="editEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="renameEnabled">
          <bool>true</bool>
         </property>
        </widget>
       </item>
-      <item row="1" column="0" colspan="2">
+      <item row="1" column="0">
+       <widget class="QLabel" name="vesselSegmentLabel">
+        <property name="text">
+         <string>Segment:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QComboBox" name="vesselSegmentComboBox">
+        <property name="toolTip">
+         <string>Segment to trace. All segments are traced as one vessel tree.</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0" colspan="2">
        <widget class="QPushButton" name="centerlinesButton">
         <property name="text">
          <string>Generate centerlines</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="0" colspan="2">
+      <item row="3" column="0" colspan="2">
        <widget class="QWidget" name="centerlinesFeedback" native="true"/>
       </item>
      </layout>
@@ -238,7 +221,7 @@
          </sizepolicy>
         </property>
         <property name="toolTip">
-         <string>Centerlines to refine along. Selecting one branch uses its whole group.</string>
+         <string>Centerlines to raycast (Group or individual)</string>
         </property>
         <property name="noneEnabled">
          <bool>true</bool>
@@ -268,14 +251,71 @@
         </property>
        </widget>
       </item>
-      <item row="2" column="0" colspan="2">
+      <item row="2" column="0">
+       <widget class="QLabel" name="refinedSegmentationLabel">
+        <property name="text">
+         <string>Segmentation:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="qMRMLNodeComboBox" name="refinedSegmentationSelector">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="toolTip">
+         <string>Segmentation that receives the refined vessels.</string>
+        </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLSegmentationNode</string>
+         </stringlist>
+        </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="noneDisplay">
+         <string>Create new segmentation</string>
+        </property>
+        <property name="addEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="removeEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="editEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="renameEnabled">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="refinedSegmentLabel">
+        <property name="text">
+         <string>Segment:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="QComboBox" name="refinedSegmentComboBox">
+        <property name="toolTip">
+         <string>Segment the refined vessels are added to. The other segments stay unchanged.</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0" colspan="2">
        <widget class="QPushButton" name="refinementButton">
         <property name="text">
          <string>Run refinement</string>
         </property>
        </widget>
       </item>
-      <item row="3" column="0" colspan="2">
+      <item row="5" column="0" colspan="2">
        <widget class="QWidget" name="refinementFeedback" native="true"/>
       </item>
      </layout>
@@ -355,11 +395,6 @@
    <header>qMRMLWidget.h</header>
    <container>1</container>
   </customwidget>
-  <customwidget>
-   <class>qMRMLSegmentSelectorWidget</class>
-   <extends>qMRMLWidget</extends>
-   <header>qMRMLSegmentSelectorWidget.h</header>
-  </customwidget>
  </customwidgets>
  <resources/>
  <connections>
@@ -372,13 +407,13 @@
   <connection>
    <sender>VesselRaySegmentation</sender>
    <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>presegmentationSelector</receiver>
+   <receiver>vesselSegmentationSelector</receiver>
    <slot>setMRMLScene(vtkMRMLScene*)</slot>
   </connection>
   <connection>
    <sender>VesselRaySegmentation</sender>
    <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>cleanedSegmentationSelector</receiver>
+   <receiver>refinedSegmentationSelector</receiver>
    <slot>setMRMLScene(vtkMRMLScene*)</slot>
   </connection>
   <connection>

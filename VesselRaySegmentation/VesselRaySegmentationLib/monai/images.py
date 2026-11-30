@@ -200,7 +200,7 @@ class InferenceRequest:
         """Return the advertised model, refusing it when its input requirements changed."""
         model = models.get(self.model)
         if model is None or model.input_profile != self.input_profile:
-            raise MonaiClientError("Model input requirements changed; refresh models.")
+            raise MonaiClientError("Model input requirements changed; initialize again.")
         return model
 
 

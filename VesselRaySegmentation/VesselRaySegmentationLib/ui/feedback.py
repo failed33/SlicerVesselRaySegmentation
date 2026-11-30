@@ -14,14 +14,13 @@ from ..monai.progress import RequestPhase, RequestProgress
 class RequestFeedback:
     """One step's status line, activity bar, elapsed time and cancellation action.
 
-    While idle, the status line shows the step's missing input, or else its last result.
+    While idle, the status line shows the step's last result.
     """
 
     def __init__(self, discard: Callable[[], None]) -> None:
         self.discard = discard
         self.started: float | None = None
         self.cancellable = True
-        self.result = ""
         self.widget = qt.QWidget()
         layout = qt.QVBoxLayout(self.widget)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -103,16 +102,7 @@ class RequestFeedback:
         self.discard_button.visible = False
         self.progress.visible = False
         self.detail.visible = False
-        self.notify(text)
-
-    def notify(self, text: str) -> None:
-        self.result = text
         self._status(text)
-
-    def require(self, missing: str) -> None:
-        """Show what the idle step still needs; once ready, show its last result again."""
-        if self.started is None:
-            self._status(missing or self.result)
 
     def _status(self, text: str) -> None:
         self.status.text = text

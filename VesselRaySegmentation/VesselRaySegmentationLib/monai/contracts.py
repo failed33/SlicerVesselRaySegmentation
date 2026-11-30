@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass, field, replace
 from email import policy
 from email.parser import BytesParser
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
@@ -58,6 +59,13 @@ class ConnectionSettings:
 
     def redact(self, text: str) -> str:
         return text.replace(self.bearer_token, "[redacted]") if self.bearer_token else text
+
+
+class InputProfile(StrEnum):
+    """What a model reads besides the CT, as its ``input_profile`` configuration names it."""
+
+    IMAGE = "image"
+    POLYLINES = "polylines"
 
 
 @dataclass(frozen=True)

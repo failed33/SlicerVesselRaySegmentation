@@ -1,40 +1,58 @@
-"""Run server requests off the host's event loop, or on SlicerWeb's asyncio loop."""
+"""Run one server request at a time and deliver it on the host's UI thread."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import queue
-import sys
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from functools import partial
-from typing import Any
+from typing import Any, Protocol
 
-from .monai import browser, client
-from .monai.browser import BrowserSession
+from .messages import DISCARDED_BEFORE_IMPORT, RESULT_DISCARDED
+from .monai import client
 from .monai.contracts import (
     CLEANUP_TIMEOUT_SECONDS,
     ConnectionSettings,
     ModelDescriptor,
     MonaiClientError,
 )
-from .monai.images import InferenceRequest, InferenceResult
+from .monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
 from .monai.progress import InferenceControl, ReportProgress, RequestProgress, ignore_progress
 from .monai.sessions import VolumeSession
 
 logger = logging.getLogger(__name__)
 
-Schedule = Callable[[Callable[[], Any], Callable[[Future[Any]], None], Callable[[], None]], None]
-# What a step reports when a cancel or discard stopped it before it had a result.
-CANCELLED_BEFORE_SUBMISSION = "Cancelled before submission."
-DISCARDED_BEFORE_IMPORT = "Result discarded before import."
-SCENE_CLOSED = "Scene closed. The pending result will be discarded."
-RESULT_DISCARDED = "Result discarded. The server request was not cancelled."
+# A settled operation: a worker thread's future, or the task of a coroutine.
+Settled = Future[Any] | asyncio.Future[Any]
+Schedule = Callable[[Callable[[], Any], Callable[[Settled], None], Callable[[], None]], None]
+FetchModels = Callable[[ConnectionSettings], Any]
 
 
-def _log_close_failure(future: Future[None] | asyncio.Task[None]) -> None:
+class ImageSession(Protocol):
+    """One CT upload on one server and the inferences that use it.
+
+    ``infer`` and ``close`` block, or are coroutines where the host's scheduler awaits them.
+    """
+
+    def serves(self, request: InferenceRequest) -> bool: ...
+
+    def infer(
+        self, request: InferenceRequest, report: ReportProgress, control: InferenceControl
+    ) -> Any: ...
+
+    def begin_close(self) -> None: ...
+
+    def close(self) -> Any: ...
+
+
+OpenSession = Callable[[ConnectionSettings, VolumeSnapshot], ImageSession]
+
+
+def _log_close_failure(future: Settled) -> None:
     try:
         future.result()
     except MonaiClientError as error:
@@ -44,31 +62,39 @@ def _log_close_failure(future: Future[None] | asyncio.Task[None]) -> None:
 class TaskController:
     """Own the one running request, the image session it uses and its delivery.
 
-    Callbacks and progress arrive on the UI thread. A cancelled or discarded request keeps
-    the controller busy until it settles; it then fails with the reason its result was
-    dropped. The server gets ``CLEANUP_TIMEOUT_SECONDS`` to settle it, the bound of its other
-    short exchanges; after that the request is dropped as discarded, its session is released
-    and whatever it delivers later is ignored. The session is reused while requests submit
-    the same snapshot to the same server and is released when they stop doing so.
+    Callbacks and progress arrive on the UI thread, the one that creates the controller. A
+    cancelled or discarded request keeps the controller busy until it settles; it then fails
+    with the reason its result was dropped. The server gets ``CLEANUP_TIMEOUT_SECONDS`` to
+    settle it, the bound of its other short exchanges; after that the request is dropped as
+    discarded, its session is released and whatever it delivers later is ignored. The session
+    is reused while requests submit the same snapshot to the same server and is released
+    when they stop doing so.
 
-    ``run(operation, on_finished, on_tick)`` is the host's scheduler for blocking
-    requests: it runs ``operation`` off the event loop, then calls ``on_finished`` with
-    its future on that loop, and ``on_tick`` there while it runs. SlicerWeb's requests
-    use the browser's Fetch and run as tasks on its asyncio loop instead.
+    ``run(operation, on_finished, on_tick)`` is the host's scheduler: it runs ``operation``
+    off the UI thread's event loop, calls ``on_tick`` on that thread while it runs and
+    ``on_finished`` there with the settled operation. ``fetch_models`` and ``open_session``
+    are the transport whose operations that scheduler runs: blocking HTTPX by default, or the
+    coroutines of ``monai.browser`` with a scheduler that awaits them.
     """
 
-    def __init__(self, run: Schedule) -> None:
-        self.browser = sys.platform == "emscripten"
+    def __init__(
+        self,
+        run: Schedule,
+        fetch_models: FetchModels = client.fetch_models,
+        open_session: OpenSession = VolumeSession,
+    ) -> None:
         self._run = run
+        self._fetch_models = fetch_models
+        self._open_session = open_session
+        self._ui_thread = threading.get_ident()
         self.busy = False
         self.cancelled = False
         self.disposed = False
-        self.session: VolumeSession | BrowserSession | None = None
+        self.session: ImageSession | None = None
         self.control: InferenceControl | None = None
         self._callbacks: tuple[Callable[[Any], None], Callable[[BaseException], None]] | None = None
         self._on_progress: ReportProgress = ignore_progress
         self._messages: queue.Queue[RequestProgress] = queue.Queue()
-        self._tasks: set[asyncio.Task[None]] = set()
         self._current: object | None = None
         self._deadline: float | None = None
 
@@ -80,8 +106,7 @@ class TaskController:
     ) -> None:
         self._require_idle()
         self.control = None
-        fetch_models = browser.fetch_models if self.browser else client.fetch_models
-        self._start(partial(fetch_models, connection), on_done, on_failed)
+        self._start(partial(self._fetch_models, connection), on_done, on_failed)
 
     def prepare_inference(self) -> None:
         """Begin UI-thread capture without retaining the previous request's control."""
@@ -100,8 +125,7 @@ class TaskController:
         if self.session is not None and not self.session.serves(request):
             self.release_session()
         if self.session is None:
-            owner = BrowserSession if self.browser else VolumeSession
-            self.session = owner(request.connection, request.snapshot)
+            self.session = self._open_session(request.connection, request.snapshot)
         self.control = InferenceControl()
         self._on_progress = on_progress
         self._start(
@@ -130,12 +154,8 @@ class TaskController:
 
     def _bound_wait(self) -> None:
         """Wait only briefly for a server whose result is no longer wanted."""
-        if not self.busy or self._deadline is not None:
-            return
-        self._deadline = time.monotonic() + CLEANUP_TIMEOUT_SECONDS
-        if self.browser:
-            loop = asyncio.get_running_loop()
-            loop.call_later(CLEANUP_TIMEOUT_SECONDS, self._expire, self._current)
+        if self.busy and self._deadline is None:
+            self._deadline = time.monotonic() + CLEANUP_TIMEOUT_SECONDS
 
     def _expire(self, run: object) -> None:
         """Drop a request the server did not settle in time; its session may still be in use."""
@@ -149,10 +169,7 @@ class TaskController:
         if session is None:
             return
         session.begin_close()
-        if isinstance(session, BrowserSession):
-            self._keep(asyncio.create_task(session.close())).add_done_callback(_log_close_failure)
-        else:
-            self._run(session.close, _log_close_failure, lambda: None)
+        self._run(session.close, _log_close_failure, lambda: None)
 
     def dispose(self) -> None:
         self.disposed = True
@@ -165,12 +182,6 @@ class TaskController:
         if self.busy or self.disposed:
             raise RuntimeError("A request is already running")
 
-    def _keep(self, task: asyncio.Task[None]) -> asyncio.Task[None]:
-        """Hold a reference until the task finishes; the loop keeps only weak ones."""
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        return task
-
     def _start(
         self,
         operation: Callable[[], Any],
@@ -181,9 +192,6 @@ class TaskController:
         self._callbacks = (on_done, on_failed)
         run = self._current = object()
         self._deadline = None
-        if self.browser:
-            self._keep(asyncio.create_task(self._run_async(run, operation)))
-            return
         try:
             self._run(operation, partial(self._finished, run), partial(self._tick, run))
         except BaseException:
@@ -193,15 +201,7 @@ class TaskController:
             self._on_progress = ignore_progress
             raise
 
-    async def _run_async(self, run: object, operation: Callable[[], Any]) -> None:
-        try:
-            result = await operation()
-        except Exception as error:
-            self._deliver(run, None, error)
-        else:
-            self._deliver(run, result, None)
-
-    def _finished(self, run: object, future: Future[Any]) -> None:
+    def _finished(self, run: object, future: Settled) -> None:
         self._drain_progress()
         try:
             result = future.result()
@@ -216,10 +216,10 @@ class TaskController:
             self._expire(run)
 
     def _report(self, control: InferenceControl, update: RequestProgress) -> None:
-        """Receive progress from the request; desktop workers queue it for the UI thread."""
+        """Receive progress from the request; a worker thread queues it for the UI thread."""
         if control is not self.control:
             return  # a dropped request's late progress
-        if self.browser:
+        if threading.get_ident() == self._ui_thread:
             self._show_progress(update)
         else:
             self._messages.put(update)
