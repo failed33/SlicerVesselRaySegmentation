@@ -97,7 +97,10 @@ class VesselRaySegmentationLogic:
     ) -> tuple[list[ModelDescriptor], list[ModelDescriptor]]:
         """Group supported input profiles and offer ModelP first for refinement."""
         return (
-            [model for model in models.values() if model.input_profile == InputProfile.IMAGE],
+            sorted(
+                (m for m in models.values() if m.input_profile == InputProfile.IMAGE),
+                key=lambda model: model.name != "ta36",
+            ),
             sorted(
                 (m for m in models.values() if m.input_profile == InputProfile.POLYLINES),
                 key=lambda model: model.name != PREFERRED_REFINEMENT_MODEL,

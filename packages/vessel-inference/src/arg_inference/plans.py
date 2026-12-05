@@ -20,16 +20,16 @@ class Plan:
     sha256: str
 
 
-def load_plan(path: Path) -> Plan:
+def load_plan(path: Path, *, image_order: int = 1) -> Plan:
     """Load the exported ARG plan and derive its inverse axis transform."""
     raw = json.loads(path.read_text())
     try:
-        return _parse_plan(raw, path)
+        return _parse_plan(raw, path, image_order)
     except (KeyError, TypeError, IndexError) as error:
         raise ValueError("Malformed ARG preprocessing plans") from error
 
 
-def _parse_plan(raw: dict, path: Path) -> Plan:
+def _parse_plan(raw: dict, path: Path, image_order: int) -> Plan:
     cfg = raw["configurations"]["3d_fullres"]
     supported = (
         cfg["preprocessor_name"] == "DefaultPreprocessor"
@@ -41,12 +41,12 @@ def _parse_plan(raw: dict, path: Path) -> Plan:
         supported &= cfg[f"resampling_fn_{kind}"] == "resample_data_or_seg_to_shape"
         supported &= cfg[f"resampling_fn_{kind}_kwargs"] == {
             "is_seg": False,
-            "order": 1,
+            "order": image_order if kind == "data" else 1,
             "order_z": 0,
             "force_separate_z": None,
         }
     if not supported:
-        raise ValueError("Plans differ from the inspected ARG preprocessing contract")
+        raise ValueError("Plans differ from the expected nnU-Net preprocessing contract")
     _validate_dimensions(cfg["spacing"], cfg["patch_size"])
     _validate_transposes(raw["transpose_forward"], raw["transpose_backward"])
     return Plan(

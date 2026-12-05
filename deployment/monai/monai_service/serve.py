@@ -47,6 +47,11 @@ def service_environment(root: Path, *, model_p: Path | None = None) -> dict[str,
         "MONAI_LABEL_SESSION_EXPIRY": "3600",
     }
     workers = [("ARG", "arg")]
+    ta36 = root / "models/ta36"
+    if (ta36 / "checkpoints.json").is_file():
+        environment["MONAI_SERVICE_ENABLE_TA36"] = "true"
+        environment["MONAI_SERVICE_TA36_MODEL_DIR"] = str(ta36)
+        workers.append(("TA36", "ta36"))
     if enable_model_o:
         workers.append(("MODEL_O", "model_o"))
     if model_p is not None:
@@ -59,7 +64,9 @@ def service_environment(root: Path, *, model_p: Path | None = None) -> dict[str,
         environment[f"MONAI_SERVICE_{task}_WORKER__COMMAND"] = json.dumps(
             [sys.executable, "-m", f"monai_service.models.{module}"]
         )
-        environment[f"MONAI_SERVICE_{task}_WORKER__TIMEOUT_SECONDS"] = "1200"
+        environment[f"MONAI_SERVICE_{task}_WORKER__TIMEOUT_SECONDS"] = (
+            "7200" if task == "TA36" else "1200"
+        )
     return environment
 
 

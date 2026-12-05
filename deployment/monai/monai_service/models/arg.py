@@ -15,8 +15,6 @@ from pydantic import Field, StrictStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from monai_service.contracts import (
-    FileArgument,
-    FileBinding,
     InferenceRequest,
     InferenceResult,
     Invocation,
@@ -27,8 +25,7 @@ from monai_service.contracts import (
 )
 from monai_service.schemas.base import FrozenParameters, NoParameters
 from monai_service.worker_io import (
-    policy_arguments,
-    prepare_worker_files,
+    prepare_model_worker,
     read_worker_result,
     worker_parser,
     worker_policy,
@@ -82,16 +79,7 @@ class ArgWorkflow:
         report_progress: bool,
     ) -> Invocation:
         """Bind the CT and model; the ARG worker reports no progress."""
-        invocation = prepare_worker_files(request.image, workspace)
-        return Invocation(
-            arguments=(
-                *invocation.arguments,
-                "--model",
-                FileArgument("model"),
-                *policy_arguments(self.policy),
-            ),
-            bindings=(*invocation.bindings, FileBinding("model", artifact.path)),
-        )
+        return prepare_model_worker(request.image, artifact.path, workspace, self.policy)
 
     def infer(
         self,

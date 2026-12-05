@@ -56,6 +56,7 @@ def resample(
     shape: tuple[int, ...],
     current: tuple[float, ...],
     target: tuple[float, ...],
+    order: int = 1,
 ) -> Array:
     """Resample a scalar volume between the supplied voxel spacings."""
     if data.shape[1:] == shape:
@@ -65,7 +66,7 @@ def resample(
     axis = separate_axis(current, target)
     for channel, source in enumerate(data.astype(float, copy=False)):
         if axis is None:
-            result[channel] = resize(source, shape, order=1, mode="edge", anti_aliasing=False)
+            result[channel] = resize(source, shape, order=order, mode="edge", anti_aliasing=False)
             continue
         intermediate_shape = list(shape)
         intermediate_shape[axis] = old_shape[axis]
@@ -77,7 +78,7 @@ def resample(
             intermediate[tuple(plane)] = resize(
                 source[tuple(plane)],
                 plane_shape,
-                order=1,
+                order=order,
                 mode="edge",
                 anti_aliasing=False,
             )
@@ -93,7 +94,9 @@ def resample(
     return result
 
 
-def preprocess(data: Array, spacing: tuple[float, ...], plan: Plan) -> Prepared:
+def preprocess(
+    data: Array, spacing: tuple[float, ...], plan: Plan, *, image_order: int = 1
+) -> Prepared:
     """Prepare a CT for the exported ARG plan and retain native restoration metadata."""
     data = data.astype(np.float32).transpose((0, *(index + 1 for index in plan.transpose)))
     spacing = tuple(spacing[index] for index in plan.transpose)
@@ -113,7 +116,7 @@ def preprocess(data: Array, spacing: tuple[float, ...], plan: Plan) -> Prepared:
         round(old / new * size) for old, new, size in zip(spacing, plan.spacing, cropped_shape)
     )
     return Prepared(
-        resample(cropped, new_shape, spacing, plan.spacing),
+        resample(cropped, new_shape, spacing, plan.spacing, image_order),
         bbox,
         before,
         cropped_shape,
@@ -144,13 +147,15 @@ def sliding_logits(
     plan: Plan,
     session: ort.InferenceSession,
     precision: Literal["native", "fp32"] = "native",
+    *,
+    classes: int = 2,
 ) -> Array:
     """Blend session patch logits over a volume using Gaussian overlap weights."""
     padding = [max(0, patch - size) for size, patch in zip(data.shape[1:], plan.patch)]
     offsets = [value // 2 for value in padding]
     padded = np.pad(data, [(0, 0), *((value // 2, value - value // 2) for value in padding)])
     accumulation_dtype = np.float16 if precision == "native" else np.float32
-    logits = np.zeros((2, *padded.shape[1:]), dtype=accumulation_dtype)
+    logits = np.zeros((classes, *padded.shape[1:]), dtype=accumulation_dtype)
     counts = np.zeros(padded.shape[1:], dtype=accumulation_dtype)
     weight = gaussian(plan.patch)
     positions = [steps(size, patch) for size, patch in zip(padded.shape[1:], plan.patch)]
@@ -158,8 +163,8 @@ def sliding_logits(
         slices = tuple(slice(index, index + size) for index, size in zip(start, plan.patch))
         patch = np.ascontiguousarray(padded[(slice(None), *slices)][None])
         output = cast(Array, session.run(["logits"], {"image": patch})[0])
-        if output.shape != (1, 2, *plan.patch):
-            raise ValueError("ARG ONNX prediction shape differs from the planned binary patch")
+        if output.shape != (1, classes, *plan.patch):
+            raise ValueError("ONNX prediction shape differs from the planned patch")
         prediction = output[0]
         prediction *= weight
         # Explicitly match torch.half += float32 prediction and half count arithmetic.
@@ -168,7 +173,7 @@ def sliding_logits(
         ).astype(accumulation_dtype)
         counts[slices] += weight
     np.divide(logits, counts, out=logits)
-    if not np.isfinite(logits).all():
+    if not all(np.isfinite(channel).all() for channel in logits):
         raise ValueError("Non-finite sliding-window logits")
     return logits[
         (
