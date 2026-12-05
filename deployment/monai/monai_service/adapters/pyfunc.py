@@ -57,7 +57,7 @@ class ServingModel:
 
 def _load_pyfunc(data_path: str, model_config: dict[str, Any]) -> ServingModel:
     """MLflow's loader entry point; ``task`` is the name a release was published under."""
-    from monai_service.models import arg, model_o, model_p
+    from vessel_deployment import TASKS
 
-    tasks = {"arg": arg.TASK, "model_o": model_o.TASK, "model_p": model_p.TASK}
+    tasks = {task.key.lower(): task for task in TASKS}
     return ServingModel(tasks[model_config["task"]], Path(data_path).resolve())

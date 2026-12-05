@@ -352,7 +352,7 @@
          <number>86400</number>
         </property>
         <property name="value">
-         <number>900</number>
+         <number>7200</number>
         </property>
         <property name="SlicerParameterName" stdset="0">
          <string>timeoutSeconds</string>

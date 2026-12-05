@@ -114,6 +114,8 @@ root_packages = [
     "dawn_ort",
     "cuda_ort",
     "arg_inference",
+    "ta36_inference",
+    "nnunet_onnx",
     "model_o_inference",
     "model_p_inference",
     "ray_patch_inference",
@@ -131,7 +133,8 @@ type = "layers"
 layers = [
     "monai_service",
     "label_inference | model_artifacts",
-    "arg_inference | model_o_inference | model_p_inference",
+    "arg_inference | ta36_inference | model_o_inference | model_p_inference",
+    "nnunet_onnx",
     "ray_patch_inference",
     "dawn_ort | cuda_ort",
     "vessel_rays",
@@ -149,6 +152,8 @@ source_modules = [
     "dawn_ort",
     "cuda_ort",
     "arg_inference",
+    "ta36_inference",
+    "nnunet_onnx",
     "model_artifacts",
     "label_inference",
 ]
@@ -250,6 +255,8 @@ forbidden_modules = [
     "monai_service.registry",
     "monai_service.worker_io",
     "arg_inference",
+    "ta36_inference",
+    "nnunet_onnx",
     "model_o_inference",
     "model_p_inference",
     "ray_patch_inference",
@@ -335,6 +342,7 @@ name = "Model tasks do not depend on each other"
 type = "independence"
 modules = [
     "monai_service.models.arg",
+    "monai_service.models.ta36",
     "monai_service.models.model_o",
     "monai_service.models.model_p",
 ]
@@ -347,6 +355,8 @@ source_modules = ["monai_service.worker_io"]
 forbidden_modules = [
     "monai_service.models",
     "arg_inference",
+    "ta36_inference",
+    "nnunet_onnx",
     "model_o_inference",
     "model_p_inference",
     "ray_patch_inference",

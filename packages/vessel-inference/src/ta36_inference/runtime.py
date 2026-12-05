@@ -9,9 +9,9 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import onnxruntime as ort
 import SimpleITK as sitk
-from arg_inference.plans import load_plan
-from arg_inference.providers import Device, create_session, provider_node_counts
-from arg_inference.runtime import preprocess, separate_axis, sliding_logits
+from nnunet_onnx.plans import load_plan
+from nnunet_onnx.providers import Device, create_session, provider_node_counts
+from nnunet_onnx.sliding_window import preprocess, separate_axis, sliding_logits
 from scipy.ndimage import map_coordinates
 from scipy.special import softmax
 from skimage.measure import label
@@ -83,13 +83,16 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
         del summed
 
     components = label(cropped, background=0, connectivity=3)
-    cropped[np.bincount(components.ravel())[components] <= 10] = 0
+    small = np.bincount(components.ravel()) <= 10
+    cropped[small[components]] = 0
     result = sitk.GetImageFromArray(mask.transpose(plan.inverse))
     result.CopyInformation(oriented)
     orientation = sitk.DICOMOrientImageFilter_GetOrientationFromDirectionCosines(
         reference.GetDirection()
     )
     result = sitk.DICOMOrient(result, orientation)
+    if not result.IsSameImageGeometryAs(reference):
+        raise ValueError("Restored TA36 mask differs from the submitted grid")
     result.CopyInformation(reference)
     sitk.WriteImage(result, str(output), True)
     return {

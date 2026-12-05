@@ -13,6 +13,8 @@ from slicer import (
 )
 from slicer.parameterNodeWrapper import WithinRange, parameterNodeWrapper
 
+from .monai.contracts import DEFAULT_TIMEOUT_SECONDS
+
 if TYPE_CHECKING:
     from slicer import vtkMRMLScriptedModuleNode
 
@@ -25,7 +27,7 @@ class VesselRaySegmentationParameterNode:
     refinedSegmentation: vtkMRMLSegmentationNode
     refinedSegmentID: str
     centerlines: Optional[Union[vtkMRMLMarkupsCurveNode, vtkMRMLMarkupsLineNode]]  # noqa: UP007
-    timeoutSeconds: Annotated[int, WithinRange(1, 86400)] = 900
+    timeoutSeconds: Annotated[int, WithinRange(1, 86400)] = DEFAULT_TIMEOUT_SECONDS
 
     if TYPE_CHECKING:
         # parameterNodeWrapper installs this constructor at runtime.

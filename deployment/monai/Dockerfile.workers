@@ -85,6 +85,10 @@ ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.arg"]
 
 FROM arg_${ARG_BACKEND} AS arg
 
+FROM arg AS ta36
+COPY deployment/monai/monai_service/models/ta36.py /opt/worker/monai_service/models/
+ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.ta36"]
+
 FROM dependencies AS label-dependencies
 COPY deployment/monai/monai_service deployment/monai/monai_service
 COPY deployment/monai/label_app deployment/monai/label_app

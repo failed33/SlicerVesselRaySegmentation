@@ -277,11 +277,14 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(segments.GetNumberOfSegments(), 2)
         self.assertEqual(added(segmentation, target), "Added to R-M1.")
         # Without a segment, the labels become new segments of the selected segmentation.
-        request = replace(result.request, labels=((3, "vessel"),))
+        labelled[1:3, 0, 0] = 36
+        request = replace(result.request, labels=((3, "L-P1P2"), (36, "L-ICA-C1-C5")))
         logic.import_result(InferenceResult(labelled, request, {}), segmentation)
-        self.assertEqual(segments.GetNumberOfSegments(), 3)
-        self.assertEqual(segments.GetNthSegment(2).GetName(), "vessel")
-        np.testing.assert_array_equal(mask(segments.GetNthSegmentID(2)), labelled > 0)
+        self.assertEqual(segments.GetNumberOfSegments(), 4)
+        self.assertEqual(segments.GetNthSegment(2).GetName(), "L-P1P2")
+        self.assertEqual(segments.GetNthSegment(3).GetName(), "L-ICA-C1-C5")
+        np.testing.assert_array_equal(mask(segments.GetNthSegmentID(2)), labelled == 3)
+        np.testing.assert_array_equal(mask(segments.GetNthSegmentID(3)), labelled == 36)
         np.testing.assert_array_equal(mask(presegmented), result.mask)
         self.assertEqual(added(segmentation, ""), f"Added to {segmentation.GetName()}.")
         transform = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLLinearTransformNode")
@@ -315,13 +318,14 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
             name: ModelDescriptor(name, name, "", (), profile)
             for name, profile in [
                 ("arg", "image"),
+                ("ta36", "image"),
                 ("model_o", "polylines"),
                 ("model_p", "polylines"),
                 ("unknown", "other"),
             ]
         }
-        arg, refinement = VesselRaySegmentationLogic.select_models(models)
-        self.assertEqual([model.name for model in arg], ["arg"])
+        presegmentation, refinement = VesselRaySegmentationLogic.select_models(models)
+        self.assertEqual([model.name for model in presegmentation], ["ta36", "arg"])
         self.assertEqual([model.name for model in refinement], ["model_p", "model_o"])
         del models["model_p"]
         _, refinement = VesselRaySegmentationLogic.select_models(models)

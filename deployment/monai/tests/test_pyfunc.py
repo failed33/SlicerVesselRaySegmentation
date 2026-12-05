@@ -48,7 +48,8 @@ def test_each_row_is_one_case_and_omitted_optional_columns_are_not_parameters(tm
 
 def test_published_task_names_load_the_hosted_catalogue(tmp_path):
     models = [
-        pyfunc._load_pyfunc(str(tmp_path), {"task": name}) for name in ("arg", "model_o", "model_p")
+        pyfunc._load_pyfunc(str(tmp_path), {"task": name})
+        for name in ("arg", "ta36", "model_o", "model_p")
     ]
     assert [model.task for model in models] == list(vessel_deployment.TASKS)
     assert {model.bundle for model in models} == {Path(tmp_path).resolve()}
