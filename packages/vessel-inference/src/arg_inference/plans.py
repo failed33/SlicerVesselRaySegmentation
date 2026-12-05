@@ -1,5 +1,10 @@
 """ARG uses the linear-interpolation nnU-Net plan contract."""
 
-from nnunet_onnx.plans import Plan, load_plan
+from pathlib import Path
 
-__all__ = ["Plan", "load_plan"]
+from nnunet_onnx.plans import Plan
+from nnunet_onnx.plans import load_plan as load_nnunet_plan
+
+
+def load_plan(path: Path) -> Plan:
+    return load_nnunet_plan(path, image_order=1, model="ARG")

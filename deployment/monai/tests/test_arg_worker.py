@@ -304,7 +304,7 @@ def test_unsupported_plans_are_rejected(tiny_model: Path, field: str, value: obj
     plans = json.loads(path.read_text())
     plans["configurations"]["3d_fullres"][field] = value
     path.write_text(json.dumps(plans))
-    with pytest.raises(ValueError, match="preprocessing contract|positive 3D"):
+    with pytest.raises(ValueError, match="ARG preprocessing contract|positive 3D"):
         load_plan(path)
 
 

@@ -45,7 +45,7 @@ def probability_slabs(logits, shape, nearest_axis):
 def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto") -> dict:
     if json.loads((bundle / "labels.json").read_text()) != LABELS:
         raise ValueError("TA36 bundle label order differs from the published classes")
-    plan = load_plan(bundle / "plans.json", image_order=3)
+    plan = load_plan(bundle / "plans.json", image_order=3, model="TA36")
     reference = sitk.ReadImage(str(image))
     if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
         raise ValueError("TA36 requires a scalar 3D CTA")

@@ -20,16 +20,16 @@ class Plan:
     sha256: str
 
 
-def load_plan(path: Path, *, image_order: int = 1) -> Plan:
+def load_plan(path: Path, *, image_order: int, model: str) -> Plan:
     """Load the exported plan and derive its inverse axis transform."""
     raw = json.loads(path.read_text())
     try:
-        return _parse_plan(raw, path, image_order)
+        return _parse_plan(raw, path, image_order, model)
     except (KeyError, TypeError, IndexError) as error:
-        raise ValueError("Malformed nnU-Net preprocessing plans") from error
+        raise ValueError(f"Malformed {model} preprocessing plans") from error
 
 
-def _parse_plan(raw: dict, path: Path, image_order: int) -> Plan:
+def _parse_plan(raw: dict, path: Path, image_order: int, model: str) -> Plan:
     cfg = raw["configurations"]["3d_fullres"]
     supported = (
         cfg["preprocessor_name"] == "DefaultPreprocessor"
@@ -46,7 +46,7 @@ def _parse_plan(raw: dict, path: Path, image_order: int) -> Plan:
             "force_separate_z": None,
         }
     if not supported:
-        raise ValueError("Plans differ from the expected nnU-Net preprocessing contract")
+        raise ValueError(f"Plans differ from the inspected {model} preprocessing contract")
     _validate_dimensions(cfg["spacing"], cfg["patch_size"])
     _validate_transposes(raw["transpose_forward"], raw["transpose_backward"])
     return Plan(
