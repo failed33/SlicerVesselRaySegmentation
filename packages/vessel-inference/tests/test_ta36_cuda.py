@@ -79,6 +79,38 @@ class CudaRestorationTest(TestCase):
                 actual = cuda.resample_image(data, target, (1, 1, 1), (1, 1, 1), 3)
                 np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
 
+    def test_single_plane_patch_with_repeated_starts(self):
+        from types import SimpleNamespace
+
+        from cuda_ort import initialize_cuda
+        from scipy.special import softmax
+
+        initialize_cuda()
+        from ta36_inference import cuda
+
+        plan = SimpleNamespace(patch=(1, 2, 2))
+        data = np.arange(12, dtype=np.float32).reshape(1, 3, 2, 2)
+
+        def bind(session, image, logits):
+            def run():
+                logits[:, 0] = image[:, 0]
+                logits[:, 1] = -image[:, 0]
+
+            return run
+
+        restored = np.concatenate(
+            [
+                p.get()
+                for _, p in cuda.probability_slabs(
+                    data, plan, None, data.shape[1:], None, 2, bind=bind
+                )
+            ],
+            axis=1,
+        )
+        np.testing.assert_allclose(
+            restored, softmax(np.stack((data[0], -data[0])), axis=0), atol=5e-4
+        )
+
     @skipUnless(find_spec("tensorrt"), "TensorRT localized worker required")
     def test_device_score_exhaustion_restarts_ensemble_on_host(self):
         from types import SimpleNamespace

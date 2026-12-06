@@ -157,7 +157,7 @@ def probability_slabs(
                         raise ValueError("Non-finite sliding-window logits")
                     yield slab, softmax(restored, axis=0).astype(cp.float16)
             next_native = stop
-            if next_z < data.shape[1]:
+            if z < next_z < data.shape[1]:
                 delta = next_z - z
                 keep = depth + 1 - delta
                 # Moving disjoint depth ranges in order makes in-place writes safe.
