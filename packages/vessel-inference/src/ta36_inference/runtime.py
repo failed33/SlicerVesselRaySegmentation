@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import numpy as np
 import onnxruntime as ort
+from cuda_ort import cuda_runtime_available, initialize_cuda
 from nnunet_onnx.images import read_ct, write_mask
 from nnunet_onnx.plans import load_plan
 from nnunet_onnx.providers import Device, create_session, provider_node_counts
@@ -43,31 +46,26 @@ def probability_slabs(logits, shape, nearest_axis, *, start=0):
         yield slab, softmax(restored, axis=0).astype(np.float16)
 
 
-def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto") -> dict:
-    if json.loads((bundle / "labels.json").read_text()) != LABELS:
-        raise ValueError("TA36 bundle label order differs from the published classes")
-    plan = load_plan(bundle / "plans.json", image_order=3, model="TA36")
+Mode = Literal["auto", "full-grid"]
 
+
+def remove_small_components(cropped):
+    components = label(cropped, background=0, connectivity=3)
+    small = np.bincount(components.ravel()) <= 10
+    cropped[small[components]] = 0
+
+
+def _full_grid(prepared, plan, bundle, device, cropped, scratch, cuda):
     def open_member(name):
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
         return create_session(bundle / f"{name}.onnx", device=device, options=options)
 
-    session = open_member(MEMBERS[0])
-    providers = {MEMBERS[0]: provider_node_counts(session)}
-    cuda = None
-    if providers[MEMBERS[0]].get("CUDAExecutionProvider") and find_spec("cupy") is not None:
-        from ta36_inference import cuda
-
-    reference, oriented, prepared = read_ct(
-        image, plan, resampler=cuda.resample_image if cuda else resample
-    )
+    providers = {}
     cuda_slices = {}
     shape = prepared.shape_cropped
-    mask = np.zeros(prepared.shape_before, dtype=np.uint8)
-    cropped = mask[prepared.bbox]
     axis = separate_axis(plan.spacing, prepared.original_spacing)
-    with TemporaryDirectory(dir=output.parent) as tmp:
+    with TemporaryDirectory(dir=scratch) as tmp:
         # The full native-grid 37-class accumulator can exceed physical RAM.
         summed = np.memmap(
             Path(tmp) / "scores",
@@ -76,9 +74,8 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
             shape=(shape[0], len(LABELS), *shape[1:]),
         )
         for name in MEMBERS:
-            if name != MEMBERS[0]:
-                session = open_member(name)
-                providers[name] = provider_node_counts(session)
+            session = open_member(name)
+            providers[name] = provider_node_counts(session)
             completed = 0
             if cuda is not None and providers[name].get("CUDAExecutionProvider"):
                 completed = cuda.accumulate_member(
@@ -105,15 +102,48 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
             del logits
         del summed
 
-    components = label(cropped, background=0, connectivity=3)
-    small = np.bincount(components.ravel()) <= 10
-    cropped[small[components]] = 0
-    write_mask(mask.transpose(plan.inverse), oriented, reference, output)
     return {
-        "worker": "ta36",
         "inference_runtime": "onnxruntime",
-        "device_preference": device,
         "provider_node_counts": providers,
         "cuda_restored_slices": cuda_slices,
-        "plans_sha256": plan.sha256,
     }
+
+
+def predict_file(
+    image: Path, bundle: Path, output: Path, device: Device = "auto", *, mode: Mode = "auto"
+) -> dict:
+    if json.loads((bundle / "labels.json").read_text()) != LABELS:
+        raise ValueError("TA36 bundle label order differs from the published classes")
+    plan = load_plan(bundle / "plans.json", image_order=3, model="TA36")
+    cuda = None
+    if device in ("auto", "gpu") and find_spec("cupy") and cuda_runtime_available():
+        initialize_cuda()
+        from ta36_inference import cuda
+
+    reference, oriented, prepared = read_ct(
+        image, plan, resampler=cuda.resample_image if cuda else resample
+    )
+    mask = np.zeros(prepared.shape_before, dtype=np.uint8)
+    cropped = mask[prepared.bbox]
+    metadata = None
+    fallback = None
+    if mode == "auto" and cuda is not None and find_spec("tensorrt"):
+        try:
+            from ta36_inference import localized
+
+            with cuda.cp.cuda.Stream(non_blocking=True):
+                metadata = localized.predict(prepared, plan, bundle, cropped, output.parent)
+            if metadata is None:
+                fallback = "Empty scout foreground"
+        except (ImportError, OSError, RuntimeError, MemoryError) as error:
+            fallback = str(error)
+        if fallback:
+            logging.getLogger(__name__).warning("Using full-grid TA36: %s", fallback)
+    if metadata is None:
+        cropped.fill(0)
+        metadata = _full_grid(prepared, plan, bundle, device, cropped, output.parent, cuda)
+        if fallback:
+            metadata["fallback_reason"] = fallback
+    remove_small_components(cropped)
+    write_mask(mask.transpose(plan.inverse), oriented, reference, output)
+    return {"worker": "ta36", "device_preference": device, "plans_sha256": plan.sha256, **metadata}

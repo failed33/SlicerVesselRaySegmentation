@@ -1612,6 +1612,9 @@ arg-cuda = [
     { name = "onnxruntime-gpu", extra = ["cuda", "cudnn"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or (extra == 'extra-10-vessel-gpu-dawn' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-16-vessel-inference-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-16-vessel-inference-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-10-vessel-gpu-test' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "tensorrt-cu13", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "tensorrt-cu13-bindings", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "tensorrt-cu13-libs", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
     { name = "vessel-inference", extra = ["arg-support"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or (extra == 'extra-10-vessel-gpu-dawn' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-16-vessel-inference-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'extra-16-vessel-inference-model-o' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-10-vessel-gpu-test' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-arg-webgpu' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-dev' and extra == 'group-19-monai-label-service-model-o-cuda') or (extra == 'group-19-monai-label-service-model-o' and extra == 'group-19-monai-label-service-model-o-cuda')" },
 ]
 arg-webgpu = [
@@ -1653,6 +1656,9 @@ model-o-cuda = [
     { name = "onnxruntime-gpu", extra = ["cuda", "cudnn"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or extra == 'group-19-monai-label-service-model-o-cuda' or (extra != 'extra-10-vessel-gpu-dawn' and extra != 'extra-16-vessel-inference-arg' and extra != 'extra-16-vessel-inference-model-o' and extra != 'group-10-vessel-gpu-test' and extra != 'group-19-monai-label-service-arg' and extra != 'group-19-monai-label-service-arg-webgpu' and extra != 'group-19-monai-label-service-dev' and extra != 'group-19-monai-label-service-model-o')" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "tensorrt-cu13", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "tensorrt-cu13-bindings", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "tensorrt-cu13-libs", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
     { name = "vessel-inference", extra = ["arg-support", "cuda", "model-o-support"], marker = "extra == 'group-19-monai-label-service-arg-cuda' or extra == 'group-19-monai-label-service-model-o-cuda' or (extra != 'extra-10-vessel-gpu-dawn' and extra != 'extra-16-vessel-inference-arg' and extra != 'extra-16-vessel-inference-model-o' and extra != 'group-10-vessel-gpu-test' and extra != 'group-19-monai-label-service-arg' and extra != 'group-19-monai-label-service-arg-webgpu' and extra != 'group-19-monai-label-service-dev' and extra != 'group-19-monai-label-service-model-o')" },
 ]
 worker-common = [
@@ -1704,6 +1710,9 @@ arg-cuda = [
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = "==1.30.0" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
+    { name = "tensorrt-cu13", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = "==10.16.1.11" },
+    { name = "tensorrt-cu13-bindings", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = "==10.16.1.11", index = "https://pypi.nvidia.com/" },
+    { name = "tensorrt-cu13-libs", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = "==10.16.1.11", index = "https://pypi.nvidia.com/" },
     { name = "vessel-inference", extras = ["arg-support"], editable = "packages/vessel-inference" },
 ]
 arg-webgpu = [
@@ -1742,6 +1751,9 @@ model-o-cuda = [
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = "==1.30.0" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
+    { name = "tensorrt-cu13", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = "==10.16.1.11" },
+    { name = "tensorrt-cu13-bindings", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = "==10.16.1.11", index = "https://pypi.nvidia.com/" },
+    { name = "tensorrt-cu13-libs", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = "==10.16.1.11", index = "https://pypi.nvidia.com/" },
     { name = "vessel-inference", extras = ["arg-support"], editable = "packages/vessel-inference" },
     { name = "vessel-inference", extras = ["model-o-support", "cuda"], editable = "packages/vessel-inference" },
 ]
@@ -3056,6 +3068,36 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/7a/13/e503968fefabd4c6b2650af21e110aa8466fe21432cd7c43a84577a89438/tensorboard_data_server-0.7.2-py3-none-any.whl", hash = "sha256:7e0610d205889588983836ec05dc098e80f97b7e7bbff7e994ebb78f578d0ddb", size = 2356, upload-time = "2023-10-23T21:23:32.16Z" },
     { url = "https://files.pythonhosted.org/packages/b7/85/dabeaf902892922777492e1d253bb7e1264cadce3cea932f7ff599e53fea/tensorboard_data_server-0.7.2-py3-none-macosx_10_9_x86_64.whl", hash = "sha256:9fe5d24221b29625dbc7328b0436ca7fc1c23de4acf4d272f1180856e32f9f60", size = 4823598, upload-time = "2023-10-23T21:23:33.714Z" },
     { url = "https://files.pythonhosted.org/packages/73/c6/825dab04195756cf8ff2e12698f22513b3db2f64925bdd41671bfb33aaa5/tensorboard_data_server-0.7.2-py3-none-manylinux_2_31_x86_64.whl", hash = "sha256:ef687163c24185ae9754ed5650eb5bc4d84ff257aabdc33f0cc6f74d8ba54530", size = 6590363, upload-time = "2023-10-23T21:23:35.583Z" },
+]
+
+[[package]]
+name = "tensorrt-cu13"
+version = "10.16.1.11"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "tensorrt-cu13-bindings", marker = "sys_platform == 'linux'" },
+    { name = "tensorrt-cu13-libs", marker = "sys_platform == 'linux'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7c/9a/dfe6c293faa625457563c293d165f8948532d71b29a490e4f59773edf2aa/tensorrt_cu13-10.16.1.11.tar.gz", hash = "sha256:5d34203a92f38851b150c4eddd32b9b55c01fd40fc4d19bff83e8dfef1d8f69e", size = 17916, upload-time = "2026-04-07T19:37:15.536Z" }
+
+[[package]]
+name = "tensorrt-cu13-bindings"
+version = "10.16.1.11"
+source = { registry = "https://pypi.nvidia.com/" }
+wheels = [
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-10.16.1.11-cp312-none-manylinux_2_28_x86_64.whl", hash = "sha256:2fb87ac24a5e5f42e43f283c16d1b661dc72ef18568fd847ce2080b7db9ca232" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-10.16.1.11-cp312-none-manylinux_2_35_aarch64.whl", hash = "sha256:80d0cea41cb695e73a442ab5a0c1fb023730c488caa93ee3ca9c49d57314821d" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-10.16.1.11-cp312-none-win_amd64.whl", hash = "sha256:70ca2d73301ff427104d7986c26d5fa56f6a91578242d20e82b37c139be14ec0" },
+]
+
+[[package]]
+name = "tensorrt-cu13-libs"
+version = "10.16.1.11"
+source = { registry = "https://pypi.nvidia.com/" }
+wheels = [
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-10.16.1.11-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:91142c8ab3c58bed213cf1a563a6eb4e4f0ac529d05b5f909073acece0e3b712" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-10.16.1.11-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:26f58281c79591b68c3ba1cf061ea11fac747feba0622954dbc892c2998d0153" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-10.16.1.11-py3-none-win_amd64.whl", hash = "sha256:96262c3e8c64a45abd29aa3482d99480fac6845bd420b6de125699bb1ae365ff" },
 ]
 
 [[package]]

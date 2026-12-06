@@ -1,6 +1,6 @@
 """Direct and isolated execution for CT-to-labelmap tasks."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,8 +61,8 @@ class ImageWorkflow[P: ImagePolicy]:
 
 
 def run_worker[P: ImagePolicy](
-    policy: type[P], predict: Predict[P], description: str | None
+    policy: type[P], predict: Predict[P], description: str | None, *, optional: Collection[str] = ()
 ) -> None:
-    args = worker_parser(policy, description).parse_args()
+    args = worker_parser(policy, description, optional=optional).parse_args()
     metadata = predict(args.input, args.model, args.output, worker_policy(policy, args))
     write_worker_metadata(args.metadata, metadata, echo=True)

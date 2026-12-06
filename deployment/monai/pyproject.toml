@@ -52,8 +52,15 @@ include = ["/monai_service", "/label_app", "/label_inference", "/model_artifacts
 # Linux and choose the inference backend through a separate dependency group.
 [tool.uv.sources]
 vessel-inference = { workspace = true }
+tensorrt-cu13-libs = { index = "nvidia" }
+tensorrt-cu13-bindings = { index = "nvidia" }
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "nvidia"
+url = "https://pypi.nvidia.com"
+explicit = true
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
@@ -78,6 +85,9 @@ arg = [
 arg-cuda = [
     {include-group = "worker-common"},
     "vessel-inference[arg-support]",
+    "tensorrt-cu13==10.16.1.11; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "tensorrt-cu13-libs==10.16.1.11; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "tensorrt-cu13-bindings==10.16.1.11; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "cupy-cuda13x==13.6.0; sys_platform == 'linux'",
     "onnxruntime-gpu[cuda,cudnn]==1.30.0",
     # The newer Linux cuBLAS release does not publish Windows wheels.

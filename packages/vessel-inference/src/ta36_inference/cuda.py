@@ -52,8 +52,33 @@ def _restore_points(logits, counts, coordinates):
     return softmax(restored.astype(cp.float32), axis=0).astype(cp.float16)
 
 
+def bind_ort(session, image, output):
+    binding = session.io_binding()
+    binding.bind_input("image", "cuda", 0, np.float32, image.shape, image.data.ptr)
+    binding.bind_output("logits", "cuda", 0, np.float32, output.shape, output.data.ptr)
+
+    def run():
+        # ORT and CuPy own separate streams. Finish filling the input and
+        # reading the preceding output before submitting the next tile.
+        cp.cuda.get_current_stream().synchronize()
+        session.run_with_iobinding(binding)
+        binding.synchronize_outputs()
+
+    return run
+
+
 def probability_slabs(
-    data, plan, session, shape, nearest_axis, classes, *, selected=None, points=None
+    data,
+    plan,
+    session,
+    shape,
+    nearest_axis,
+    classes,
+    *,
+    selected=None,
+    points=None,
+    fraction=0.5,
+    bind=bind_ort,
 ):
     selection = None if selected is None else iter(selected)
     spatial = data.shape[1:]
@@ -61,7 +86,7 @@ def probability_slabs(
     offsets = [pad // 2 for pad in padding]
     if any(padding):
         data = np.pad(data, [(0, 0), *((pad // 2, pad - pad // 2) for pad in padding)])
-    starts = [steps(size, patch) for size, patch in zip(data.shape[1:], plan.patch)]
+    starts = [steps(size, patch, fraction) for size, patch in zip(data.shape[1:], plan.patch)]
     axes = [(np.arange(n) + 0.5) * old / n - 0.5 for old, n in zip(spatial, shape)]
     if nearest_axis is not None:
         axes[nearest_axis] = np.floor(axes[nearest_axis] + 0.5)
@@ -77,9 +102,7 @@ def probability_slabs(
     weight = cp.asarray(gaussian(plan.patch))
     image = cp.empty((1, 1, *plan.patch), cp.float32)
     output = cp.empty((1, classes, *plan.patch), cp.float32)
-    binding = session.io_binding()
-    binding.bind_input("image", "cuda", 0, np.float32, image.shape, image.data.ptr)
-    binding.bind_output("logits", "cuda", 0, np.float32, output.shape, output.data.ptr)
+    run_tile = bind(session, image, output)
     next_native = 0
     slab_depth = max(1, (128 << 20) // (4 * classes * shape[1] * shape[2]))
     for z, next_z in zip(starts[0], [*starts[0][1:], data.shape[1]]):
@@ -88,11 +111,7 @@ def probability_slabs(
             if selection is not None and not next(selection):
                 continue
             image[0, 0] = source[:, y : y + height, x : x + width]
-            # ORT and CuPy own separate streams. Finish filling the input and
-            # reading the preceding output before submitting the next tile.
-            cp.cuda.get_current_stream().synchronize()
-            session.run_with_iobinding(binding)
-            binding.synchronize_outputs()
+            run_tile()
             region = (slice(1, None), slice(y, y + height), slice(x, x + width))
             output[0] *= weight
             target = logits[(slice(None), *region)]
@@ -146,14 +165,34 @@ def probability_slabs(
 
 
 def accumulate_member(
-    data, plan, session, shape, axis, summed, mask, *, first, last, selected=None, points=None
+    data,
+    plan,
+    session,
+    shape,
+    axis,
+    summed,
+    mask,
+    *,
+    first,
+    last,
+    selected=None,
+    points=None,
+    bind=bind_ort,
 ):
     """Return the committed depth so a memory-limited GPU can continue on the CPU."""
     completed = 0
     try:
         with cp.cuda.using_allocator(cp.cuda.MemoryPool().malloc):
             for slab, probabilities in probability_slabs(
-                data, plan, session, shape, axis, summed.shape[1], selected=selected, points=points
+                data,
+                plan,
+                session,
+                shape,
+                axis,
+                summed.shape[1],
+                selected=selected,
+                points=points,
+                bind=bind,
             ):
                 scores = probabilities.swapaxes(0, 1)
                 if not first:

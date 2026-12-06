@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from ta36_inference import LABELS
@@ -12,18 +13,20 @@ from monai_service.models.image import ImagePolicy, ImageWorkflow, run_worker
 from monai_service.schemas.base import NoParameters
 
 
-class Ta36Settings(BaseSettings, ImagePolicy):
+class Ta36Policy(ImagePolicy):
+    mode: Literal["auto", "full-grid"] = "auto"
+
+
+class Ta36Settings(BaseSettings, Ta36Policy):
     """Server-selected policy read from the TA36 environment prefix."""
 
     model_config = SettingsConfigDict(env_prefix="MONAI_SERVICE_TA36_", frozen=True, extra="forbid")
 
 
-def predict_ta36(
-    input_path: Path, model_path: Path, output_path: Path, policy: ImagePolicy
-) -> dict:
+def predict_ta36(input_path: Path, model_path: Path, output_path: Path, policy: Ta36Policy) -> dict:
     from ta36_inference.runtime import predict_file
 
-    return predict_file(input_path, model_path, output_path, policy.device)
+    return predict_file(input_path, model_path, output_path, policy.device, mode=policy.mode)
 
 
 DESCRIPTOR = ModelDescriptor(
@@ -35,8 +38,8 @@ DESCRIPTOR = ModelDescriptor(
 )
 
 
-class Ta36Workflow(ImageWorkflow[ImagePolicy]):
-    def __init__(self, policy: ImagePolicy = ImagePolicy()) -> None:
+class Ta36Workflow(ImageWorkflow[Ta36Policy]):
+    def __init__(self, policy: Ta36Policy = Ta36Policy()) -> None:
         super().__init__(policy, DESCRIPTOR, predict_ta36)
 
 
@@ -53,7 +56,7 @@ TASK = TaskDefinition(
 
 
 def main() -> None:
-    run_worker(ImagePolicy, predict_ta36, __doc__)
+    run_worker(Ta36Policy, predict_ta36, __doc__, optional=("mode",))
 
 
 if __name__ == "__main__":

@@ -111,9 +111,9 @@ def gaussian(patch: tuple[int, ...]) -> Array:
     return weight
 
 
-def steps(size: int, patch: int) -> list[int]:
+def steps(size: int, patch: int, fraction: float = 0.5) -> list[int]:
     """Choose sliding-window starts covering one volume axis."""
-    count = int(np.ceil((size - patch) / (patch * 0.5))) + 1
+    count = int(np.ceil((size - patch) / (patch * fraction))) + 1
     interval = (size - patch) / (count - 1) if count > 1 else 0
     return [int(np.round(interval * index)) for index in range(count)]
 
