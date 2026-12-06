@@ -38,8 +38,7 @@ from monai_service.contracts import (
     ResolvedArtifact,
 )
 from monai_service.worker_io import (
-    policy_arguments,
-    prepare_worker_files,
+    prepare_model_worker,
     read_worker_result,
     worker_parser,
     worker_policy,
@@ -136,16 +135,15 @@ class RayPatchWorkflow[S: RayPatchSettings]:
     ) -> Invocation:
         """Stage the polylines and bind the CT, model artifact and native assets."""
         _require_polylines_inside(request, self.descriptor.title)
-        files = prepare_worker_files(request.image, workspace)
+        files = prepare_model_worker(
+            request.image, artifact.path, workspace, self.settings, files=_FILE_FIELDS
+        )
         parameters_path = workspace / "parameters.json"
         parameters_path.write_text(request.parameters.model_dump_json())
         assets = self.settings.assets
         return Invocation(
             arguments=(
                 *files.arguments,
-                "--model",
-                FileArgument("model"),
-                *policy_arguments(self.settings, files=_FILE_FIELDS),
                 *(("--assets", FileArgument("assets")) if assets else ()),
                 "--parameters",
                 FileArgument("parameters"),
@@ -153,7 +151,6 @@ class RayPatchWorkflow[S: RayPatchSettings]:
             ),
             bindings=(
                 *files.bindings,
-                FileBinding("model", artifact.path),
                 *((FileBinding("assets", assets),) if assets else ()),
                 FileBinding("parameters", parameters_path),
             ),
@@ -196,7 +193,6 @@ def run_worker[S: RayPatchSettings](
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     parser = worker_parser(settings_type, description, files=_FILE_FIELDS)
-    parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--parameters", required=True, type=Path)
     parser.add_argument("--progress", action="store_true")

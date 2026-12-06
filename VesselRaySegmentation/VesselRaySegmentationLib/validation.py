@@ -56,8 +56,12 @@ def _missing_model(models: list[ModelDescriptor], kind: str) -> str:
     return "" if models else f"Initialize to choose a {kind} model."
 
 
-def missing_presegmentation(models: list[ModelDescriptor], volume: Any) -> str:
-    return _missing_model(models, "presegmentation") or missing_volume(volume)
+def missing_presegmentation(models: list[ModelDescriptor], volume: Any, output: Any = None) -> str:
+    return (
+        _missing_model(models, "presegmentation")
+        or missing_volume(volume)
+        or missing_hardening(output)
+    )
 
 
 def missing_centerline_extraction(segmentation: Any) -> str:

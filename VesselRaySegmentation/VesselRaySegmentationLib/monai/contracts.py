@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
+DEFAULT_TIMEOUT_SECONDS = 7200
 CLEANUP_TIMEOUT_SECONDS = 5.0
 PROGRESS_CONNECT_TIMEOUT_SECONDS = 30.0
 
@@ -31,7 +32,7 @@ class MonaiClientError(RuntimeError):
 @dataclass(frozen=True)
 class ConnectionSettings:
     endpoint: str = "http://127.0.0.1:8000"
-    timeout_seconds: float = 900.0
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     bearer_token: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:

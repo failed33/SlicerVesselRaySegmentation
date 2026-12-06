@@ -44,6 +44,22 @@ def prepare_worker_files(image: Path, workspace: Path) -> Invocation:
     )
 
 
+def prepare_model_worker(
+    image: Path, model: Path, workspace: Path, policy: BaseModel, *, files: Collection[str] = ()
+) -> Invocation:
+    """Bind the image, output directory and model bundle for an image worker."""
+    invocation = prepare_worker_files(image, workspace)
+    return Invocation(
+        arguments=(
+            *invocation.arguments,
+            "--model",
+            FileArgument("model"),
+            *policy_arguments(policy, files=files),
+        ),
+        bindings=(*invocation.bindings, FileBinding("model", model)),
+    )
+
+
 def policy_arguments(policy: BaseModel, *, files: Collection[str] = ()) -> tuple[str, ...]:
     """Pass each policy field as an option; ``files`` fields travel as file bindings."""
     values = policy.model_dump(mode="json").items()
@@ -57,7 +73,7 @@ def worker_parser(
 ) -> argparse.ArgumentParser:
     """Require the file options and every policy field the service passes."""
     parser = argparse.ArgumentParser(description=description)
-    for name in ("input", "output", "metadata"):
+    for name in ("input", "output", "metadata", "model"):
         parser.add_argument(_option(name), required=True, type=Path)
     for name in _fields(policy):
         if name not in files:

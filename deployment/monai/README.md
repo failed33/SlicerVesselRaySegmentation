@@ -1,6 +1,6 @@
 # MONAI Label service
 
-This service exposes ARG, ModelO and ModelP through native MONAI Label discovery
+This service exposes ARG, TA36, ModelO and ModelP through native MONAI Label discovery
 and inference routes. All tasks use `vessel-inference`. Direct execution is the
 default; optional process, Docker and Kubernetes executors call the same workers.
 Training, model publication and private deployment configuration remain outside
@@ -201,3 +201,24 @@ cleanup, session lifetime and executor behavior. Client and real Slicer/SlicerWe
 acceptance tests live in this repository.
 Synthetic inference proves packaging and integration. It does not establish
 trained-model quality or accelerator parity.
+
+## TA36 named presegmentation
+
+Install the exported fold-4 bundle as `ROOT/models/ta36`. It contains
+`resenc.onnx`, `plain.onnx`, `primus.onnx`, the shared `plans.json`, the original
+class map in `labels.json` and the checkpoint hashes in `checkpoints.json`.
+The local service discovers the installed bundle at startup. Slicer offers
+**TA36 named vessels** first and **ARG stage 1** as a separate option.
+
+TA36 uses the same ONNX Runtime installation as ARG. Its default device is
+`auto`. Set `MONAI_SERVICE_TA36_DEVICE=cpu` or `gpu` to require a device.
+For a separate container worker, build the `ta36` target with the same
+`ARG_BACKEND` build argument as the ARG image. A custom service deployment
+enables `MONAI_SERVICE_ENABLE_TA36` and configures its model source and
+executor under `MONAI_SERVICE_TA36_`.
+
+Inference runs the three models sequentially, resamples each member's logits
+to the CTA grid and sums its class probabilities in FP16. It removes components
+of ten voxels or fewer per class with 26-connectivity. The worker needs temporary
+disk space for 74 bytes per cropped input voxel. The DGX-style launcher allows two hours per TA36 request.
+Existing Slicer scenes retain their saved timeout in the setup panel.

@@ -20,7 +20,7 @@ from VesselRaySegmentationLib.messages import added
 from VesselRaySegmentationLib.monai.contracts import ConnectionSettings, ModelDescriptor
 from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
 from VesselRaySegmentationLib.parameters import VesselRaySegmentationParameterNode
-from VesselRaySegmentationLib.ui.background import host_tasks
+from VesselRaySegmentationLib.ui.host import host_tasks
 from VesselRaySegmentationLib.vessels import centerlines
 from VesselRaySegmentationLib.vessels.islands import ISLANDS_EFFECT, find_islands
 from VesselRaySegmentationLib.vessels.markups import collect_polylines
@@ -63,9 +63,15 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
         uiWidget = slicer.util.loadUI(self.resourcePath("UI/VesselRaySegmentation.ui"))
         self.layout.addWidget(uiWidget)
         self.ui = slicer.util.childWidgetVariables(uiWidget)
-        uiWidget.setMRMLScene(slicer.mrmlScene)
+        # Each collapsible section owns its form. Share the native label width across them.
+        if sys.platform != "emscripten":  # SlicerWeb aligns form rows in its responsive layout.
+            labels = [label for name, label in vars(self.ui).items() if name.endswith("Label")]
+            width = max(label.sizeHint.width() for label in labels)
+            for label in labels:
+                label.setMinimumWidth(width)
         self.logic = VesselRaySegmentationLogic(slicer.mrmlScene)
         self.workflow = WorkflowPanel(self.ui, self.logic, host_tasks())
+        uiWidget.setMRMLScene(slicer.mrmlScene)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
         self.initializeParameterNode()
@@ -277,11 +283,14 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(segments.GetNumberOfSegments(), 2)
         self.assertEqual(added(segmentation, target), "Added to R-M1.")
         # Without a segment, the labels become new segments of the selected segmentation.
-        request = replace(result.request, labels=((3, "vessel"),))
+        labelled[1:3, 0, 0] = 36
+        request = replace(result.request, labels=((3, "L-P1P2"), (36, "L-ICA-C1-C5")))
         logic.import_result(InferenceResult(labelled, request, {}), segmentation)
-        self.assertEqual(segments.GetNumberOfSegments(), 3)
-        self.assertEqual(segments.GetNthSegment(2).GetName(), "vessel")
-        np.testing.assert_array_equal(mask(segments.GetNthSegmentID(2)), labelled > 0)
+        self.assertEqual(segments.GetNumberOfSegments(), 4)
+        self.assertEqual(segments.GetNthSegment(2).GetName(), "L-P1P2")
+        self.assertEqual(segments.GetNthSegment(3).GetName(), "L-ICA-C1-C5")
+        np.testing.assert_array_equal(mask(segments.GetNthSegmentID(2)), labelled == 3)
+        np.testing.assert_array_equal(mask(segments.GetNthSegmentID(3)), labelled == 36)
         np.testing.assert_array_equal(mask(presegmented), result.mask)
         self.assertEqual(added(segmentation, ""), f"Added to {segmentation.GetName()}.")
         transform = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLLinearTransformNode")
@@ -312,16 +321,23 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
 
     def test_model_profiles(self) -> None:
         models = {
-            name: ModelDescriptor(name, name, "", (), profile)
+            name: ModelDescriptor(
+                name,
+                name,
+                "",
+                ((1, "R-M1"), (2, "L-M1")) if name == "ta36" else ((1, "vessel"),),
+                profile,
+            )
             for name, profile in [
                 ("arg", "image"),
+                ("ta36", "image"),
                 ("model_o", "polylines"),
                 ("model_p", "polylines"),
                 ("unknown", "other"),
             ]
         }
-        arg, refinement = VesselRaySegmentationLogic.select_models(models)
-        self.assertEqual([model.name for model in arg], ["arg"])
+        presegmentation, refinement = VesselRaySegmentationLogic.select_models(models)
+        self.assertEqual([model.name for model in presegmentation], ["ta36", "arg"])
         self.assertEqual([model.name for model in refinement], ["model_p", "model_o"])
         del models["model_p"]
         _, refinement = VesselRaySegmentationLogic.select_models(models)
@@ -355,7 +371,26 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertTrue(presegmentation.feedback.status.isHidden())
         self.assertTrue(presegmentation.feedback.discard_button.isHidden())
         widget.initializeParameterNode()
-        prediction, _result = self._prediction()
+        prediction, result = self._prediction()
+        # The form defines which nodes are selectable even before the workflow binds.
+        form = slicer.util.loadUI(widget.resourcePath("UI/VesselRaySegmentation.ui"))
+        try:
+            form.setMRMLScene(slicer.mrmlScene)
+            ui = slicer.util.childWidgetVariables(form)
+            for selector in (
+                ui.presegmentedSegmentationSelector,
+                ui.vesselSegmentationSelector,
+                ui.refinedSegmentationSelector,
+            ):
+                with self.subTest(selector=selector.objectName):
+                    self.assertTrue(selector.noneEnabled)
+                    self.assertEqual(
+                        [selector.nodeFromIndex(i) for i in range(selector.nodeCount())],
+                        [prediction],
+                    )
+        finally:
+            form.setMRMLScene(None)
+            form.deleteLater()
         segment_id = prediction.GetSegmentation().GetNthSegmentID(0)
         # A segmentation is traced as a whole unless one of its segments is chosen.
         panel.vessel_segment.setCurrentNode(prediction)
@@ -384,6 +419,25 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         widget.setParameterNode(parameters)
         self.assertEqual(panel.refined_segment.currentNode().GetID(), prediction.GetID())
         self.assertEqual(panel.refined_segment.currentSegmentID(), segment_id)
+        destination = panel.presegmented_segment
+        self.assertEqual(destination.segment_combo.currentText, "Create segments from labels")
+        destination.setCurrentNode(prediction)
+        destination.setCurrentSegmentID(segment_id)
+        self.assertEqual(parameters.presegmentedSegmentation.GetID(), prediction.GetID())
+        self.assertEqual(parameters.presegmentedSegmentID, segment_id)
+        self.assertEqual(
+            panel._place_result(prediction, segment_id, result), added(prediction, segment_id)
+        )
+        self.assertEqual(panel.vessel_segment.currentSegmentID(), segment_id)
+        self.assertEqual(prediction.GetSegmentation().GetNumberOfSegments(), 1)
+        if sys.platform != "emscripten":
+            labels = [
+                widget.ui.presegmentationModelLabel,
+                widget.ui.vesselSegmentationLabel,
+                widget.ui.accessTokenLabel,
+            ]
+            self.assertEqual(len({label.minimumWidth for label in labels}), 1)
+            self.assertGreater(labels[0].minimumWidth, 0)
         panel.timeout.value = 120
         self.assertEqual(parameters.timeoutSeconds, 120)
         if not panel.logic.centerlines_available():

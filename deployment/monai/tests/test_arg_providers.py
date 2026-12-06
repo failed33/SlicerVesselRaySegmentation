@@ -9,7 +9,7 @@ from typing import cast
 
 import onnxruntime as ort
 import pytest
-from arg_inference import providers
+from nnunet_onnx import providers
 
 
 @pytest.fixture(autouse=True)
@@ -324,7 +324,7 @@ def test_native_cpu_session_records_graph_assignment_and_runs() -> None:
 
 
 def test_invalid_device_is_rejected() -> None:
-    with pytest.raises(ValueError, match="Unknown ARG device"):
+    with pytest.raises(ValueError, match="Unknown inference device"):
         providers.create_session(b"not a model", device="cuda")  # type: ignore[arg-type]
 
 

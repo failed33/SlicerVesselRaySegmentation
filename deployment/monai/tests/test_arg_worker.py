@@ -20,6 +20,8 @@ from onnx import TensorProto, helper, numpy_helper
 
 from monai_service.models.arg import ArgPolicy, predict_arg
 
+from .fixture_factory import write_arg_dataset, write_plans
+
 
 def _write_graph(model_path: Path, *, foreground: bool = True, **metadata: object) -> None:
     logits = np.zeros((1, 2, 8, 8, 8), dtype=np.float16)
@@ -53,29 +55,8 @@ def _write_graph(model_path: Path, *, foreground: bool = True, **metadata: objec
 def tiny_model(tmp_path: Path) -> Path:
     model_path = tmp_path / "model"
     model_path.mkdir()
-    kwargs = {"is_seg": False, "order": 1, "order_z": 0, "force_separate_z": None}
-    plans = {
-        "image_reader_writer": "SimpleITKIO",
-        "transpose_forward": [0, 1, 2],
-        "transpose_backward": [0, 1, 2],
-        "configurations": {
-            "3d_fullres": {
-                "preprocessor_name": "DefaultPreprocessor",
-                "patch_size": [8, 8, 8],
-                "spacing": [1, 1, 1],
-                "normalization_schemes": ["ZScoreNormalization"],
-                "use_mask_for_norm": [False],
-                "resampling_fn_data": "resample_data_or_seg_to_shape",
-                "resampling_fn_probabilities": "resample_data_or_seg_to_shape",
-                "resampling_fn_data_kwargs": kwargs,
-                "resampling_fn_probabilities_kwargs": kwargs,
-            }
-        },
-    }
-    (model_path / "plans.json").write_text(json.dumps(plans))
-    (model_path / "dataset.json").write_text(
-        json.dumps({"channel_names": {"0": "CT"}, "labels": {"background": 0, "vessel": 1}})
-    )
+    write_plans(model_path)
+    write_arg_dataset(model_path)
     _write_graph(model_path)
     return model_path
 

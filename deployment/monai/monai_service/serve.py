@@ -27,39 +27,39 @@ def logging_config() -> dict:
 
 
 def service_environment(root: Path, *, model_p: Path | None = None) -> dict[str, str]:
-    """Serve ARG and the installed refinement models from ``root/models``."""
-    model_o = root / "models/model_o"
-    default_bundle = root / "models/model_p"
-    if model_p is None and (default_bundle / MANIFEST).is_file():
-        model_p = default_bundle
-    enable_model_o = model_p is None or model_o.is_dir()
+    """Run each installed task in a process with its own bundle and timeout."""
+    models = root / "models"
+    default_p = models / "model_p"
+    if model_p is None and (default_p / MANIFEST).is_file():
+        model_p = default_p
+    workers = {"arg": models / "arg"}
+    if (models / "ta36/checkpoints.json").is_file():
+        workers["ta36"] = models / "ta36"
+    if model_p is None or (models / "model_o").is_dir():
+        workers["model_o"] = models / "model_o"
+    if model_p is not None:
+        workers["model_p"] = model_p
     environment = {
-        "MONAI_SERVICE_ENABLE_ARG": "true",
-        "MONAI_SERVICE_ENABLE_MODEL_O": "true" if enable_model_o else "false",
-        "MONAI_SERVICE_ARG_MODEL_DIR": str(root / "models/arg"),
-        "MONAI_SERVICE_MODEL_O_MODEL_DIR": str(model_o),
-        "MONAI_SERVICE_ARG_DEVICE": "gpu",
-        "MONAI_SERVICE_MODEL_O_BACKEND": "cuda",
         "MONAI_SERVICE_WORK_DIR": str(root / "runtime"),
+        "MONAI_SERVICE_ARG_DEVICE": "gpu",
+        "MONAI_SERVICE_ENABLE_MODEL_O": "false",
         "ORT_DISABLE_TELEMETRY": "1",
         "MONAI_LABEL_AUTH_ENABLE": "false",
         "MONAI_LABEL_DATASTORE_AUTO_RELOAD": "false",
         "MONAI_LABEL_SESSION_EXPIRY": "3600",
     }
-    workers = [("ARG", "arg")]
-    if enable_model_o:
-        workers.append(("MODEL_O", "model_o"))
-    if model_p is not None:
-        environment["MONAI_SERVICE_ENABLE_MODEL_P"] = "true"
-        environment["MONAI_SERVICE_MODEL_P_MODEL_DIR"] = str(model_p)
-        environment["MONAI_SERVICE_MODEL_P_BACKEND"] = "cuda"
-        workers.append(("MODEL_P", "model_p"))
-    for task, module in workers:
-        environment[f"MONAI_SERVICE_{task}_WORKER__MODE"] = "process"
-        environment[f"MONAI_SERVICE_{task}_WORKER__COMMAND"] = json.dumps(
-            [sys.executable, "-m", f"monai_service.models.{module}"]
+    for task, bundle in workers.items():
+        key = task.upper()
+        prefix = f"MONAI_SERVICE_{key}"
+        environment[f"MONAI_SERVICE_ENABLE_{key}"] = "true"
+        environment[f"{prefix}_MODEL_DIR"] = str(bundle)
+        if task in {"model_o", "model_p"}:
+            environment[f"{prefix}_BACKEND"] = "cuda"
+        environment[f"{prefix}_WORKER__MODE"] = "process"
+        environment[f"{prefix}_WORKER__COMMAND"] = json.dumps(
+            [sys.executable, "-m", f"monai_service.models.{task}"]
         )
-        environment[f"MONAI_SERVICE_{task}_WORKER__TIMEOUT_SECONDS"] = "1200"
+        environment[f"{prefix}_WORKER__TIMEOUT_SECONDS"] = "7200" if task == "ta36" else "1200"
     return environment
 
 
