@@ -125,6 +125,14 @@
         <property name="toolTip">
          <string>Segmentation that receives the predicted vessels.</string>
         </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLSegmentationNode</string>
+         </stringlist>
+        </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
+        </property>
         <property name="noneDisplay">
          <string>Create new segmentation</string>
         </property>
@@ -174,6 +182,14 @@
        <widget class="qMRMLNodeComboBox" name="vesselSegmentationSelector">
         <property name="toolTip">
          <string>Vessel segmentation to trace.</string>
+        </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLSegmentationNode</string>
+         </stringlist>
+        </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -267,6 +283,14 @@
        <widget class="qMRMLNodeComboBox" name="refinedSegmentationSelector">
         <property name="toolTip">
          <string>Segmentation that receives the refined vessels.</string>
+        </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLSegmentationNode</string>
+         </stringlist>
+        </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
         </property>
         <property name="noneDisplay">
          <string>Create new segmentation</string>

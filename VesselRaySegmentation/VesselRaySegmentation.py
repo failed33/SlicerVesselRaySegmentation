@@ -372,6 +372,25 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertTrue(presegmentation.feedback.discard_button.isHidden())
         widget.initializeParameterNode()
         prediction, result = self._prediction()
+        # The form defines which nodes are selectable even before the workflow binds.
+        form = slicer.util.loadUI(widget.resourcePath("UI/VesselRaySegmentation.ui"))
+        try:
+            form.setMRMLScene(slicer.mrmlScene)
+            ui = slicer.util.childWidgetVariables(form)
+            for selector in (
+                ui.presegmentedSegmentationSelector,
+                ui.vesselSegmentationSelector,
+                ui.refinedSegmentationSelector,
+            ):
+                with self.subTest(selector=selector.objectName):
+                    self.assertTrue(selector.noneEnabled)
+                    self.assertEqual(
+                        [selector.nodeFromIndex(i) for i in range(selector.nodeCount())],
+                        [prediction],
+                    )
+        finally:
+            form.setMRMLScene(None)
+            form.deleteLater()
         segment_id = prediction.GetSegmentation().GetNthSegmentID(0)
         # A segmentation is traced as a whole unless one of its segments is chosen.
         panel.vessel_segment.setCurrentNode(prediction)

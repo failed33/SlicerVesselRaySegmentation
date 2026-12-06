@@ -21,8 +21,6 @@ class SegmentSelector:
     ) -> None:
         import slicer
 
-        segmentation_selector.nodeTypes = ["vtkMRMLSegmentationNode"]
-        segmentation_selector.noneEnabled = True
         segmentation_selector.addEnabled = False
         segmentation_selector.removeEnabled = True
         segmentation_selector.editEnabled = True
