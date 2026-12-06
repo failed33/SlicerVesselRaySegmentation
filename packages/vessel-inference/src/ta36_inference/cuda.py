@@ -4,9 +4,19 @@ import itertools
 
 import cupy as cp
 import numpy as np
-from cupyx.scipy.ndimage import map_coordinates
+from cupyx.scipy.ndimage import map_coordinates, zoom
 from cupyx.scipy.special import softmax
-from nnunet_onnx.sliding_window import gaussian, steps
+from nnunet_onnx.sliding_window import gaussian, resample, separate_axis, steps
+
+
+def resample_image(data, shape, current, target, order):
+    """Match skimage's voxel-centred cubic interpolation and input-range clipping."""
+    if shape == data.shape[1:] or separate_axis(current, target) is not None:
+        return resample(data, shape, current, target, order)
+    source = cp.asarray(data[0], dtype=cp.float64)
+    factors = np.asarray(shape) / source.shape
+    image = zoom(source, factors, order=order, mode="nearest", grid_mode=True)
+    return cp.clip(image, source.min(), source.max()).astype(cp.float32).get()[None]
 
 
 def probability_slabs(data, plan, session, shape, nearest_axis, classes):
@@ -62,7 +72,9 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
                     for channel in normalized
                 ]
             )
-            yield slab, softmax(restored, axis=0).astype(cp.float16).get()
+            if not bool(cp.all(cp.isfinite(restored))):
+                raise ValueError("Non-finite sliding-window logits")
+            yield slab, softmax(restored, axis=0).astype(cp.float16)
         next_native = stop
         if next_z < data.shape[1]:
             delta = next_z - z
@@ -71,3 +83,14 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
             counts[:keep] = counts[delta:].copy()
             logits[:, keep:] = 0
             counts[keep:] = 0
+
+
+def accumulate(summed, slab, probabilities, *, first, last, mask):
+    """Transfer each native score slab only when another model needs it."""
+    scores = probabilities.swapaxes(0, 1)
+    if not first:
+        scores += cp.asarray(summed[slab])
+    if last:
+        mask[slab] = scores.argmax(axis=1).astype(cp.uint8).get()
+    else:
+        summed[slab] = scores.get()

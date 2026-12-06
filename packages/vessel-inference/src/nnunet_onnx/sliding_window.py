@@ -81,7 +81,7 @@ def resample(
 
 
 def preprocess(
-    data: Array, spacing: tuple[float, ...], plan: Plan, *, image_order: int = 1
+    data: Array, spacing: tuple[float, ...], plan: Plan, *, image_order: int = 1, resampler=resample
 ) -> Prepared:
     """Prepare a CT for the exported plan and retain native restoration metadata."""
     data = data.astype(np.float32).transpose((0, *(index + 1 for index in plan.transpose)))
@@ -102,7 +102,7 @@ def preprocess(
         round(old / new * size) for old, new, size in zip(spacing, plan.spacing, cropped_shape)
     )
     return Prepared(
-        resample(cropped, new_shape, spacing, plan.spacing, image_order),
+        resampler(cropped, new_shape, spacing, plan.spacing, image_order),
         bbox,
         before,
         cropped_shape,

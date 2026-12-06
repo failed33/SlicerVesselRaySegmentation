@@ -12,7 +12,7 @@ import onnxruntime as ort
 import SimpleITK as sitk
 from nnunet_onnx.plans import load_plan
 from nnunet_onnx.providers import Device, create_session, provider_node_counts
-from nnunet_onnx.sliding_window import preprocess, separate_axis, sliding_logits
+from nnunet_onnx.sliding_window import preprocess, resample, separate_axis, sliding_logits
 from scipy.ndimage import map_coordinates
 from scipy.special import softmax
 from skimage.measure import label
@@ -47,6 +47,18 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
     if json.loads((bundle / "labels.json").read_text()) != LABELS:
         raise ValueError("TA36 bundle label order differs from the published classes")
     plan = load_plan(bundle / "plans.json", image_order=3, model="TA36")
+
+    def open_member(name):
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        return create_session(bundle / f"{name}.onnx", device=device, options=options)
+
+    session = open_member(MEMBERS[0])
+    providers = {MEMBERS[0]: provider_node_counts(session)}
+    cuda = None
+    if providers[MEMBERS[0]].get("CUDAExecutionProvider") and find_spec("cupy") is not None:
+        from ta36_inference import cuda
+
     reference = sitk.ReadImage(str(image))
     if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
         raise ValueError("TA36 requires a scalar 3D CTA")
@@ -54,10 +66,15 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
     data = sitk.GetArrayFromImage(oriented)[None]
     if not np.isfinite(data).all():
         raise ValueError("Non-finite CTA intensities")
-    prepared = preprocess(data, oriented.GetSpacing()[::-1], plan, image_order=3)
+    prepared = preprocess(
+        data,
+        oriented.GetSpacing()[::-1],
+        plan,
+        image_order=3,
+        resampler=cuda.resample_image if cuda else resample,
+    )
     del data
     shape = prepared.shape_cropped
-    providers = {}
     mask = np.zeros(prepared.shape_before, dtype=np.uint8)
     cropped = mask[prepared.bbox]
     axis = separate_axis(plan.spacing, prepared.original_spacing)
@@ -70,22 +87,28 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
             shape=(shape[0], len(LABELS), *shape[1:]),
         )
         for name in MEMBERS:
-            options = ort.SessionOptions()
-            options.intra_op_num_threads = 4
-            session = create_session(bundle / f"{name}.onnx", device=device, options=options)
-            providers[name] = provider_node_counts(session)
-            if providers[name].get("CUDAExecutionProvider") and find_spec("cupy") is not None:
-                from ta36_inference.cuda import probability_slabs as cuda_slabs
-
-                slabs = cuda_slabs(prepared.data, plan, session, shape, axis, len(LABELS))
+            if name != MEMBERS[0]:
+                session = open_member(name)
+                providers[name] = provider_node_counts(session)
+            if cuda is not None and providers[name].get("CUDAExecutionProvider"):
+                for slab, probabilities in cuda.probability_slabs(
+                    prepared.data, plan, session, shape, axis, len(LABELS)
+                ):
+                    cuda.accumulate(
+                        summed,
+                        slab,
+                        probabilities,
+                        first=name == MEMBERS[0],
+                        last=name == MEMBERS[-1],
+                        mask=cropped,
+                    )
             else:
                 logits = sliding_logits(prepared.data, plan, session, classes=len(LABELS))
-                slabs = probability_slabs(logits, shape, axis)
+                for slab, probabilities in probability_slabs(logits, shape, axis):
+                    summed[slab] += probabilities.swapaxes(0, 1)
+                    if name == MEMBERS[-1]:
+                        cropped[slab] = summed[slab].argmax(axis=1)
                 del logits
-            for slab, probabilities in slabs:
-                summed[slab] += probabilities.swapaxes(0, 1)
-                if name == MEMBERS[-1]:
-                    cropped[slab] = summed[slab].argmax(axis=1)
             del session
         del summed
 
