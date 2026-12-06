@@ -13,6 +13,7 @@ from cuda_ort import cuda_runtime_available
 class CudaRestorationTest(TestCase):
     def test_sliding_and_resampling(self):
         import onnx
+        import onnxruntime as ort
         from nnunet_onnx.plans import Plan
         from nnunet_onnx.providers import create_session
         from nnunet_onnx.sliding_window import resample, sliding_logits
@@ -39,7 +40,9 @@ class CudaRestorationTest(TestCase):
                 ),
                 path,
             )
-            session = create_session(path, device="gpu")
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 1
+            session = create_session(path, device="gpu", options=options)
             for shape in [(21, 5, 11), (4, 12, 9)]:
                 data = np.random.default_rng(42).standard_normal((1, *shape), dtype=np.float32)
                 reference = sliding_logits(data, plan, session, classes=2)
