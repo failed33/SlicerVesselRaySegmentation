@@ -33,7 +33,8 @@ def _zoom(data, shape, order):
     return cp.clip(image, source.min(), source.max()).astype(cp.float32).get()[None]
 
 
-def probability_slabs(data, plan, session, shape, nearest_axis, classes):
+def probability_slabs(data, plan, session, shape, nearest_axis, classes, *, selected=None):
+    selection = None if selected is None else iter(selected)
     spatial = data.shape[1:]
     padding = [max(0, patch - size) for patch, size in zip(plan.patch, spatial)]
     offsets = [pad // 2 for pad in padding]
@@ -63,6 +64,8 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
     for z, next_z in zip(starts[0], [*starts[0][1:], data.shape[1]]):
         source = cp.asarray(data[0, z : z + depth])
         for y, x in itertools.product(*starts[1:]):
+            if selection is not None and not next(selection):
+                continue
             image[0, 0] = source[:, y : y + height, x : x + width]
             # ORT and CuPy own separate streams. Finish filling the input and
             # reading the preceding output before submitting the next tile.
@@ -81,7 +84,10 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
             local_z = z_axis[slab] - z + 1
             first, last = int(np.floor(local_z[0])), int(np.ceil(local_z[-1])) + 1
             grid = cp.stack(cp.meshgrid(cp.asarray(local_z - first), y_axis, x_axis, indexing="ij"))
-            normalized = logits[:, first:last] / counts[first:last]
+            divisor = counts[first:last]
+            if selection is not None:
+                divisor = cp.where(divisor == 0, cp.float16(1), divisor)
+            normalized = logits[:, first:last] / divisor
             restored = cp.stack(
                 [
                     ndimage.map_coordinates(
@@ -103,13 +109,15 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
             counts[keep:] = 0
 
 
-def accumulate_member(data, plan, session, shape, axis, summed, mask, *, first, last):
+def accumulate_member(
+    data, plan, session, shape, axis, summed, mask, *, first, last, selected=None
+):
     """Return the committed depth so a memory-limited GPU can continue on the CPU."""
     completed = 0
     try:
         with cp.cuda.using_allocator(cp.cuda.MemoryPool().malloc):
             for slab, probabilities in probability_slabs(
-                data, plan, session, shape, axis, summed.shape[1]
+                data, plan, session, shape, axis, summed.shape[1], selected=selected
             ):
                 scores = probabilities.swapaxes(0, 1)
                 if not first:
