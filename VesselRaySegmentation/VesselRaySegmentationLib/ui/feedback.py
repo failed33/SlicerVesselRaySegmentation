@@ -47,9 +47,8 @@ class RequestFeedback:
     def _label(text: str):
         label = qt.QLabel(text)
         label.setTextFormat(qt.Qt.PlainText)
-        # Long status text must not set the panel's minimum width.
         label.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Preferred)
-        label.setWordWrap(True)
+        label.wordWrap = True
         return label
 
     def begin(self, text: str, cancellable: bool = True) -> None:

@@ -22,7 +22,6 @@ from .contracts import (
     InferenceResponse,
     ModelDescriptor,
     MonaiClientError,
-    ServerUnreachableError,
     WireRequest,
     WireResponse,
 )
@@ -98,8 +97,9 @@ class MonaiClient:
                     status, response.headers.get("Content-Type", ""), response.read()
                 )
         except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            # Nothing was sent. The status line says what to check; the cause goes to the log.
             logger.warning("No connection to %s: %s", self.connection.endpoint, error)
-            raise ServerUnreachableError("Could not connect to the server.") from error
+            raise MonaiClientError("Check the URL and make sure the server is running.") from error
         except httpx.TimeoutException as error:
             raise MonaiClientError(
                 "The server request timed out; its outcome is unknown."

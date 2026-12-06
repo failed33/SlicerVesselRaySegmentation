@@ -247,8 +247,9 @@ def test_unreachable_server_reports_connection_failure_and_logs_the_cause(caplog
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         endpoint = f"http://127.0.0.1:{unused.getsockname()[1]}"
-        with pytest.raises(contracts.ServerUnreachableError, match="Could not connect") as failure:
+        with pytest.raises(contracts.MonaiClientError) as failure:
             client.fetch_models(contracts.ConnectionSettings(endpoint, 2))
+    assert str(failure.value) == "Check the URL and make sure the server is running."
     assert failure.value.__cause__ is not None
     assert f"No connection to {endpoint}: {failure.value.__cause__}" in caplog.text
 
