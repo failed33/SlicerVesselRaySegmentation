@@ -127,6 +127,8 @@ def sliding_logits(
     *,
     classes: int = 2,
 ) -> Array:
+    """Blend ONNX session patch logits over a volume using Gaussian overlap weights."""
+
     def predict_patch(patch: Array) -> Array:
         return cast(Array, session.run(["logits"], {"image": patch})[0])
 
