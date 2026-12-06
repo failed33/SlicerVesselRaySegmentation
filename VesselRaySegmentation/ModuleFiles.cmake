@@ -8,8 +8,7 @@ set(MODULE_PYTHON_SCRIPTS
     VesselRaySegmentationLib/ui/background.py
     VesselRaySegmentationLib/ui/feedback.py
     VesselRaySegmentationLib/ui/host.py
-    VesselRaySegmentationLib/ui/models.py
-    VesselRaySegmentationLib/ui/segments.py
+    VesselRaySegmentationLib/ui/selectors.py
     VesselRaySegmentationLib/ui/steps.py
     VesselRaySegmentationLib/ui/token.py
     VesselRaySegmentationLib/logic.py

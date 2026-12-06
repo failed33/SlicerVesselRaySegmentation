@@ -3,27 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 from typing import TypeVar
 
-from ..monai import browser
-from ..tasks import TaskController
-
 Result = TypeVar("Result")
 TICK_SECONDS = 0.1
 # The event loop holds only weak references to its tasks.
 _running: set[asyncio.Task[None]] = set()
-
-
-def host_tasks() -> TaskController:
-    """Desktop requests block worker threads; SlicerWeb's await the browser's Fetch."""
-    if sys.platform == "emscripten":
-        return TaskController(run_on_event_loop, browser.fetch_models, browser.BrowserSession)
-    return TaskController(run_in_background)
 
 
 def run_in_background(

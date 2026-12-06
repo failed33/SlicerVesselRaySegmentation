@@ -181,6 +181,28 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "The HTTP client does not access the live Slicer scene"
+type = "forbidden"
+source_modules = ["VesselRaySegmentationLib.monai.client"]
+forbidden_modules = ["slicer", "vtk"]
+
+[[tool.importlinter.contracts]]
+name = "Host scheduling is independent of the workflow and Slicer scene"
+type = "forbidden"
+source_modules = ["VesselRaySegmentationLib.ui.background"]
+forbidden_modules = [
+    "VesselRaySegmentationLib.monai", "VesselRaySegmentationLib.logic",
+    "VesselRaySegmentationLib.tasks", "VesselRaySegmentationLib.widgets",
+    "slicer", "vtk", "ctk",
+]
+
+[[tool.importlinter.contracts]]
+name = "Native sessions are independent of workflow scheduling"
+type = "forbidden"
+source_modules = ["VesselRaySegmentationLib.monai.sessions"]
+forbidden_modules = ["VesselRaySegmentationLib.logic", "VesselRaySegmentationLib.tasks"]
+
+[[tool.importlinter.contracts]]
 id = "runtime-infrastructure"
 name = "Service infrastructure is independent of model and HTTP implementations"
 type = "forbidden"

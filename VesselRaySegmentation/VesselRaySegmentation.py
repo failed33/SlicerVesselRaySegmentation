@@ -20,7 +20,7 @@ from VesselRaySegmentationLib.messages import added
 from VesselRaySegmentationLib.monai.contracts import ConnectionSettings, ModelDescriptor
 from VesselRaySegmentationLib.monai.images import InferenceRequest, InferenceResult, VolumeSnapshot
 from VesselRaySegmentationLib.parameters import VesselRaySegmentationParameterNode
-from VesselRaySegmentationLib.ui.background import host_tasks
+from VesselRaySegmentationLib.ui.host import host_tasks
 from VesselRaySegmentationLib.vessels import centerlines
 from VesselRaySegmentationLib.vessels.islands import ISLANDS_EFFECT, find_islands
 from VesselRaySegmentationLib.vessels.markups import collect_polylines
