@@ -35,8 +35,7 @@ from .monai.progress import PHASE_LABELS, RequestPhase
 from .tasks import TaskController
 from .ui.feedback import RequestFeedback
 from .ui.host import prepare_host
-from .ui.models import ModelSelector
-from .ui.segments import SegmentSelector
+from .ui.selectors import ModelSelector, SegmentSelector
 from .ui.steps import WorkflowStep
 from .ui.token import mask_token_input
 from .validation import (

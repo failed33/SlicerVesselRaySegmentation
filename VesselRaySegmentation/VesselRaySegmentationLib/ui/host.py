@@ -12,11 +12,21 @@ from ..messages import (
     VMTK_INSTALL_FAILED,
     VMTK_UNAVAILABLE,
 )
+from ..monai import browser
+from ..tasks import TaskController
 from ..vessels.centerlines import vmtk_available
+from .background import run_in_background, run_on_event_loop
 
 PYPROJECT = Path(__file__).parents[2] / "pyproject.toml"  # the library's dependencies
 REQUESTER = "Vessel Ray Segmentation"
 VMTK_EXTENSION = "SlicerVMTK"
+
+
+def host_tasks() -> TaskController:
+    """Desktop requests block worker threads; SlicerWeb's await the browser's Fetch."""
+    if sys.platform == "emscripten":
+        return TaskController(run_on_event_loop, browser.fetch_models, browser.BrowserSession)
+    return TaskController(run_in_background)
 
 
 def prepare_host() -> list[str]:
