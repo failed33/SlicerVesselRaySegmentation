@@ -11,6 +11,7 @@ from nnunet_onnx.sliding_window import Prepared, preprocess
 
 
 def read_ct(path: Path, plan: Plan) -> tuple[sitk.Image, sitk.Image, Prepared]:
+    """Keep the original and LPS grids alongside the preprocessed CT."""
     reference = sitk.ReadImage(str(path))
     if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
         raise ValueError("Input must be a scalar 3D CT")
@@ -24,6 +25,7 @@ def read_ct(path: Path, plan: Plan) -> tuple[sitk.Image, sitk.Image, Prepared]:
 def write_mask(
     labels: NDArray[np.uint8], oriented: sitk.Image, reference: sitk.Image, output: Path
 ) -> None:
+    """Write LPS labels with the exact geometry of the submitted image."""
     mask = sitk.GetImageFromArray(labels)
     mask.CopyInformation(oriented)
     orientation = sitk.DICOMOrientImageFilter_GetOrientationFromDirectionCosines(
