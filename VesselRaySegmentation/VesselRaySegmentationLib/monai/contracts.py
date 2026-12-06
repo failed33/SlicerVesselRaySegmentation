@@ -29,6 +29,10 @@ class MonaiClientError(RuntimeError):
         self.status_code = status_code
 
 
+class ServerUnreachableError(MonaiClientError):
+    """The transport could not connect to the server."""
+
+
 @dataclass(frozen=True)
 class ConnectionSettings:
     endpoint: str = "http://127.0.0.1:8000"

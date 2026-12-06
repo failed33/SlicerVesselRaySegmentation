@@ -22,12 +22,12 @@ from .messages import (
     GENERATING_CENTERLINES,
     IMPORTING_RESULT,
     SCENE_CLOSED,
-    SERVER_NOT_CONNECTED,
     added,
     centerlines_extracted,
     created,
     inference_finished,
     models_found,
+    server_connection_failed,
 )
 from .monai.contracts import ConnectionSettings, InputProfile, ModelDescriptor
 from .monai.images import InferenceResult
@@ -295,10 +295,10 @@ class WorkflowPanel:
             models_found(self.presegmentation_model.models, self.refinement_model.models)
         )
 
-    def _server_failed(self, error) -> None:
+    def _server_failed(self, error: BaseException) -> None:
         """Withdraw the models of an earlier connection: this server offers none."""
         self._offer_models({})
-        self._initialized(f"{SERVER_NOT_CONNECTED}\n{error}")
+        self._initialized(server_connection_failed(error))
 
     def _offer_models(self, models: dict[str, ModelDescriptor]) -> None:
         presegmentation, refinement = self.logic.select_models(models)
