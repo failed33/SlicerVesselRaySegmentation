@@ -240,6 +240,26 @@ Set `MONAI_SERVICE_TA36_MODE=full-grid` to evaluate every original window;
 use `MONAI_SERVICE_TA36_DEVICE=cpu` for the CPU path. CUDA and full-grid runs
 share the model bundle and output geometry. The compact accumulator uses 74
 bytes per voxel in the selected native support; full-grid uses 74 bytes per
-cropped native voxel. For a CUDA container build the `ta36` target with
+cropped native voxel. The TensorRT worker runs one member at a time and keeps the selected FP16 scores
+on the GPU. It writes only the final labels back to the host during ensemble
+reduction. If the score table or a member's working buffers exhaust device memory,
+it releases the table and restarts the selected ensemble with a host-backed score
+file. The result records `score_storage` as `gpu` or `host`. Both paths use the
+same member order, FP16 additions and final argmax.
+
+To use native WebGPU, set `MONAI_SERVICE_TA36_ASSETS` to an extracted, compatible
+Dawn/ORT native asset directory. With a GPU or automatic device preference,
+`auto` uses that hardware adapter when CUDA is unavailable. Set
+`MONAI_SERVICE_TA36_MODE=webgpu` to require the bound WebGPU path explicitly.
+The worker binds the asset directory read-only into isolated jobs. It opens one
+network at a time, binds and reuses GPU buffers for its input and 37-channel
+output, and requires the complete ONNX graph to execute on WebGPU. This mode
+evaluates the full grid. Each tile's FP32 logits return to the host for the
+reference Gaussian blending, native-grid restoration and serial ensemble.
+The metadata reports `inference_runtime=webgpu`. The two backends have different
+memory and latency characteristics. To run the multi-tile parity test on hardware,
+set `DAWN_ORT_NATIVE_ASSETS` and run the TA36 worker tests.
+
+For a CUDA container build the `ta36` target with
 `ARG_BACKEND=cuda`. The DGX-style launcher allows two hours per TA36 request.
 Existing Slicer scenes retain their saved timeout in the setup panel.

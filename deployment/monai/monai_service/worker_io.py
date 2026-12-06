@@ -49,14 +49,20 @@ def prepare_model_worker(
 ) -> Invocation:
     """Bind the image, output directory and model bundle for an image worker."""
     invocation = prepare_worker_files(image, workspace)
+    paths = {name: path for name in files if (path := getattr(policy, name)) is not None}
     return Invocation(
         arguments=(
             *invocation.arguments,
             "--model",
             FileArgument("model"),
             *policy_arguments(policy, files=files),
+            *(arg for name in paths for arg in (_option(name), FileArgument(name))),
         ),
-        bindings=(*invocation.bindings, FileBinding("model", model)),
+        bindings=(
+            *invocation.bindings,
+            FileBinding("model", model),
+            *(FileBinding(name, path) for name, path in paths.items()),
+        ),
     )
 
 

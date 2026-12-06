@@ -78,3 +78,42 @@ class CudaRestorationTest(TestCase):
                 expected = resample(data, target, (1, 1, 1), (1, 1, 1), order=3)
                 actual = cuda.resample_image(data, target, (1, 1, 1), (1, 1, 1), 3)
                 np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+
+    @skipUnless(find_spec("tensorrt"), "TensorRT localized worker required")
+    def test_device_score_exhaustion_restarts_ensemble_on_host(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from cuda_ort import initialize_cuda
+        from ta36_inference import LABELS, MEMBERS
+
+        initialize_cuda()
+        from ta36_inference import cuda, localized
+
+        prepared = SimpleNamespace(
+            data=np.ones((1, 3, 3, 3)), shape_cropped=(3, 3, 3), original_spacing=(1, 1, 1)
+        )
+        plan = SimpleNamespace(spacing=(1, 1, 1), patch=(3, 3, 3))
+        result = np.zeros(prepared.shape_cropped, np.uint8)
+        attempts = []
+
+        def probabilities(data, plan, name, shape, axis, classes, *, points=None, **options):
+            if points is None:
+                scout = cuda.cp.ones((classes, *shape), dtype=cuda.cp.float16)
+                yield slice(None), scout
+                return
+            attempts.append(name)
+            if attempts == list(MEMBERS[:2]):
+                raise cuda.cp.cuda.memory.OutOfMemoryError(1024, 1024)
+            slab = cuda.cp.zeros((len(LABELS), points.size), dtype=cuda.cp.float16)
+            slab[3 if name == MEMBERS[-1] else 2] = 1
+            yield slice(0, points.size), slab
+
+        with TemporaryDirectory() as tmp, patch.object(localized, "Engines") as engines:
+            engines.return_value.open.side_effect = lambda name: name
+            with patch.object(cuda, "probability_slabs", probabilities):
+                metadata = localized.predict(prepared, plan, Path(tmp), result, Path(tmp))
+        assert metadata is not None
+        self.assertEqual(metadata["score_storage"], "host")
+        self.assertEqual(attempts, [*MEMBERS[:2], *MEMBERS])
+        np.testing.assert_array_equal(result, 2)

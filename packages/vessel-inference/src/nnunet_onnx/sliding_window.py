@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -126,7 +127,21 @@ def sliding_logits(
     *,
     classes: int = 2,
 ) -> Array:
-    """Blend session patch logits over a volume using Gaussian overlap weights."""
+    def predict_patch(patch: Array) -> Array:
+        return cast(Array, session.run(["logits"], {"image": patch})[0])
+
+    return blend_patches(data, plan, predict_patch, precision, classes=classes)
+
+
+def blend_patches(
+    data: Array,
+    plan: Plan,
+    predict_patch: Callable[[Array], Array],
+    precision: Literal["native", "fp32"] = "native",
+    *,
+    classes: int,
+) -> Array:
+    """Blend patch logits over a volume using Gaussian overlap weights."""
     padding = [max(0, patch - size) for size, patch in zip(data.shape[1:], plan.patch)]
     offsets = [value // 2 for value in padding]
     padded = np.pad(data, [(0, 0), *((value // 2, value - value // 2) for value in padding)])
@@ -138,7 +153,7 @@ def sliding_logits(
     for start in itertools.product(*positions):
         slices = tuple(slice(index, index + size) for index, size in zip(start, plan.patch))
         patch = np.ascontiguousarray(padded[(slice(None), *slices)][None])
-        output = cast(Array, session.run(["logits"], {"image": patch})[0])
+        output = predict_patch(patch)
         if output.shape != (1, classes, *plan.patch):
             raise ValueError("ONNX prediction shape differs from the planned patch")
         prediction = output[0]

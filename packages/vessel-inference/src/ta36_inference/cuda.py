@@ -204,9 +204,11 @@ def accumulate_member(
                 if last:
                     mask[slab] = scores.argmax(axis=1).astype(cp.uint8).get()
                 else:
-                    summed[slab] = scores.get()
+                    summed[slab] = scores if isinstance(summed, cp.ndarray) else scores.get()
                 completed = slab.stop
     except cp.cuda.memory.OutOfMemoryError:
+        if points is not None:
+            raise
         warnings.warn(
             "CUDA memory exhausted during TA36 stitching; continuing on CPU", RuntimeWarning
         )

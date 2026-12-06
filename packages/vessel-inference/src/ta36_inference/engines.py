@@ -92,7 +92,7 @@ class Engines:
 def bind_engine(engine, image, logits):
     context = engine.create_execution_context()
     if context is None:
-        raise RuntimeError("TensorRT could not allocate its execution context")
+        raise MemoryError("TensorRT could not allocate its execution context")
     for name, array in (("image", image), ("logits", logits)):
         if (
             engine.get_tensor_dtype(name) != trt.float32

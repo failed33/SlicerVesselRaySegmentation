@@ -36,6 +36,7 @@ class ImageWorkflow[P: ImagePolicy]:
     policy: P
     descriptor: ModelDescriptor
     predict: Predict[P]
+    files: tuple[str, ...] = ()
     read_result = staticmethod(read_worker_result)
 
     def prepare(
@@ -45,7 +46,9 @@ class ImageWorkflow[P: ImagePolicy]:
         workspace: Path,
         report_progress: bool,
     ) -> Invocation:
-        return prepare_model_worker(request.image, artifact.path, workspace, self.policy)
+        return prepare_model_worker(
+            request.image, artifact.path, workspace, self.policy, files=self.files
+        )
 
     def infer(
         self,

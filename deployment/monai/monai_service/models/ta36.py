@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from ta36_inference import LABELS
+from ta36_inference import LABELS, Mode
 
 from monai_service.contracts import ModelDescriptor, TaskDefinition
 from monai_service.models.image import ImagePolicy, ImageWorkflow, run_worker
@@ -14,7 +13,8 @@ from monai_service.schemas.base import NoParameters
 
 
 class Ta36Policy(ImagePolicy):
-    mode: Literal["auto", "full-grid"] = "auto"
+    mode: Mode = "auto"
+    assets: Path | None = None
 
 
 class Ta36Settings(BaseSettings, Ta36Policy):
@@ -26,7 +26,9 @@ class Ta36Settings(BaseSettings, Ta36Policy):
 def predict_ta36(input_path: Path, model_path: Path, output_path: Path, policy: Ta36Policy) -> dict:
     from ta36_inference.runtime import predict_file
 
-    return predict_file(input_path, model_path, output_path, policy.device, mode=policy.mode)
+    return predict_file(
+        input_path, model_path, output_path, policy.device, mode=policy.mode, assets=policy.assets
+    )
 
 
 DESCRIPTOR = ModelDescriptor(
@@ -40,7 +42,7 @@ DESCRIPTOR = ModelDescriptor(
 
 class Ta36Workflow(ImageWorkflow[Ta36Policy]):
     def __init__(self, policy: Ta36Policy = Ta36Policy()) -> None:
-        super().__init__(policy, DESCRIPTOR, predict_ta36)
+        super().__init__(policy, DESCRIPTOR, predict_ta36, files=("assets",))
 
 
 def build_workflow() -> Ta36Workflow:
@@ -56,7 +58,7 @@ TASK = TaskDefinition(
 
 
 def main() -> None:
-    run_worker(Ta36Policy, predict_ta36, __doc__, optional=("mode",))
+    run_worker(Ta36Policy, predict_ta36, __doc__, optional=("mode", "assets"))
 
 
 if __name__ == "__main__":

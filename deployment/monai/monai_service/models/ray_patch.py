@@ -140,18 +140,15 @@ class RayPatchWorkflow[S: RayPatchSettings]:
         )
         parameters_path = workspace / "parameters.json"
         parameters_path.write_text(request.parameters.model_dump_json())
-        assets = self.settings.assets
         return Invocation(
             arguments=(
                 *files.arguments,
-                *(("--assets", FileArgument("assets")) if assets else ()),
                 "--parameters",
                 FileArgument("parameters"),
                 *(("--progress",) if report_progress else ()),
             ),
             bindings=(
                 *files.bindings,
-                *((FileBinding("assets", assets),) if assets else ()),
                 FileBinding("parameters", parameters_path),
             ),
         )
