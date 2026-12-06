@@ -72,7 +72,7 @@ It needs a CUDA 13 compatible driver, Python 3.12 and the uv pinned in `mise.tom
 (`mise install`):
 
 ```sh
-uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group model-o-cuda
+uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group service-cuda
 export MONAI_SERVICE_ARG_DEVICE=gpu
 export MONAI_SERVICE_MODEL_O_BACKEND=cuda
 uv run --no-sync python -m uvicorn \
@@ -210,15 +210,36 @@ class map in `labels.json` and the checkpoint hashes in `checkpoints.json`.
 The local service discovers the installed bundle at startup. Slicer offers
 **TA36 named vessels** first and **ARG stage 1** as a separate option.
 
-TA36 uses the same ONNX Runtime installation as ARG. Its default device is
-`auto`. Set `MONAI_SERVICE_TA36_DEVICE=cpu` or `gpu` to require a device.
-For a separate container worker, build the `ta36` target with the same
-`ARG_BACKEND` build argument as the ARG image. A custom service deployment
-enables `MONAI_SERVICE_ENABLE_TA36` and configures its model source and
-executor under `MONAI_SERVICE_TA36_`.
+The Linux CUDA service defaults to TensorRT with a 12 mm search margin. The
+first request compiles the three ONNX graphs for its GPU. Later processes
+reuse the serialized plans under `$XDG_CACHE_HOME/slicerray/ta36` (by default
+`~/.cache/slicerray/ta36`). Give the worker a persistent writable cache on
+each deployment. The model bundle stays read-only. The cache key includes the
+graph hash, GPU configuration, CUDA runtime and driver API versions, TensorRT version and
+builder settings. Result metadata records the actual graph and engine hashes.
+Run `python -m ta36_inference.engines ROOT/models/ta36` on the target GPU to
+prebuild the plans. Rebuilding can select different kernels and change labels.
 
-Inference runs the three models sequentially, resamples each member's logits
-to the CTA grid and sums its class probabilities in FP16. It removes components
-of ten voxels or fewer per class with 26-connectivity. The worker needs temporary
-disk space for 74 bytes per cropped input voxel. The DGX-style launcher allows two hours per TA36 request.
+```text
+prepare CT using the exported orientation, normalization and spacing
+scout = plain model on non-overlapping patches, restored on the native grid
+keep voxels where any vessel probability >= 0.12; remove components of <= 10 voxels
+pool occupancy in 4-voxel blocks and expand support by the 12 mm margin
+select original half-patch positions whose central 52% intersects expanded occupancy
+for each of resenc, plain, primus:
+    run the complete selected patches on CUDA and Gaussian-blend overlapping logits
+    interpolate logits within the native support, apply softmax and sum probabilities in FP16
+assign the winning class inside support and background outside
+remove small same-label components and write the mask on the input CT grid
+```
+
+The cutoff, block rounding and edge handling are in `ta36_inference.localized`.
+An empty scout or a failed accelerator build/execution triggers full-grid ONNX
+inference and records the reason. A nonempty scout can miss isolated vessels.
+Set `MONAI_SERVICE_TA36_MODE=full-grid` to evaluate every original window;
+use `MONAI_SERVICE_TA36_DEVICE=cpu` for the CPU path. CUDA and full-grid runs
+share the model bundle and output geometry. The compact accumulator uses 74
+bytes per voxel in the selected native support; full-grid uses 74 bytes per
+cropped native voxel. For a CUDA container build the `ta36` target with
+`ARG_BACKEND=cuda`. The DGX-style launcher allows two hours per TA36 request.
 Existing Slicer scenes retain their saved timeout in the setup panel.

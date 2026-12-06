@@ -63,3 +63,26 @@ def test_named_probability_ensemble(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         sitk.GetArrayFromImage(sitk.DICOMOrient(returned, "LPS")), expected
     )
     assert set(metadata["provider_node_counts"]) == set(MEMBERS)
+
+
+def test_ta36_mode_reaches_the_process_worker(monkeypatch, tmp_path):
+    from monai_service.models.ta36 import Ta36Policy, build_workflow
+    from monai_service.worker_io import policy_arguments, worker_parser, worker_policy
+
+    files = [
+        arg
+        for option in ("input", "output", "metadata", "model")
+        for arg in ("--" + option, str(tmp_path))
+    ]
+    parser = worker_parser(Ta36Policy, None, optional=("mode",))
+    # Older launchers supplied only the device.
+    assert worker_policy(Ta36Policy, parser.parse_args([*files, "--device", "gpu"])).mode == "auto"
+    monkeypatch.setenv("MONAI_SERVICE_TA36_MODE", "full-grid")
+    policy = build_workflow().policy
+    assert policy.mode == "full-grid"
+    assert (
+        worker_policy(
+            Ta36Policy, parser.parse_args([*files, *policy_arguments(policy, files=())])
+        ).mode
+        == "full-grid"
+    )

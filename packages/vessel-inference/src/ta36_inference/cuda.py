@@ -105,63 +105,67 @@ def probability_slabs(
     run_tile = bind(session, image, output)
     next_native = 0
     slab_depth = max(1, (128 << 20) // (4 * classes * shape[1] * shape[2]))
-    for z, next_z in zip(starts[0], [*starts[0][1:], data.shape[1]]):
-        source = cp.asarray(data[0, z : z + depth])
-        for y, x in itertools.product(*starts[1:]):
-            if selection is not None and not next(selection):
-                continue
-            image[0, 0] = source[:, y : y + height, x : x + width]
-            run_tile()
-            region = (slice(1, None), slice(y, y + height), slice(x, x + width))
-            output[0] *= weight
-            target = logits[(slice(None), *region)]
-            cp.add(target, output[0], out=target, dtype=cp.float32)
-            counts[region] += weight
+    try:
+        for z, next_z in zip(starts[0], [*starts[0][1:], data.shape[1]]):
+            source = cp.asarray(data[0, z : z + depth])
+            for y, x in itertools.product(*starts[1:]):
+                if selection is not None and not next(selection):
+                    continue
+                image[0, 0] = source[:, y : y + height, x : x + width]
+                run_tile()
+                region = (slice(1, None), slice(y, y + height), slice(x, x + width))
+                output[0] *= weight
+                target = logits[(slice(None), *region)]
+                cp.add(target, output[0], out=target, dtype=cp.float32)
+                counts[region] += weight
 
-        stop = int(np.searchsorted(z_axis, next_z - 1, side="right"))
-        if points is not None:
-            plane = shape[1] * shape[2]
-            begin, end = np.searchsorted(points, [next_native * plane, stop * plane])
-            for start in range(begin, end, 65536):
-                slab = slice(start, min(start + 65536, end))
-                iz, iy, ix = np.unravel_index(points[slab], shape)
-                coords = (
-                    cp.asarray(z_axis[iz] - z + 1),
-                    y_axis[cp.asarray(iy)],
-                    x_axis[cp.asarray(ix)],
-                )
-                yield slab, _restore_points(logits, counts, coords)
-        else:
-            for start in range(next_native, stop, slab_depth):
-                slab = slice(start, min(start + slab_depth, stop))
-                local_z = z_axis[slab] - z + 1
-                first, last = int(np.floor(local_z[0])), int(np.ceil(local_z[-1])) + 1
-                grid = cp.stack(
-                    cp.meshgrid(cp.asarray(local_z - first), y_axis, x_axis, indexing="ij")
-                )
-                divisor = counts[first:last]
-                if selection is not None:
-                    divisor = cp.where(divisor == 0, cp.float16(1), divisor)
-                normalized = logits[:, first:last] / divisor
-                restored = cp.stack(
-                    [
-                        ndimage.map_coordinates(
-                            channel.astype(cp.float32), grid, order=1, mode="nearest"
-                        )
-                        for channel in normalized
-                    ]
-                )
-                if not bool(cp.all(cp.isfinite(restored))):
-                    raise ValueError("Non-finite sliding-window logits")
-                yield slab, softmax(restored, axis=0).astype(cp.float16)
-        next_native = stop
-        if next_z < data.shape[1]:
-            delta = next_z - z
-            keep = depth + 1 - delta
-            logits[:, :keep] = logits[:, delta:].copy()
-            counts[:keep] = counts[delta:].copy()
-            logits[:, keep:] = 0
-            counts[keep:] = 0
+            stop = int(np.searchsorted(z_axis, next_z - 1, side="right"))
+            if points is not None:
+                plane = shape[1] * shape[2]
+                begin, end = np.searchsorted(points, [next_native * plane, stop * plane])
+                for start in range(begin, end, 65536):
+                    slab = slice(start, min(start + 65536, end))
+                    iz, iy, ix = np.unravel_index(points[slab], shape)
+                    coords = (
+                        cp.asarray(z_axis[iz] - z + 1),
+                        y_axis[cp.asarray(iy)],
+                        x_axis[cp.asarray(ix)],
+                    )
+                    yield slab, _restore_points(logits, counts, coords)
+            else:
+                for start in range(next_native, stop, slab_depth):
+                    slab = slice(start, min(start + slab_depth, stop))
+                    local_z = z_axis[slab] - z + 1
+                    first, last = int(np.floor(local_z[0])), int(np.ceil(local_z[-1])) + 1
+                    grid = cp.stack(
+                        cp.meshgrid(cp.asarray(local_z - first), y_axis, x_axis, indexing="ij")
+                    )
+                    divisor = counts[first:last]
+                    if selection is not None:
+                        divisor = cp.where(divisor == 0, cp.float16(1), divisor)
+                    normalized = logits[:, first:last] / divisor
+                    restored = cp.stack(
+                        [
+                            ndimage.map_coordinates(
+                                channel.astype(cp.float32), grid, order=1, mode="nearest"
+                            )
+                            for channel in normalized
+                        ]
+                    )
+                    if not bool(cp.all(cp.isfinite(restored))):
+                        raise ValueError("Non-finite sliding-window logits")
+                    yield slab, softmax(restored, axis=0).astype(cp.float16)
+            next_native = stop
+            if next_z < data.shape[1]:
+                delta = next_z - z
+                keep = depth + 1 - delta
+                logits[:, :keep] = logits[:, delta:].copy()
+                counts[:keep] = counts[delta:].copy()
+                logits[:, keep:] = 0
+                counts[keep:] = 0
+    finally:
+        # Keep bound buffers and the execution context alive through the final queued tile.
+        cp.cuda.get_current_stream().synchronize()
 
 
 def accumulate_member(

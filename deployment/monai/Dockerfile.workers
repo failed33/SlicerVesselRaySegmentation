@@ -20,6 +20,9 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --p
 FROM dependencies AS arg-cuda-dependencies
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group arg-cuda --python /usr/local/bin/python
 
+FROM dependencies AS ta36-cuda-dependencies
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group ta36-cuda --python /usr/local/bin/python
+
 FROM dependencies AS arg-webgpu-dependencies
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group arg-webgpu --python /usr/local/bin/python
 
@@ -46,10 +49,12 @@ COPY --from=arg-dependencies /opt/monai/.venv /opt/monai/.venv
 
 # The CUDA wheel and NVIDIA libraries are isolated from the CPU and Label images.
 # Driver libraries and hardware are supplied by the NVIDIA container runtime.
-FROM arg-code AS arg_cuda
+FROM arg-code AS cuda-worker
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
-COPY --from=arg-cuda-dependencies /opt/monai/.venv /opt/monai/.venv
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+FROM cuda-worker AS arg_cuda
+COPY --from=arg-cuda-dependencies /opt/monai/.venv /opt/monai/.venv
 
 # Evaluation profile: the published EP does not yet support ARG ConvTranspose3D.
 FROM arg-code AS arg_webgpu
@@ -85,7 +90,13 @@ ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.arg"]
 
 FROM arg_${ARG_BACKEND} AS arg
 
-FROM arg AS ta36
+FROM arg_cpu AS ta36_cpu
+FROM arg_webgpu AS ta36_webgpu
+FROM arg_migraphx AS ta36_migraphx
+FROM cuda-worker AS ta36_cuda
+COPY --from=ta36-cuda-dependencies /opt/monai/.venv /opt/monai/.venv
+
+FROM ta36_${ARG_BACKEND} AS ta36
 COPY deployment/monai/monai_service/models/ta36.py /opt/worker/monai_service/models/
 ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.ta36"]
 

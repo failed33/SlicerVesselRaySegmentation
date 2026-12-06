@@ -9,7 +9,7 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ta36_inference import cuda
+from ta36_inference import MEMBERS, cuda
 
 trt = import_module("tensorrt")
 OPTIMIZATION_LEVEL = 1
@@ -108,3 +108,23 @@ def bind_engine(engine, image, logits):
             raise RuntimeError("TensorRT tile execution failed")
 
     return run
+
+
+def main() -> None:
+    """Prebuild plans on the target GPU before serving the first CT."""
+    import argparse
+
+    from cuda_ort import initialize_cuda
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("bundle", type=Path)
+    args = parser.parse_args()
+    initialize_cuda()
+    engines = Engines(args.bundle)
+    for name in MEMBERS:
+        engines.open(name)
+    print(json.dumps({"target": engines.target, "engines": engines.receipts}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
