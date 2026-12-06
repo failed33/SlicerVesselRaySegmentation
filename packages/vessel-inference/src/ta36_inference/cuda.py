@@ -53,17 +53,19 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
     logits = cp.zeros((classes, *plane_shape), cp.float16)
     counts = cp.zeros(plane_shape, cp.float16)
     weight = cp.asarray(gaussian(plan.patch))
+    image = cp.empty((1, 1, *plan.patch), cp.float32)
     output = cp.empty((1, classes, *plan.patch), cp.float32)
     binding = session.io_binding()
+    binding.bind_input("image", "cuda", 0, np.float32, image.shape, image.data.ptr)
     binding.bind_output("logits", "cuda", 0, np.float32, output.shape, output.data.ptr)
     next_native = 0
     slab_depth = max(1, (128 << 20) // (4 * classes * shape[1] * shape[2]))
     for z, next_z in zip(starts[0], [*starts[0][1:], data.shape[1]]):
+        source = cp.asarray(data[0, z : z + depth])
         for y, x in itertools.product(*starts[1:]):
-            tile = data[:, z : z + depth, y : y + height, x : x + width]
-            binding.bind_cpu_input("image", np.ascontiguousarray(tile[None]))
-            # ORT and CuPy own separate streams. Finish reading the reusable output
-            # before ORT overwrites it, then wait for the next prediction.
+            image[0, 0] = source[:, y : y + height, x : x + width]
+            # ORT and CuPy own separate streams. Finish filling the input and
+            # reading the preceding output before submitting the next tile.
             cp.cuda.get_current_stream().synchronize()
             session.run_with_iobinding(binding)
             binding.synchronize_outputs()
