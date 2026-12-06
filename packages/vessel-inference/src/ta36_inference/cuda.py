@@ -159,8 +159,12 @@ def probability_slabs(
             if next_z < data.shape[1]:
                 delta = next_z - z
                 keep = depth + 1 - delta
-                logits[:, :keep] = logits[:, delta:].copy()
-                counts[:keep] = counts[delta:].copy()
+                # Move contiguous, disjoint ranges in stream order. Copying all
+                # overlapping channels at once can require gigabytes of scratch.
+                for start in range(0, keep, delta):
+                    stop = min(start + delta, keep)
+                    for channel in itertools.chain(logits, (counts,)):
+                        cp.copyto(channel[start:stop], channel[start + delta : stop + delta])
                 logits[:, keep:] = 0
                 counts[keep:] = 0
     finally:
