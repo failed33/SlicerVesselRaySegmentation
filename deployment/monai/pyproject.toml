@@ -78,6 +78,7 @@ arg = [
 arg-cuda = [
     {include-group = "worker-common"},
     "vessel-inference[arg-support]",
+    "cupy-cuda13x==13.6.0; sys_platform == 'linux'",
     "onnxruntime-gpu[cuda,cudnn]==1.30.0",
     # The newer Linux cuBLAS release does not publish Windows wheels.
     "nvidia-cublas==13.8.0.4; sys_platform == 'win32'",
