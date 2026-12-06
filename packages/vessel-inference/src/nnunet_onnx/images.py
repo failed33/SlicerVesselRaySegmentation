@@ -7,10 +7,12 @@ import SimpleITK as sitk
 from numpy.typing import NDArray
 
 from nnunet_onnx.plans import Plan
-from nnunet_onnx.sliding_window import Prepared, preprocess
+from nnunet_onnx.sliding_window import Prepared, preprocess, resample
 
 
-def read_ct(path: Path, plan: Plan) -> tuple[sitk.Image, sitk.Image, Prepared]:
+def read_ct(
+    path: Path, plan: Plan, *, resampler=resample
+) -> tuple[sitk.Image, sitk.Image, Prepared]:
     """Keep the original and LPS grids alongside the preprocessed CT."""
     reference = sitk.ReadImage(str(path))
     if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
@@ -19,7 +21,11 @@ def read_ct(path: Path, plan: Plan) -> tuple[sitk.Image, sitk.Image, Prepared]:
     data = sitk.GetArrayViewFromImage(oriented)[None]
     if not np.isfinite(data).all():
         raise ValueError("Input contains non-finite intensities")
-    return reference, oriented, preprocess(data, oriented.GetSpacing()[::-1], plan)
+    return (
+        reference,
+        oriented,
+        preprocess(data, oriented.GetSpacing()[::-1], plan, resampler=resampler),
+    )
 
 
 def write_mask(

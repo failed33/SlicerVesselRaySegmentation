@@ -49,14 +49,20 @@ def prepare_model_worker(
 ) -> Invocation:
     """Bind the image, output directory and model bundle for an image worker."""
     invocation = prepare_worker_files(image, workspace)
+    paths = {name: path for name in files if (path := getattr(policy, name)) is not None}
     return Invocation(
         arguments=(
             *invocation.arguments,
             "--model",
             FileArgument("model"),
             *policy_arguments(policy, files=files),
+            *(arg for name in paths for arg in (_option(name), FileArgument(name))),
         ),
-        bindings=(*invocation.bindings, FileBinding("model", model)),
+        bindings=(
+            *invocation.bindings,
+            FileBinding("model", model),
+            *(FileBinding(name, path) for name, path in paths.items()),
+        ),
     )
 
 
@@ -69,7 +75,11 @@ def policy_arguments(policy: BaseModel, *, files: Collection[str] = ()) -> tuple
 
 
 def worker_parser(
-    policy: type[BaseModel], description: str | None, *, files: Collection[str] = ()
+    policy: type[BaseModel],
+    description: str | None,
+    *,
+    files: Collection[str] = (),
+    optional: Collection[str] = (),
 ) -> argparse.ArgumentParser:
     """Require the file options and every policy field the service passes."""
     parser = argparse.ArgumentParser(description=description)
@@ -77,7 +87,11 @@ def worker_parser(
         parser.add_argument(_option(name), required=True, type=Path)
     for name in _fields(policy):
         if name not in files:
-            parser.add_argument(_option(name), required=True)
+            parser.add_argument(
+                _option(name),
+                required=name not in optional,
+                default=policy.model_fields[name].default,
+            )
     return parser
 
 

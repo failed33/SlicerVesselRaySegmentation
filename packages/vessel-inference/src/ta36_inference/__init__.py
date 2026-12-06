@@ -1,5 +1,9 @@
 """Published TA36 foreground classes in network channel order."""
 
+from typing import Literal
+
+Mode = Literal["auto", "full-grid", "webgpu"]
+
 LABELS = {
     name: index
     for index, name in enumerate(

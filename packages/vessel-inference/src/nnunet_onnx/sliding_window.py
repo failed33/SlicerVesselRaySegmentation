@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -70,7 +71,9 @@ def resample(
     return result
 
 
-def preprocess(data: Array, spacing: tuple[float, ...], plan: Plan) -> Prepared:
+def preprocess(
+    data: Array, spacing: tuple[float, ...], plan: Plan, *, resampler=resample
+) -> Prepared:
     """Prepare a CT for the exported plan and retain native restoration metadata."""
     data = data.astype(np.float32).transpose((0, *(index + 1 for index in plan.transpose)))
     spacing = tuple(spacing[index] for index in plan.transpose)
@@ -90,7 +93,7 @@ def preprocess(data: Array, spacing: tuple[float, ...], plan: Plan) -> Prepared:
         round(old / new * size) for old, new, size in zip(spacing, plan.spacing, cropped_shape)
     )
     return Prepared(
-        resample(cropped, new_shape, spacing, plan.spacing, plan.image_order),
+        resampler(cropped, new_shape, spacing, plan.spacing, plan.image_order),
         bbox,
         before,
         cropped_shape,
@@ -109,9 +112,9 @@ def gaussian(patch: tuple[int, ...]) -> Array:
     return weight
 
 
-def steps(size: int, patch: int) -> list[int]:
+def steps(size: int, patch: int, fraction: float = 0.5) -> list[int]:
     """Choose sliding-window starts covering one volume axis."""
-    count = int(np.ceil((size - patch) / (patch * 0.5))) + 1
+    count = int(np.ceil((size - patch) / (patch * fraction))) + 1
     interval = (size - patch) / (count - 1) if count > 1 else 0
     return [int(np.round(interval * index)) for index in range(count)]
 
@@ -124,7 +127,23 @@ def sliding_logits(
     *,
     classes: int = 2,
 ) -> Array:
-    """Blend session patch logits over a volume using Gaussian overlap weights."""
+    """Blend ONNX session patch logits over a volume using Gaussian overlap weights."""
+
+    def predict_patch(patch: Array) -> Array:
+        return cast(Array, session.run(["logits"], {"image": patch})[0])
+
+    return blend_patches(data, plan, predict_patch, precision, classes=classes)
+
+
+def blend_patches(
+    data: Array,
+    plan: Plan,
+    predict_patch: Callable[[Array], Array],
+    precision: Literal["native", "fp32"] = "native",
+    *,
+    classes: int,
+) -> Array:
+    """Blend patch logits over a volume using Gaussian overlap weights."""
     padding = [max(0, patch - size) for size, patch in zip(data.shape[1:], plan.patch)]
     offsets = [value // 2 for value in padding]
     padded = np.pad(data, [(0, 0), *((value // 2, value - value // 2) for value in padding)])
@@ -136,7 +155,7 @@ def sliding_logits(
     for start in itertools.product(*positions):
         slices = tuple(slice(index, index + size) for index, size in zip(start, plan.patch))
         patch = np.ascontiguousarray(padded[(slice(None), *slices)][None])
-        output = cast(Array, session.run(["logits"], {"image": patch})[0])
+        output = predict_patch(patch)
         if output.shape != (1, classes, *plan.patch):
             raise ValueError("ONNX prediction shape differs from the planned patch")
         prediction = output[0]
