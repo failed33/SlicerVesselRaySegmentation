@@ -7,7 +7,7 @@ import logging
 from contextlib import nullcontext
 from importlib.util import find_spec
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryFile
 
 import numpy as np
 import onnxruntime as ort
@@ -62,10 +62,10 @@ def _full_grid(prepared, plan, bundle, device, cropped, scratch, cuda, dawn_host
     cuda_slices = {}
     shape = prepared.shape_cropped
     axis = separate_axis(plan.spacing, prepared.original_spacing)
-    with TemporaryDirectory(dir=scratch) as tmp:
+    with TemporaryFile(dir=scratch) as backing:
         # The full native-grid 37-class accumulator can exceed physical RAM.
         summed = np.memmap(
-            Path(tmp) / "scores",
+            backing,
             mode="w+",
             dtype=np.float16,
             shape=(shape[0], len(LABELS), *shape[1:]),

@@ -1,8 +1,7 @@
 """Locate plausible foreground, then run all three networks on original grid positions."""
 
 from itertools import product
-from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryFile
 
 import numpy as np
 from nnunet_onnx.sliding_window import separate_axis, steps
@@ -100,8 +99,8 @@ def predict(prepared, plan, bundle, cropped, scratch):
 
     if storage == "host":
         # Restart at the first member so partially accumulated slabs are never added twice.
-        with TemporaryDirectory(dir=scratch) as tmp:
-            scores = np.memmap(Path(tmp) / "scores", mode="w+", dtype=np.float16, shape=score_shape)
+        with TemporaryFile(dir=scratch) as backing:
+            scores = np.memmap(backing, mode="w+", dtype=np.float16, shape=score_shape)
             accumulate(scores)
             del scores
     cropped.fill(0)
