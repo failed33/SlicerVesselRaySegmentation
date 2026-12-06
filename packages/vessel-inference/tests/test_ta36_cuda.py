@@ -62,6 +62,19 @@ class CudaRestorationTest(TestCase):
                     )
                     np.testing.assert_allclose(result, host, rtol=0, atol=5e-4)
                     np.testing.assert_array_equal(result.argmax(0), host.argmax(0))
+                    points = np.arange(0, np.prod(target), 13)
+                    compact = np.concatenate(
+                        [
+                            p.get()
+                            for _, p in cuda.probability_slabs(
+                                data, plan, session, target, nearest, 2, points=points
+                            )
+                        ],
+                        axis=1,
+                    )
+                    expected_points = result.reshape(2, -1)[:, points]
+                    np.testing.assert_allclose(compact, expected_points, rtol=0, atol=5e-4)
+                    np.testing.assert_array_equal(compact.argmax(0), expected_points.argmax(0))
                 expected = resample(data, target, (1, 1, 1), (1, 1, 1), order=3)
                 actual = cuda.resample_image(data, target, (1, 1, 1), (1, 1, 1), 3)
                 np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
