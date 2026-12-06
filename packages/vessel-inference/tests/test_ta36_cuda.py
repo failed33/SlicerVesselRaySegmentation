@@ -21,7 +21,7 @@ class CudaRestorationTest(TestCase):
         from ta36_inference.runtime import probability_slabs
 
         patch = (8, 8, 8)
-        plan = Plan((1, 1, 1), patch, (0, 1, 2), (0, 1, 2), "")
+        plan = Plan((1, 1, 1), patch, (0, 1, 2), (0, 1, 2), "", 3)
         graph = helper.make_graph(
             [
                 helper.make_node("Neg", ["image"], ["neg"]),

@@ -38,7 +38,7 @@ COPY deployment/monai/monai_service/schemas/__init__.py deployment/monai/monai_s
 COPY deployment/monai/label_inference/__init__.py deployment/monai/label_inference/control.py deployment/monai/label_inference/requests.py /opt/worker/label_inference/
 
 FROM worker AS arg-code
-COPY deployment/monai/monai_service/models/arg.py /opt/worker/monai_service/models/arg.py
+COPY deployment/monai/monai_service/models/arg.py deployment/monai/monai_service/models/image.py /opt/worker/monai_service/models/
 ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.arg"]
 
 FROM arg-code AS arg_cpu

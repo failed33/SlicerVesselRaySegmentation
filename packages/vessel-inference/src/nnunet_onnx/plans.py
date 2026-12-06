@@ -18,18 +18,20 @@ class Plan:
     transpose: tuple[int, ...]
     inverse: tuple[int, ...]
     sha256: str
+    image_order: int = 1
 
 
 def load_plan(path: Path, *, image_order: int, model: str) -> Plan:
     """Load the exported plan and derive its inverse axis transform."""
-    raw = json.loads(path.read_text())
+    content = path.read_bytes()
+    raw = json.loads(content)
     try:
-        return _parse_plan(raw, path, image_order, model)
+        return _parse_plan(raw, content, image_order, model)
     except (KeyError, TypeError, IndexError) as error:
         raise ValueError(f"Malformed {model} preprocessing plans") from error
 
 
-def _parse_plan(raw: dict, path: Path, image_order: int, model: str) -> Plan:
+def _parse_plan(raw: dict, content: bytes, image_order: int, model: str) -> Plan:
     cfg = raw["configurations"]["3d_fullres"]
     supported = (
         cfg["preprocessor_name"] == "DefaultPreprocessor"
@@ -54,7 +56,8 @@ def _parse_plan(raw: dict, path: Path, image_order: int, model: str) -> Plan:
         tuple(cfg["patch_size"]),
         tuple(raw["transpose_forward"]),
         tuple(raw["transpose_backward"]),
-        hashlib.sha256(path.read_bytes()).hexdigest(),
+        hashlib.sha256(content).hexdigest(),
+        image_order,
     )
 
 

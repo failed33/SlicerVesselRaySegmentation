@@ -1,7 +1,7 @@
-"""Choose ARG execution devices through ONNX Runtime's native device APIs.
+"""Choose execution devices through ONNX Runtime's native device APIs.
 
 Only enumerated devices participate. A compiled provider name alone does not
-establish that usable hardware exists, or that it supports ARG's 3D graph.
+establish that usable hardware exists, or that it supports the submitted graph.
 """
 
 from __future__ import annotations
@@ -12,12 +12,11 @@ from functools import cache, partial
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Literal
 
 import onnxruntime as ort
 from cuda_ort import initialize_cuda
 
-Device = Literal["auto", "cpu", "gpu", "npu"]
+from nnunet_onnx import Device as Device
 
 _DEVICE_TYPES = {
     "npu": ort.OrtHardwareDeviceType.NPU,

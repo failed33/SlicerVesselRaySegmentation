@@ -122,12 +122,6 @@
       </item>
       <item row="1" column="1">
        <widget class="qMRMLNodeComboBox" name="presegmentedSegmentationSelector">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
         <property name="toolTip">
          <string>Segmentation that receives the predicted vessels.</string>
         </property>
@@ -141,18 +135,6 @@
         </property>
         <property name="noneDisplay">
          <string>Create new segmentation</string>
-        </property>
-        <property name="addEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="removeEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="editEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="renameEnabled">
-         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -198,12 +180,6 @@
       </item>
       <item row="0" column="1">
        <widget class="qMRMLNodeComboBox" name="vesselSegmentationSelector">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
         <property name="toolTip">
          <string>Vessel segmentation to trace.</string>
         </property>
@@ -213,18 +189,6 @@
          </stringlist>
         </property>
         <property name="noneEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="addEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="removeEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="editEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="renameEnabled">
          <bool>true</bool>
         </property>
        </widget>
@@ -317,12 +281,6 @@
       </item>
       <item row="2" column="1">
        <widget class="qMRMLNodeComboBox" name="refinedSegmentationSelector">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
         <property name="toolTip">
          <string>Segmentation that receives the refined vessels.</string>
         </property>
@@ -336,18 +294,6 @@
         </property>
         <property name="noneDisplay">
          <string>Create new segmentation</string>
-        </property>
-        <property name="addEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="removeEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="editEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="renameEnabled">
-         <bool>true</bool>
         </property>
        </widget>
       </item>

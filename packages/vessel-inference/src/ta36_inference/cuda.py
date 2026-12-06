@@ -1,12 +1,16 @@
 """Blend CUDA patch outputs in depth order and restore completed planes immediately."""
 
 import itertools
+from importlib import import_module
 
-import cupy as cp
 import numpy as np
-from cupyx.scipy.ndimage import map_coordinates, zoom
-from cupyx.scipy.special import softmax
 from nnunet_onnx.sliding_window import gaussian, resample, separate_axis, steps
+
+
+# CUDA wheels are available only in the accelerator worker environment.
+cp = import_module("cupy")
+ndimage = import_module("cupyx.scipy.ndimage")
+softmax = import_module("cupyx.scipy.special").softmax
 
 
 def resample_image(data, shape, current, target, order):
@@ -15,7 +19,7 @@ def resample_image(data, shape, current, target, order):
         return resample(data, shape, current, target, order)
     source = cp.asarray(data[0], dtype=cp.float64)
     factors = np.asarray(shape) / source.shape
-    image = zoom(source, factors, order=order, mode="nearest", grid_mode=True)
+    image = ndimage.zoom(source, factors, order=order, mode="nearest", grid_mode=True)
     return cp.clip(image, source.min(), source.max()).astype(cp.float32).get()[None]
 
 
@@ -68,7 +72,9 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
             normalized = logits[:, first:last] / counts[first:last]
             restored = cp.stack(
                 [
-                    map_coordinates(channel.astype(cp.float32), grid, order=1, mode="nearest")
+                    ndimage.map_coordinates(
+                        channel.astype(cp.float32), grid, order=1, mode="nearest"
+                    )
                     for channel in normalized
                 ]
             )

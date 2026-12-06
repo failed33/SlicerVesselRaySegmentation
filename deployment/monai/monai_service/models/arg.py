@@ -7,36 +7,20 @@ is exported separately; serving does not load checkpoints or training code.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field, StrictStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from monai_service.contracts import (
-    InferenceRequest,
-    InferenceResult,
-    Invocation,
-    ModelDescriptor,
-    ProgressReport,
-    ResolvedArtifact,
-    TaskDefinition,
-)
-from monai_service.schemas.base import FrozenParameters, NoParameters
-from monai_service.worker_io import (
-    prepare_model_worker,
-    read_worker_result,
-    worker_parser,
-    worker_policy,
-    write_worker_metadata,
-)
+from monai_service.contracts import ModelDescriptor, TaskDefinition
+from monai_service.models.image import ImagePolicy, ImageWorkflow, run_worker
+from monai_service.schemas.base import NoParameters
 
 
-class ArgPolicy(FrozenParameters):
+class ArgPolicy(ImagePolicy):
     """Worker policy, independent of process launch and artifact lookup."""
 
-    device: Literal["auto", "cpu", "gpu", "npu"] = "auto"
     model_file: Annotated[StrictStr, Field(min_length=1)] = "model.onnx"
 
     @field_validator("model_file")
@@ -57,53 +41,6 @@ class ArgSettings(BaseSettings, ArgPolicy):
     """Server-selected policy read from the ARG environment prefix."""
 
     model_config = SettingsConfigDict(env_prefix="MONAI_SERVICE_ARG_", frozen=True, extra="forbid")
-
-
-@dataclass(frozen=True)
-class ArgWorkflow:
-    policy: ArgPolicy = field(default_factory=ArgPolicy)
-    descriptor = ModelDescriptor(
-        title="ARG stage 1",
-        description="ARG binary vessel segmentation using ONNX and native nnU-Net plans.",
-        labels={"background": 0, "vessel": 1},
-        dimension=3,
-        input_profile="image",
-    )
-    read_result = staticmethod(read_worker_result)
-
-    def prepare(
-        self,
-        request: InferenceRequest[NoParameters],
-        artifact: ResolvedArtifact,
-        workspace: Path,
-        report_progress: bool,
-    ) -> Invocation:
-        """Bind the CT and model; the ARG worker reports no progress."""
-        return prepare_model_worker(request.image, artifact.path, workspace, self.policy)
-
-    def infer(
-        self,
-        request: InferenceRequest[NoParameters],
-        artifact: ResolvedArtifact,
-        workspace: Path,
-        progress: ProgressReport | None,
-    ) -> InferenceResult:
-        """Run ARG in this process; it reports no progress."""
-        output = workspace / "mask.nii.gz"
-        metadata = predict_arg(request.image, artifact.path, output, self.policy)
-        return InferenceResult(output, metadata)
-
-
-def build_workflow() -> ArgWorkflow:
-    return ArgWorkflow(policy=ArgSettings())
-
-
-TASK = TaskDefinition(
-    identifier="arg_vessel",
-    key="ARG",
-    workflow_factory=build_workflow,
-    parse_parameters=NoParameters.model_validate,
-)
 
 
 def _validate_dataset(path: Path) -> None:
@@ -144,14 +81,34 @@ def predict_arg(
     }
 
 
+DESCRIPTOR = ModelDescriptor(
+    title="ARG stage 1",
+    description="ARG binary vessel segmentation using ONNX and native nnU-Net plans.",
+    labels={"background": 0, "vessel": 1},
+    dimension=3,
+    input_profile="image",
+)
+
+
+class ArgWorkflow(ImageWorkflow[ArgPolicy]):
+    def __init__(self, policy: ArgPolicy = ArgPolicy()) -> None:
+        super().__init__(policy, DESCRIPTOR, predict_arg)
+
+
+def build_workflow() -> ArgWorkflow:
+    return ArgWorkflow(policy=ArgSettings())
+
+
+TASK = TaskDefinition(
+    identifier="arg_vessel",
+    key="ARG",
+    workflow_factory=build_workflow,
+    parse_parameters=NoParameters.model_validate,
+)
+
+
 def main() -> None:
-    parser = worker_parser(ArgPolicy, __doc__)
-    parser.add_argument("--model", required=True, type=Path)
-    arguments = parser.parse_args()
-    metadata = predict_arg(
-        arguments.input, arguments.model, arguments.output, worker_policy(ArgPolicy, arguments)
-    )
-    write_worker_metadata(arguments.metadata, metadata, echo=True)
+    run_worker(ArgPolicy, predict_arg, __doc__)
 
 
 if __name__ == "__main__":

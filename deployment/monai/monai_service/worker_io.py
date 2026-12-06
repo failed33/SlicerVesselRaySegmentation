@@ -45,7 +45,7 @@ def prepare_worker_files(image: Path, workspace: Path) -> Invocation:
 
 
 def prepare_model_worker(
-    image: Path, model: Path, workspace: Path, policy: BaseModel
+    image: Path, model: Path, workspace: Path, policy: BaseModel, *, files: Collection[str] = ()
 ) -> Invocation:
     """Bind the image, output directory and model bundle for an image worker."""
     invocation = prepare_worker_files(image, workspace)
@@ -54,7 +54,7 @@ def prepare_model_worker(
             *invocation.arguments,
             "--model",
             FileArgument("model"),
-            *policy_arguments(policy),
+            *policy_arguments(policy, files=files),
         ),
         bindings=(*invocation.bindings, FileBinding("model", model)),
     )
@@ -73,7 +73,7 @@ def worker_parser(
 ) -> argparse.ArgumentParser:
     """Require the file options and every policy field the service passes."""
     parser = argparse.ArgumentParser(description=description)
-    for name in ("input", "output", "metadata"):
+    for name in ("input", "output", "metadata", "model"):
         parser.add_argument(_option(name), required=True, type=Path)
     for name in _fields(policy):
         if name not in files:

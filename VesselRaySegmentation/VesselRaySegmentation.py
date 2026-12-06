@@ -69,9 +69,9 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
             width = max(label.sizeHint.width() for label in labels)
             for label in labels:
                 label.setMinimumWidth(width)
-        uiWidget.setMRMLScene(slicer.mrmlScene)
         self.logic = VesselRaySegmentationLogic(slicer.mrmlScene)
         self.workflow = WorkflowPanel(self.ui, self.logic, host_tasks())
+        uiWidget.setMRMLScene(slicer.mrmlScene)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
         self.initializeParameterNode()
@@ -321,7 +321,13 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
 
     def test_model_profiles(self) -> None:
         models = {
-            name: ModelDescriptor(name, name, "", (), profile)
+            name: ModelDescriptor(
+                name,
+                name,
+                "",
+                ((1, "R-M1"), (2, "L-M1")) if name == "ta36" else ((1, "vessel"),),
+                profile,
+            )
             for name, profile in [
                 ("arg", "image"),
                 ("ta36", "image"),
@@ -366,6 +372,25 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertTrue(presegmentation.feedback.discard_button.isHidden())
         widget.initializeParameterNode()
         prediction, result = self._prediction()
+        # The form defines which nodes are selectable even before the workflow binds.
+        form = slicer.util.loadUI(widget.resourcePath("UI/VesselRaySegmentation.ui"))
+        try:
+            form.setMRMLScene(slicer.mrmlScene)
+            ui = slicer.util.childWidgetVariables(form)
+            for selector in (
+                ui.presegmentedSegmentationSelector,
+                ui.vesselSegmentationSelector,
+                ui.refinedSegmentationSelector,
+            ):
+                with self.subTest(selector=selector.objectName):
+                    self.assertTrue(selector.noneEnabled)
+                    self.assertEqual(
+                        [selector.nodeFromIndex(i) for i in range(selector.nodeCount())],
+                        [prediction],
+                    )
+        finally:
+            form.setMRMLScene(None)
+            form.deleteLater()
         segment_id = prediction.GetSegmentation().GetNthSegmentID(0)
         # A segmentation is traced as a whole unless one of its segments is chosen.
         panel.vessel_segment.setCurrentNode(prediction)
@@ -401,7 +426,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(parameters.presegmentedSegmentation.GetID(), prediction.GetID())
         self.assertEqual(parameters.presegmentedSegmentID, segment_id)
         self.assertEqual(
-            panel._place_result(prediction, segment_id, True, result), added(prediction, segment_id)
+            panel._place_result(prediction, segment_id, result), added(prediction, segment_id)
         )
         self.assertEqual(panel.vessel_segment.currentSegmentID(), segment_id)
         self.assertEqual(prediction.GetSegmentation().GetNumberOfSegments(), 1)

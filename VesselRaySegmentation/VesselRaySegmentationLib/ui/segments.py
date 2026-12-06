@@ -21,6 +21,11 @@ class SegmentSelector:
     ) -> None:
         import slicer
 
+        segmentation_selector.addEnabled = False
+        segmentation_selector.removeEnabled = True
+        segmentation_selector.editEnabled = True
+        segmentation_selector.renameEnabled = True
+        segmentation_selector.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Fixed)
         self.segmentation_selector = segmentation_selector
         self.segment_combo = segment_combo
         self.unselected = unselected
