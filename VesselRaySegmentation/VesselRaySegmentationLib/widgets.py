@@ -73,6 +73,12 @@ class WorkflowPanel:
         self.token = ui.accessTokenLineEdit
         self.timeout = ui.timeoutSpinBox
         self.presegmentation_model = ModelSelector(ui.presegmentationModelComboBox)
+        self.presegmented_segment = SegmentSelector(
+            ui.presegmentedSegmentationSelector,
+            ui.presegmentedSegmentComboBox,
+            "Create segments from labels",
+            self._segments_changed,
+        )
         self.vessel_segment = SegmentSelector(
             ui.vesselSegmentationSelector,
             ui.vesselSegmentComboBox,
@@ -94,12 +100,14 @@ class WorkflowPanel:
             self.token,
             self.timeout,
             self.presegmentation_model,
+            self.presegmented_segment,
             self.vessel_segment,
             self.centerline,
             self.refinement_model,
             self.refined_segment,
         ]
         self.segment_fields = (
+            (self.presegmented_segment, "presegmentedSegmentation", "presegmentedSegmentID"),
             (self.vessel_segment, "vesselSegmentation", "vesselSegmentID"),
             (self.refined_segment, "refinedSegmentation", "refinedSegmentID"),
         )
@@ -119,7 +127,9 @@ class WorkflowPanel:
             "Segment the vessels in the CT volume.",
             "Running presegmentation...",
             lambda: missing_presegmentation(
-                self.presegmentation_model.models, self.volume.currentNode()
+                self.presegmentation_model.models,
+                self.volume.currentNode(),
+                self.presegmented_segment.currentNode(),
             ),
             self.run_presegmentation,
         )
@@ -300,18 +310,24 @@ class WorkflowPanel:
 
     def run_presegmentation(self) -> None:
         self._run_inference(
-            self.presegmentation_step, self.presegmentation_model, self._import_presegmentation
+            self.presegmentation_step, self.presegmentation_model, self.presegmented_segment
         )
 
     def run_refinement(self) -> None:
-        self._run_inference(self.refinement_step, self.refinement_model, self._import_refinement)
+        self._run_inference(self.refinement_step, self.refinement_model, self.refined_segment)
 
     def _run_inference(
-        self, step: WorkflowStep, model: ModelSelector, import_result: ImportResult
+        self, step: WorkflowStep, model: ModelSelector, destination: SegmentSelector
     ) -> None:
-        """Scene capture blocks the event loop; acknowledge the click first."""
+        """Capture the chosen destination before the asynchronous request."""
         if self.pending or self.tasks.disposed:
             return
+        import_result = partial(
+            self._place_result,
+            destination.currentNode(),
+            destination.currentSegmentID(),
+            step is self.presegmentation_step,
+        )
         self.tasks.prepare_inference()
         self._begin(step, PHASE_LABELS[RequestPhase.PREPARING])
         qt.QTimer.singleShot(ACKNOWLEDGE_DELAY_MS, lambda: self._submit(model, import_result))
@@ -353,17 +369,20 @@ class WorkflowPanel:
         except Exception as error:
             self.failed(error)
 
-    def _import_presegmentation(self, result: InferenceResult) -> str:
-        """Create the presegmentation and select it for the centerlines."""
-        segmentation = self.logic.import_result(result)
-        self.vessel_segment.setCurrentNode(segmentation)
-        return created(segmentation)
-
-    def _import_refinement(self, result: InferenceResult) -> str:
-        """Add the result to the selected segment; without a segmentation, create one."""
-        output = self.refined_segment.currentNode()
-        segment_id = self.refined_segment.currentSegmentID()
+    def _place_result(
+        self, output: Any, segment_id: str, select_for_centerlines: bool, result: InferenceResult
+    ) -> str:
+        if output is not None and (
+            self.logic.scene.GetNodeByID(output.GetID()) != output
+            or (segment_id and output.GetSegmentation().GetSegment(segment_id) is None)
+        ):
+            raise ValueError(
+                "The selected destination was removed. Select an output and run again."
+            )
         segmentation = self.logic.import_result(result, output, segment_id)
+        if select_for_centerlines:
+            self.vessel_segment.setCurrentNode(segmentation)
+            self.vessel_segment.setCurrentSegmentID(segment_id)
         return created(segmentation) if output is None else added(segmentation, segment_id)
 
     # --- centerlines

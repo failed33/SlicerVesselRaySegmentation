@@ -63,6 +63,12 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
         uiWidget = slicer.util.loadUI(self.resourcePath("UI/VesselRaySegmentation.ui"))
         self.layout.addWidget(uiWidget)
         self.ui = slicer.util.childWidgetVariables(uiWidget)
+        # Each collapsible section owns its form. Share the native label width across them.
+        if sys.platform != "emscripten":  # SlicerWeb aligns form rows in its responsive layout.
+            labels = [label for name, label in vars(self.ui).items() if name.endswith("Label")]
+            width = max(label.sizeHint.width() for label in labels)
+            for label in labels:
+                label.setMinimumWidth(width)
         uiWidget.setMRMLScene(slicer.mrmlScene)
         self.logic = VesselRaySegmentationLogic(slicer.mrmlScene)
         self.workflow = WorkflowPanel(self.ui, self.logic, host_tasks())
@@ -359,7 +365,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertTrue(presegmentation.feedback.status.isHidden())
         self.assertTrue(presegmentation.feedback.discard_button.isHidden())
         widget.initializeParameterNode()
-        prediction, _result = self._prediction()
+        prediction, result = self._prediction()
         segment_id = prediction.GetSegmentation().GetNthSegmentID(0)
         # A segmentation is traced as a whole unless one of its segments is chosen.
         panel.vessel_segment.setCurrentNode(prediction)
@@ -388,6 +394,25 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         widget.setParameterNode(parameters)
         self.assertEqual(panel.refined_segment.currentNode().GetID(), prediction.GetID())
         self.assertEqual(panel.refined_segment.currentSegmentID(), segment_id)
+        destination = panel.presegmented_segment
+        self.assertEqual(destination.segment_combo.currentText, "Create segments from labels")
+        destination.setCurrentNode(prediction)
+        destination.setCurrentSegmentID(segment_id)
+        self.assertEqual(parameters.presegmentedSegmentation.GetID(), prediction.GetID())
+        self.assertEqual(parameters.presegmentedSegmentID, segment_id)
+        self.assertEqual(
+            panel._place_result(prediction, segment_id, True, result), added(prediction, segment_id)
+        )
+        self.assertEqual(panel.vessel_segment.currentSegmentID(), segment_id)
+        self.assertEqual(prediction.GetSegmentation().GetNumberOfSegments(), 1)
+        if sys.platform != "emscripten":
+            labels = [
+                widget.ui.presegmentationModelLabel,
+                widget.ui.vesselSegmentationLabel,
+                widget.ui.accessTokenLabel,
+            ]
+            self.assertEqual(len({label.minimumWidth for label in labels}), 1)
+            self.assertGreater(labels[0].minimumWidth, 0)
         panel.timeout.value = 120
         self.assertEqual(parameters.timeoutSeconds, 120)
         if not panel.logic.centerlines_available():

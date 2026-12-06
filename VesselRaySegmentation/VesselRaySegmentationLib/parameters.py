@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 @parameterNodeWrapper
 class VesselRaySegmentationParameterNode:
     ctVolume: vtkMRMLScalarVolumeNode
+    presegmentedSegmentation: vtkMRMLSegmentationNode
+    presegmentedSegmentID: str
     vesselSegmentation: vtkMRMLSegmentationNode
     vesselSegmentID: str
     refinedSegmentation: vtkMRMLSegmentationNode

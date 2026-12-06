@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import re
 import sys
 import time
 import unittest
@@ -241,6 +240,8 @@ async def test_hosted_workflow(
         offered = [model.name for model in panel.refinement_model.models]
         assert offered == ["model_p", "model-o-fixture"]
         assert panel.refinement_model.current().name == "model_p"
+        output = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Workflow output")
+        panel.presegmented_segment.setCurrentNode(output)
         panel.run_presegmentation()
         # The click is acknowledged before the deferred scene capture runs.
         assert panel.pending and not panel.feedback.progress.isHidden()
@@ -250,8 +251,9 @@ async def test_hosted_workflow(
         await _settled(panel)
         _assert_idle(panel, "Finished in")
         status = str(panel.feedback.status.text)
-        assert re.fullmatch(r"Finished in \d+:\d\d:\d\d\. Created .+\.", status), status
+        assert status.endswith("Added to Workflow output."), status
         raw = _workflow_presegmentation(panel, volume)
+        assert raw.GetID() == output.GetID()
         curve = _workflow_curve(panel)
         panel.run_refinement()
         await _settled(panel)

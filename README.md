@@ -98,7 +98,12 @@ catalogue and reports each of the three. The module
 uses the server's image and polyline input profiles to offer presegmentation and
 refinement models. ModelP is selected by default when the endpoint advertises it.
 ModelO remains selectable when served.
-Choose the CT and run ARG. Clean the result in Segment Editor, where the module adds
+Choose the CT and a presegmentation model. TA36 is selected first when available and
+creates a named segment for each vessel class present. ARG produces a single vessel mask.
+Choose **Create new segmentation** or an existing segmentation. **Create segments from labels**
+keeps the predicted vessels separate. Choosing an existing segment adds all predicted
+foreground to that segment. The result is selected for centerline extraction.
+Clean the result in Segment Editor, where the module adds
 a "Vessel islands" effect: a log-scale island-size histogram, a minimum-size slider
 with live preview, and Apply. Islands are 26-connected, matching centerline
 extraction. SlicerWeb cannot load scripted effects; use its native Islands effect.
