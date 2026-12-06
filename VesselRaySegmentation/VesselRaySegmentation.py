@@ -69,9 +69,9 @@ class VesselRaySegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMi
             width = max(label.sizeHint.width() for label in labels)
             for label in labels:
                 label.setMinimumWidth(width)
-        uiWidget.setMRMLScene(slicer.mrmlScene)
         self.logic = VesselRaySegmentationLogic(slicer.mrmlScene)
         self.workflow = WorkflowPanel(self.ui, self.logic, host_tasks())
+        uiWidget.setMRMLScene(slicer.mrmlScene)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
         self.initializeParameterNode()
@@ -321,7 +321,13 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
 
     def test_model_profiles(self) -> None:
         models = {
-            name: ModelDescriptor(name, name, "", (), profile)
+            name: ModelDescriptor(
+                name,
+                name,
+                "",
+                ((1, "R-M1"), (2, "L-M1")) if name == "ta36" else ((1, "vessel"),),
+                profile,
+            )
             for name, profile in [
                 ("arg", "image"),
                 ("ta36", "image"),
@@ -401,7 +407,7 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
         self.assertEqual(parameters.presegmentedSegmentation.GetID(), prediction.GetID())
         self.assertEqual(parameters.presegmentedSegmentID, segment_id)
         self.assertEqual(
-            panel._place_result(prediction, segment_id, True, result), added(prediction, segment_id)
+            panel._place_result(prediction, segment_id, result), added(prediction, segment_id)
         )
         self.assertEqual(panel.vessel_segment.currentSegmentID(), segment_id)
         self.assertEqual(prediction.GetSegmentation().GetNumberOfSegments(), 1)

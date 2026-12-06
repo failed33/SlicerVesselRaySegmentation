@@ -95,11 +95,12 @@ class VesselRaySegmentationLogic:
     def select_models(
         models: dict[str, ModelDescriptor],
     ) -> tuple[list[ModelDescriptor], list[ModelDescriptor]]:
-        """Group supported input profiles and offer ModelP first for refinement."""
+        """Prefer named foreground segments for presegmentation and ModelP for refinement."""
         return (
             sorted(
                 (m for m in models.values() if m.input_profile == InputProfile.IMAGE),
-                key=lambda model: model.name != "ta36",
+                key=lambda model: sum(value > 0 for value, _ in model.labels),
+                reverse=True,
             ),
             sorted(
                 (m for m in models.values() if m.input_profile == InputProfile.POLYLINES),
@@ -123,31 +124,20 @@ class VesselRaySegmentationLogic:
         self, volume: Any, model: ModelDescriptor, connection: ConnectionSettings, centerline: Any
     ) -> InferenceRequest:
         """Capture the inputs ``model`` declares; polylines are read in the CT's voxel grid."""
-        if model.input_profile not in tuple(InputProfile):
+        if model.input_profile is None or model.input_profile not in tuple(InputProfile):
             raise ValueError(f"Unsupported model: {model.title}")
         snapshot = self.capture(volume)
-        if model.input_profile == InputProfile.IMAGE:
-            return InferenceRequest(
-                snapshot,
-                connection,
-                model.name,
-                {},
-                InputProfile.IMAGE,
-                "Presegmentation",
-                model.labels,
+        parameters = {}
+        title = "Presegmentation"
+        if model.input_profile == InputProfile.POLYLINES:
+            require(missing_centerline(centerline))
+            item = markups.subject_hierarchy_item(centerline)
+            parameters["polylines_zyx"] = markups.collect_polylines(
+                self.scene, item, snapshot.geometry.ijk_to_ras()
             )
-        require(missing_centerline(centerline))
-        polylines = markups.collect_polylines(
-            self.scene, markups.subject_hierarchy_item(centerline), snapshot.geometry.ijk_to_ras()
-        )
+            title = "Refined segmentation"
         return InferenceRequest(
-            snapshot,
-            connection,
-            model.name,
-            {"polylines_zyx": polylines},
-            InputProfile.POLYLINES,
-            "Refined segmentation",
-            model.labels,
+            snapshot, connection, model.name, parameters, model.input_profile, title, model.labels
         )
 
     def import_result(
@@ -166,6 +156,14 @@ class VesselRaySegmentationLogic:
             raise ValueError(
                 "The submitted volume changed or was removed. Result discarded; run again."
             )
+        if segmentation is not None and segmentation.GetScene() != self.scene:
+            raise ValueError(
+                "The selected segmentation was removed. Select an output and run again."
+            )
+        if segment_id and (
+            segmentation is None or not segmentation.GetSegmentation().GetSegment(segment_id)
+        ):
+            raise ValueError("The selected segment was removed. Select an output and run again.")
         require(missing_hardening(segmentation))
         if segment_id:
             with self._labelmap(request.snapshot, (result.mask > 0).astype(np.uint8)) as labelmap:

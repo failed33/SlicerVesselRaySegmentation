@@ -8,10 +8,10 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 import onnxruntime as ort
-import SimpleITK as sitk
+from nnunet_onnx.images import read_ct, write_mask
 from nnunet_onnx.plans import load_plan
 from nnunet_onnx.providers import Device, create_session, provider_node_counts
-from nnunet_onnx.sliding_window import preprocess, separate_axis, sliding_logits
+from nnunet_onnx.sliding_window import separate_axis, sliding_logits
 from scipy.ndimage import map_coordinates
 from scipy.special import softmax
 from skimage.measure import label
@@ -24,7 +24,7 @@ def probability_slabs(logits, shape, nearest_axis):
     axes = [(np.arange(n) + 0.5) * old / n - 0.5 for old, n in zip(logits.shape[1:], shape)]
     if nearest_axis is not None:
         axes[nearest_axis] = np.floor(axes[nearest_axis] + 0.5)
-    step = max(1, (128 << 20) // (4 * len(LABELS) * shape[1] * shape[2]))
+    step = max(1, (128 << 20) // (4 * logits.shape[0] * shape[1] * shape[2]))
     for z in range(0, shape[0], step):
         slab = slice(z, min(z + step, shape[0]))
         depth = axes[0][slab].clip(0, logits.shape[1] - 1)
@@ -46,15 +46,7 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
     if json.loads((bundle / "labels.json").read_text()) != LABELS:
         raise ValueError("TA36 bundle label order differs from the published classes")
     plan = load_plan(bundle / "plans.json", image_order=3, model="TA36")
-    reference = sitk.ReadImage(str(image))
-    if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
-        raise ValueError("TA36 requires a scalar 3D CTA")
-    oriented = sitk.DICOMOrient(reference, "LPS")
-    data = sitk.GetArrayFromImage(oriented)[None]
-    if not np.isfinite(data).all():
-        raise ValueError("Non-finite CTA intensities")
-    prepared = preprocess(data, oriented.GetSpacing()[::-1], plan, image_order=3)
-    del data
+    reference, oriented, prepared = read_ct(image, plan)
     shape = prepared.shape_cropped
     providers = {}
     mask = np.zeros(prepared.shape_before, dtype=np.uint8)
@@ -85,16 +77,7 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
     components = label(cropped, background=0, connectivity=3)
     small = np.bincount(components.ravel()) <= 10
     cropped[small[components]] = 0
-    result = sitk.GetImageFromArray(mask.transpose(plan.inverse))
-    result.CopyInformation(oriented)
-    orientation = sitk.DICOMOrientImageFilter_GetOrientationFromDirectionCosines(
-        reference.GetDirection()
-    )
-    result = sitk.DICOMOrient(result, orientation)
-    if not result.IsSameImageGeometryAs(reference):
-        raise ValueError("Restored TA36 mask differs from the submitted grid")
-    result.CopyInformation(reference)
-    sitk.WriteImage(result, str(output), True)
+    write_mask(mask.transpose(plan.inverse), oriented, reference, output)
     return {
         "worker": "ta36",
         "inference_runtime": "onnxruntime",

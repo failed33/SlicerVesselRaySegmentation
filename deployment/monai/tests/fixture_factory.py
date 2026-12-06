@@ -26,7 +26,9 @@ class ArgCase:
         return self.input_dir / "ct.nii.gz"
 
 
-def _write_plans(model_dir: Path) -> None:
+def write_plans(
+    model_dir: Path, *, spacing: tuple[float, ...] = (1, 1, 1), image_order: int = 1
+) -> None:
     resampling = {"is_seg": False, "order": 1, "order_z": 0, "force_separate_z": None}
     plans = {
         "image_reader_writer": "SimpleITKIO",
@@ -36,17 +38,20 @@ def _write_plans(model_dir: Path) -> None:
             "3d_fullres": {
                 "preprocessor_name": "DefaultPreprocessor",
                 "patch_size": [8, 8, 8],
-                "spacing": [1.4, 1.1, 0.8],
+                "spacing": spacing,
                 "normalization_schemes": ["ZScoreNormalization"],
                 "use_mask_for_norm": [False],
                 "resampling_fn_data": "resample_data_or_seg_to_shape",
                 "resampling_fn_probabilities": "resample_data_or_seg_to_shape",
-                "resampling_fn_data_kwargs": resampling,
+                "resampling_fn_data_kwargs": {**resampling, "order": image_order},
                 "resampling_fn_probabilities_kwargs": resampling,
             }
         },
     }
     (model_dir / "plans.json").write_text(json.dumps(plans))
+
+
+def write_arg_dataset(model_dir: Path) -> None:
     (model_dir / "dataset.json").write_text(
         json.dumps({"channel_names": {"0": "CT"}, "labels": {"background": 0, "vessel": 1}})
     )
@@ -81,7 +86,8 @@ def make_arg_case(root: Path) -> ArgCase:
     input_dir, model_dir = root / "input", root / "model"
     input_dir.mkdir(parents=True)
     model_dir.mkdir(parents=True)
-    _write_plans(model_dir)
+    write_plans(model_dir, spacing=(1.4, 1.1, 0.8))
+    write_arg_dataset(model_dir)
     _write_graph(model_dir)
     voxels = np.zeros((16, 18, 20), dtype=np.float32)
     crop = np.arange(1, 12 * 14 * 16 + 1, dtype=np.float32).reshape(12, 14, 16)

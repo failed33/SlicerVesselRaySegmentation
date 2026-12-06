@@ -134,8 +134,7 @@ layers = [
     "monai_service",
     "label_inference | model_artifacts",
     "arg_inference | ta36_inference | model_o_inference | model_p_inference",
-    "nnunet_onnx",
-    "ray_patch_inference",
+    "nnunet_onnx | ray_patch_inference",
     "dawn_ort | cuda_ort",
     "vessel_rays",
 ]
@@ -182,34 +181,66 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-id = "contracts-leaf"
-name = "Application contracts are a dependency leaf"
+id = "runtime-infrastructure"
+name = "Service infrastructure is independent of model and HTTP implementations"
 type = "forbidden"
-source_modules = ["monai_service.contracts"]
-forbidden_modules = [
-    "monai_service.schemas",
-    "pydantic",
-    "pydantic_settings",
+source_modules = [
+    "monai_service.contracts",
     "monai_service.application",
-    "monai_service.adapters",
-    "monai_service.models",
-    "monai_service.registry",
     "monai_service.worker_io",
-    "vessel_deployment",
+    "monai_service.registry",
+    "monai_service.schemas",
+    "monai_service.adapters.executor_config",
+    "monai_service.adapters.bindings",
+    "monai_service.adapters.execution",
+    "monai_service.adapters.kubernetes",
+    "monai_service.adapters.kubernetes_files",
     "monai_service.config",
-    "monai_service.tasks",
+    "monai_service.adapters.mlflow",
+]
+forbidden_modules = [
     "monai_service.app",
+    "monai_service.tasks",
     "label_inference.routes",
     "label_inference.tracking",
+    "vessel_deployment",
     "monailabel",
     "fastapi",
-    "mlflow",
+    "monai_service.models",
+    "arg_inference",
+    "ta36_inference",
+    "nnunet_onnx",
+    "model_o_inference",
+    "model_p_inference",
+    "ray_patch_inference",
     "numpy",
     "SimpleITK",
     "torch",
     "nnunetv2",
     "onnxruntime",
 ]
+
+[[tool.importlinter.contracts]]
+id = "service-layers"
+name = "Service composition, workflows, executors and contracts depend downwards"
+type = "layers"
+containers = ["monai_service"]
+layers = [
+    "app",
+    "registry | models | tasks",
+    "adapters.executor_config",
+    "adapters.execution | adapters.kubernetes | adapters.mlflow | application",
+    "adapters.kubernetes_files",
+    "adapters.bindings | worker_io | config",
+    "schemas | contracts",
+]
+
+[[tool.importlinter.contracts]]
+id = "contracts-leaf"
+name = "Application contracts are a dependency leaf"
+type = "forbidden"
+source_modules = ["monai_service.contracts"]
+forbidden_modules = ["pydantic", "pydantic_settings", "monai_service.adapters", "mlflow"]
 
 [[tool.importlinter.contracts]]
 id = "application-core"
@@ -221,22 +252,8 @@ forbidden_modules = [
     "pydantic",
     "pydantic_settings",
     "monai_service.adapters",
-    "monai_service.models",
-    "monai_service.registry",
     "monai_service.worker_io",
-    "vessel_deployment",
-    "monai_service.tasks",
-    "monai_service.app",
-    "label_inference.routes",
-    "label_inference.tracking",
-    "monailabel",
-    "fastapi",
     "mlflow",
-    "numpy",
-    "SimpleITK",
-    "torch",
-    "nnunetv2",
-    "onnxruntime",
 ]
 
 [[tool.importlinter.contracts]]
@@ -249,71 +266,21 @@ source_modules = [
     "monai_service.adapters.kubernetes",
     "monai_service.adapters.kubernetes_files",
 ]
-forbidden_modules = [
-    "monai_service.application",
-    "monai_service.models",
-    "monai_service.registry",
-    "monai_service.worker_io",
-    "arg_inference",
-    "ta36_inference",
-    "nnunet_onnx",
-    "model_o_inference",
-    "model_p_inference",
-    "ray_patch_inference",
-    "vessel_deployment",
-    "monai_service.adapters.mlflow",
-    "monai_service.app",
-    "monai_service.tasks",
-    "label_inference.routes",
-    "label_inference.tracking",
-    "monailabel",
-    "fastapi",
-    "mlflow",
-    "numpy",
-    "SimpleITK",
-    "torch",
-    "nnunetv2",
-    "onnxruntime",
-]
-
-[[tool.importlinter.contracts]]
-id = "execution-independence"
-name = "Local and Kubernetes execution adapters do not depend on each other"
-type = "independence"
-modules = ["monai_service.adapters.execution", "monai_service.adapters.kubernetes"]
+forbidden_modules = ["monai_service.worker_io", "mlflow"]
 
 [[tool.importlinter.contracts]]
 id = "binding-utilities"
 name = "Shared file bindings have no executor or configuration dependencies"
 type = "forbidden"
 source_modules = ["monai_service.adapters.bindings"]
-forbidden_modules = [
-    "monai_service.schemas",
-    "monai_service.adapters.execution",
-    "monai_service.adapters.kubernetes",
-    "monai_service.adapters.kubernetes_files",
-    "monai_service.adapters.executor_config",
-]
+forbidden_modules = ["monai_service.schemas"]
 
 [[tool.importlinter.contracts]]
 id = "artifact-adapter"
 name = "MLflow does not orchestrate inference or depend on HTTP"
 type = "forbidden"
 source_modules = ["monai_service.adapters.mlflow"]
-forbidden_modules = [
-    "monai_service.application",
-    "monai_service.models",
-    "monai_service.registry",
-    "monai_service.worker_io",
-    "vessel_deployment",
-    "monai_service.adapters.execution",
-    "monai_service.app",
-    "monai_service.tasks",
-    "label_inference.routes",
-    "label_inference.tracking",
-    "monailabel",
-    "fastapi",
-]
+forbidden_modules = ["monai_service.worker_io"]
 
 [[tool.importlinter.contracts]]
 id = "task-boundary"
@@ -323,11 +290,8 @@ source_modules = ["monai_service.models"]
 forbidden_modules = [
     "monai_service.application",
     "monai_service.adapters",
-    "monai_service.registry",
     "monai_service.config",
     "vessel_deployment",
-    "monai_service.app",
-    "monai_service.tasks",
     "label_inference.routes",
     "label_inference.tracking",
     "monailabel",
@@ -348,80 +312,18 @@ modules = [
 ]
 
 [[tool.importlinter.contracts]]
-id = "worker-io"
-name = "Shared worker file exchange knows no model or deployment choices"
+id = "infrastructure-leaves"
+name = "Worker file exchange, schemas and deployment values are independent of adapters and MLflow"
 type = "forbidden"
-source_modules = ["monai_service.worker_io"]
-forbidden_modules = [
-    "monai_service.models",
-    "arg_inference",
-    "ta36_inference",
-    "nnunet_onnx",
-    "model_o_inference",
-    "model_p_inference",
-    "ray_patch_inference",
-    "monai_service.registry",
-    "monai_service.adapters",
-    "monai_service.application",
-    "vessel_deployment",
-    "monailabel",
-    "fastapi",
-    "mlflow",
-    "torch",
-    "nnunetv2",
-    "onnxruntime",
-]
+source_modules = ["monai_service.worker_io", "monai_service.schemas", "monai_service.config"]
+forbidden_modules = ["monai_service.adapters", "mlflow"]
 
 [[tool.importlinter.contracts]]
 id = "registry"
 name = "Registry composes task contracts without concrete model imports"
 type = "forbidden"
 source_modules = ["monai_service.registry"]
-forbidden_modules = [
-    "monai_service.models",
-    "monai_service.worker_io",
-    "monai_service.application",
-    "monai_service.app",
-    "monai_service.tasks",
-    "label_inference.routes",
-    "label_inference.tracking",
-    "vessel_deployment",
-    "monailabel",
-    "fastapi",
-    "numpy",
-    "SimpleITK",
-    "torch",
-    "nnunetv2",
-    "onnxruntime",
-]
-
-[[tool.importlinter.contracts]]
-id = "input-schemas"
-name = "Shared input schemas have no hosting or inference dependencies"
-type = "forbidden"
-source_modules = ["monai_service.schemas"]
-forbidden_modules = [
-    "monai_service.application",
-    "monai_service.contracts",
-    "monai_service.adapters",
-    "monai_service.models",
-    "monai_service.registry",
-    "monai_service.worker_io",
-    "monai_service.config",
-    "monai_service.tasks",
-    "monai_service.app",
-    "label_inference.routes",
-    "label_inference.tracking",
-    "vessel_deployment",
-    "monailabel",
-    "fastapi",
-    "mlflow",
-    "numpy",
-    "SimpleITK",
-    "torch",
-    "nnunetv2",
-    "onnxruntime",
-]
+forbidden_modules = ["monai_service.worker_io", "monai_service.application"]
 
 [[tool.importlinter.contracts]]
 id = "label-adapter"
@@ -447,45 +349,13 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-id = "configuration"
-name = "Generic configuration contains no concrete model registrations"
-type = "forbidden"
-source_modules = ["monai_service.config"]
-forbidden_modules = [
-    "monai_service.adapters",
-    "monai_service.models",
-    "monai_service.registry",
-    "monai_service.worker_io",
-    "vessel_deployment",
-    "monai_service.application",
-    "monai_service.tasks",
-    "monailabel",
-    "fastapi",
-    "mlflow",
-]
-
-[[tool.importlinter.contracts]]
 id = "executor-configuration"
 name = "Executor configuration contains no model or interpreter assumptions"
 type = "forbidden"
 source_modules = ["monai_service.adapters.executor_config"]
 forbidden_modules = [
-    "vessel_deployment",
     "monai_service.application",
-    "monai_service.models",
-    "monai_service.registry",
     "monai_service.worker_io",
     "monai_service.adapters.mlflow",
-    "monai_service.tasks",
-    "monai_service.app",
-    "label_inference.routes",
-    "label_inference.tracking",
-    "monailabel",
-    "fastapi",
     "mlflow",
-    "numpy",
-    "SimpleITK",
-    "torch",
-    "nnunetv2",
-    "onnxruntime",
 ]

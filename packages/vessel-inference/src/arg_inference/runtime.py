@@ -16,28 +16,38 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
 import numpy as np
 import onnxruntime as ort
-import SimpleITK as sitk
+from nnunet_onnx.images import read_ct, write_mask
+from nnunet_onnx.providers import Device, provider_node_counts
+from nnunet_onnx.providers import create_session as create_provider_session
 from nnunet_onnx.sliding_window import (
     Array,
     Prepared,
+    gaussian,
     preprocess,
     resample,
+    separate_axis,
     sliding_logits,
-)
-from nnunet_onnx.sliding_window import (
-    gaussian as gaussian,
-)
-from nnunet_onnx.sliding_window import (
-    separate_axis as separate_axis,
-)
-from nnunet_onnx.sliding_window import (
-    steps as steps,
+    steps,
 )
 from numpy.typing import NDArray
 
 from arg_inference.plans import Plan, load_plan
-from arg_inference.providers import Device, provider_node_counts
-from arg_inference.providers import create_session as create_provider_session
+
+__all__ = [
+    "Plan",
+    "Prepared",
+    "create_session",
+    "gaussian",
+    "load_plan",
+    "main",
+    "predict_file",
+    "preprocess",
+    "resample",
+    "restore",
+    "separate_axis",
+    "sliding_logits",
+    "steps",
+]
 
 
 def restore(logits: Array, prepared: Prepared, plan: Plan) -> NDArray[np.uint8]:
@@ -111,36 +121,11 @@ def predict_file(
     input_path: Path, output: Path, model: Path, plan: Plan, *, device: Device = "auto"
 ) -> dict[str, object]:
     """Run ARG on an image file and write the resulting native-grid segmentation."""
-    reference = sitk.ReadImage(str(input_path))
-    if reference.GetDimension() != 3 or reference.GetNumberOfComponentsPerPixel() != 1:
-        raise ValueError("ARG input must be a scalar 3D CT")
-    reference = sitk.Cast(reference, sitk.sitkFloat32)
-    oriented = sitk.DICOMOrient(reference, "LPS")
-    data = sitk.GetArrayFromImage(oriented)[None]
-    if not np.isfinite(data).all():
-        raise ValueError("ARG input contains non-finite intensities")
+    reference, oriented, prepared = read_ct(input_path, plan)
     session = create_session(model, plan, device=device)
     precision = _model_precision(session)
-    prepared = preprocess(data, tuple(oriented.GetSpacing()[::-1]), plan)
-    mask = sitk.GetImageFromArray(
-        restore(sliding_logits(prepared.data, plan, session), prepared, plan)
-    )
-    mask.CopyInformation(oriented)
-    original_orientation = sitk.DICOMOrientImageFilter_GetOrientationFromDirectionCosines(
-        reference.GetDirection()
-    )
-    mask = sitk.DICOMOrient(mask, original_orientation)
-    if mask.GetSize() != reference.GetSize() or any(
-        not np.allclose(actual, expected, rtol=0, atol=1e-6)
-        for actual, expected in [
-            (mask.GetSpacing(), reference.GetSpacing()),
-            (mask.GetOrigin(), reference.GetOrigin()),
-            (mask.GetDirection(), reference.GetDirection()),
-        ]
-    ):
-        raise ValueError("ARG output physical grid differs from input")
-    mask.CopyInformation(reference)
-    sitk.WriteImage(mask, str(output), useCompression=True)
+    labels = restore(sliding_logits(prepared.data, plan, session), prepared, plan)
+    write_mask(labels, oriented, reference, output)
     return {
         "shape": list(reference.GetSize()),
         "preprocessed_shape": list(prepared.data.shape),

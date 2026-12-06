@@ -229,9 +229,8 @@ and selected only with `--package monai-label-service --group ...`.
 No type-error categories are disabled to pass these gates. Import Linter contracts
 in the root `pyproject.toml` layer the distributions (`vessel_rays` below the GPU
 runtimes, below model inference, below the service) and keep the service's
-adapters, tasks and schemas separated. The ARG, ModelO and ModelP tasks are
-independent; ModelO and ModelP share only `monai_service.models.ray_patch`, and
-`model_o_inference` and `model_p_inference` share only `ray_patch_inference`. The AST
+adapters, tasks and schemas separated. ARG and TA36 share the image workflow and `nnunet_onnx`. ModelO and ModelP
+share the ray-patch workflow and `ray_patch_inference`. Each task owns its predictor. The AST
 and subprocess boundary tests
 additionally pin each package's third-party allow-list and lazy imports.
 

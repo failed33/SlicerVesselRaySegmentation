@@ -14,31 +14,15 @@ from ta36_inference.runtime import predict_file
 from monai_service.serve import service_environment
 from vessel_deployment import from_env
 
+from .fixture_factory import write_plans
+
 
 def test_named_probability_ensemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bundle = tmp_path / "models/ta36"
     bundle.mkdir(parents=True)
     (bundle / "labels.json").write_text(json.dumps(LABELS))
     (bundle / "checkpoints.json").write_text("{}")
-    kwargs = {"is_seg": False, "order": 1, "order_z": 0, "force_separate_z": None}
-    config = {
-        "preprocessor_name": "DefaultPreprocessor",
-        "patch_size": [8, 8, 8],
-        "spacing": [1, 1, 1],
-        "normalization_schemes": ["ZScoreNormalization"],
-        "use_mask_for_norm": [False],
-        "resampling_fn_data": "resample_data_or_seg_to_shape",
-        "resampling_fn_probabilities": "resample_data_or_seg_to_shape",
-        "resampling_fn_data_kwargs": {**kwargs, "order": 3},
-        "resampling_fn_probabilities_kwargs": kwargs,
-    }
-    plans = {
-        "image_reader_writer": "SimpleITKIO",
-        "transpose_forward": [0, 1, 2],
-        "transpose_backward": [0, 1, 2],
-        "configurations": {"3d_fullres": config},
-    }
-    (bundle / "plans.json").write_text(json.dumps(plans))
+    write_plans(bundle, image_order=3)
     expected = np.full((8, 8, 8), 36, dtype=np.uint8)
     expected[:3] = 3
     for index, name in enumerate(MEMBERS):

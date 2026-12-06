@@ -29,7 +29,7 @@ from .messages import (
     inference_finished,
     models_found,
 )
-from .monai.contracts import ConnectionSettings, ModelDescriptor
+from .monai.contracts import ConnectionSettings, InputProfile, ModelDescriptor
 from .monai.images import InferenceResult
 from .monai.progress import PHASE_LABELS, RequestPhase
 from .tasks import TaskController
@@ -326,7 +326,6 @@ class WorkflowPanel:
             self._place_result,
             destination.currentNode(),
             destination.currentSegmentID(),
-            step is self.presegmentation_step,
         )
         self.tasks.prepare_inference()
         self._begin(step, PHASE_LABELS[RequestPhase.PREPARING])
@@ -369,18 +368,9 @@ class WorkflowPanel:
         except Exception as error:
             self.failed(error)
 
-    def _place_result(
-        self, output: Any, segment_id: str, select_for_centerlines: bool, result: InferenceResult
-    ) -> str:
-        if output is not None and (
-            self.logic.scene.GetNodeByID(output.GetID()) != output
-            or (segment_id and output.GetSegmentation().GetSegment(segment_id) is None)
-        ):
-            raise ValueError(
-                "The selected destination was removed. Select an output and run again."
-            )
+    def _place_result(self, output: Any, segment_id: str, result: InferenceResult) -> str:
         segmentation = self.logic.import_result(result, output, segment_id)
-        if select_for_centerlines:
+        if result.request.input_profile == InputProfile.IMAGE:
             self.vessel_segment.setCurrentNode(segmentation)
             self.vessel_segment.setCurrentSegmentID(segment_id)
         return created(segmentation) if output is None else added(segmentation, segment_id)

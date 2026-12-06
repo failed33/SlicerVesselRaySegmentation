@@ -9,7 +9,7 @@ from typing import Literal, cast
 import numpy as np
 import onnxruntime as ort
 from numpy.typing import NDArray
-from scipy.ndimage import find_objects, gaussian_filter, map_coordinates
+from scipy.ndimage import find_objects, gaussian_filter
 from skimage.transform import resize
 
 from nnunet_onnx.plans import Plan
@@ -47,42 +47,30 @@ def resample(
     """Resample a scalar volume between the supplied voxel spacings."""
     if data.shape[1:] == shape:
         return data
-    result = np.zeros((data.shape[0], *shape), dtype=data.dtype)
-    old_shape = data.shape[1:]
+    result = np.empty((data.shape[0], *shape), dtype=data.dtype)
     axis = separate_axis(current, target)
-    for channel, source in enumerate(data.astype(float, copy=False)):
+    for channel, values in enumerate(data):
+        source = values.astype(float, copy=False)
         if axis is None:
             result[channel] = resize(source, shape, order=order, mode="edge", anti_aliasing=False)
             continue
-        intermediate_shape = list(shape)
-        intermediate_shape[axis] = old_shape[axis]
-        intermediate = np.zeros(intermediate_shape, dtype=float)
-        plane_shape = tuple(size for index, size in enumerate(shape) if index != axis)
-        for index in range(old_shape[axis]):
-            plane: list[slice | int] = [slice(None)] * 3
-            plane[axis] = index
-            intermediate[tuple(plane)] = resize(
-                source[tuple(plane)],
-                plane_shape,
-                order=order,
-                mode="edge",
-                anti_aliasing=False,
-            )
-        if old_shape[axis] == shape[axis]:
-            result[channel] = intermediate
-        else:
-            coordinates = np.mgrid[tuple(slice(size) for size in shape)].astype(float)
-            for dim in range(3):
-                coordinates[dim] = (
-                    intermediate.shape[dim] / shape[dim] * (coordinates[dim] + 0.5) - 0.5
+        # The anisotropic plan interpolates in-plane and picks the nearest source
+        # slice through-plane. Consecutive target slices can share one resized plane.
+        planes = np.moveaxis(source, axis, 0)
+        target_planes = np.moveaxis(result[channel], axis, 0)
+        indices = (
+            (len(planes) / len(target_planes)) * (np.arange(len(target_planes)) + 0.5)
+        ).astype(int)
+        bounds = np.searchsorted(indices, np.arange(len(planes) + 1))
+        for plane, start, end in zip(planes, bounds[:-1], bounds[1:], strict=True):
+            if start != end:
+                target_planes[start:end] = resize(
+                    plane, target_planes.shape[1:], order=order, mode="edge", anti_aliasing=False
                 )
-            result[channel] = map_coordinates(intermediate, coordinates, order=0, mode="nearest")
     return result
 
 
-def preprocess(
-    data: Array, spacing: tuple[float, ...], plan: Plan, *, image_order: int = 1
-) -> Prepared:
+def preprocess(data: Array, spacing: tuple[float, ...], plan: Plan) -> Prepared:
     """Prepare a CT for the exported plan and retain native restoration metadata."""
     data = data.astype(np.float32).transpose((0, *(index + 1 for index in plan.transpose)))
     spacing = tuple(spacing[index] for index in plan.transpose)
@@ -102,7 +90,7 @@ def preprocess(
         round(old / new * size) for old, new, size in zip(spacing, plan.spacing, cropped_shape)
     )
     return Prepared(
-        resample(cropped, new_shape, spacing, plan.spacing, image_order),
+        resample(cropped, new_shape, spacing, plan.spacing, plan.image_order),
         bbox,
         before,
         cropped_shape,
