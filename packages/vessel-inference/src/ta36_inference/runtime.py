@@ -20,13 +20,13 @@ from skimage.measure import label
 from ta36_inference import LABELS, MEMBERS
 
 
-def probability_slabs(logits, shape, nearest_axis):
+def probability_slabs(logits, shape, nearest_axis, *, start=0):
     """Restore voxel-centred logits, then normalize across classes on the target grid."""
     axes = [(np.arange(n) + 0.5) * old / n - 0.5 for old, n in zip(logits.shape[1:], shape)]
     if nearest_axis is not None:
         axes[nearest_axis] = np.floor(axes[nearest_axis] + 0.5)
     step = max(1, (128 << 20) // (4 * logits.shape[0] * shape[1] * shape[2]))
-    for z in range(0, shape[0], step):
+    for z in range(start, shape[0], step):
         slab = slice(z, min(z + step, shape[0]))
         depth = axes[0][slab].clip(0, logits.shape[1] - 1)
         first = int(np.floor(depth[0]))
@@ -62,6 +62,7 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
     reference, oriented, prepared = read_ct(
         image, plan, resampler=cuda.resample_image if cuda else resample
     )
+    cuda_slices = {}
     shape = prepared.shape_cropped
     mask = np.zeros(prepared.shape_before, dtype=np.uint8)
     cropped = mask[prepared.bbox]
@@ -78,26 +79,30 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
             if name != MEMBERS[0]:
                 session = open_member(name)
                 providers[name] = provider_node_counts(session)
+            completed = 0
             if cuda is not None and providers[name].get("CUDAExecutionProvider"):
-                for slab, probabilities in cuda.probability_slabs(
-                    prepared.data, plan, session, shape, axis, len(LABELS)
-                ):
-                    cuda.accumulate(
-                        summed,
-                        slab,
-                        probabilities,
-                        first=name == MEMBERS[0],
-                        last=name == MEMBERS[-1],
-                        mask=cropped,
-                    )
-            else:
-                logits = sliding_logits(prepared.data, plan, session, classes=len(LABELS))
-                for slab, probabilities in probability_slabs(logits, shape, axis):
-                    summed[slab] += probabilities.swapaxes(0, 1)
-                    if name == MEMBERS[-1]:
-                        cropped[slab] = summed[slab].argmax(axis=1)
-                del logits
+                completed = cuda.accumulate_member(
+                    prepared.data,
+                    plan,
+                    session,
+                    shape,
+                    axis,
+                    summed,
+                    cropped,
+                    first=name == MEMBERS[0],
+                    last=name == MEMBERS[-1],
+                )
+            cuda_slices[name] = completed
+            if completed == shape[0]:
+                del session
+                continue
+            logits = sliding_logits(prepared.data, plan, session, classes=len(LABELS))
             del session
+            for slab, probabilities in probability_slabs(logits, shape, axis, start=completed):
+                summed[slab] += probabilities.swapaxes(0, 1)
+                if name == MEMBERS[-1]:
+                    cropped[slab] = summed[slab].argmax(axis=1)
+            del logits
         del summed
 
     components = label(cropped, background=0, connectivity=3)
@@ -109,5 +114,6 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
         "inference_runtime": "onnxruntime",
         "device_preference": device,
         "provider_node_counts": providers,
+        "cuda_restored_slices": cuda_slices,
         "plans_sha256": plan.sha256,
     }

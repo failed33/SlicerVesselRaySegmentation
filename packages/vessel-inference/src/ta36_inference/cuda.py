@@ -1,11 +1,11 @@
 """Blend CUDA patch outputs in depth order and restore completed planes immediately."""
 
 import itertools
+import warnings
 from importlib import import_module
 
 import numpy as np
 from nnunet_onnx.sliding_window import gaussian, resample, separate_axis, steps
-
 
 # CUDA wheels are available only in the accelerator worker environment.
 cp = import_module("cupy")
@@ -17,6 +17,16 @@ def resample_image(data, shape, current, target, order):
     """Match skimage's voxel-centred cubic interpolation and input-range clipping."""
     if shape == data.shape[1:] or separate_axis(current, target) is not None:
         return resample(data, shape, current, target, order)
+    try:
+        # Release cubic interpolation scratch before cuDNN chooses its workspace.
+        with cp.cuda.using_allocator(cp.cuda.MemoryPool().malloc):
+            return _zoom(data, shape, order)
+    except cp.cuda.memory.OutOfMemoryError:
+        warnings.warn("CUDA memory exhausted during CT resampling; using CPU", RuntimeWarning)
+    return resample(data, shape, current, target, order)
+
+
+def _zoom(data, shape, order):
     source = cp.asarray(data[0], dtype=cp.float64)
     factors = np.asarray(shape) / source.shape
     image = ndimage.zoom(source, factors, order=order, mode="nearest", grid_mode=True)
@@ -91,12 +101,24 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes):
             counts[keep:] = 0
 
 
-def accumulate(summed, slab, probabilities, *, first, last, mask):
-    """Transfer each native score slab only when another model needs it."""
-    scores = probabilities.swapaxes(0, 1)
-    if not first:
-        scores += cp.asarray(summed[slab])
-    if last:
-        mask[slab] = scores.argmax(axis=1).astype(cp.uint8).get()
-    else:
-        summed[slab] = scores.get()
+def accumulate_member(data, plan, session, shape, axis, summed, mask, *, first, last):
+    """Return the committed depth so a memory-limited GPU can continue on the CPU."""
+    completed = 0
+    try:
+        with cp.cuda.using_allocator(cp.cuda.MemoryPool().malloc):
+            for slab, probabilities in probability_slabs(
+                data, plan, session, shape, axis, summed.shape[1]
+            ):
+                scores = probabilities.swapaxes(0, 1)
+                if not first:
+                    scores += cp.asarray(summed[slab])
+                if last:
+                    mask[slab] = scores.argmax(axis=1).astype(cp.uint8).get()
+                else:
+                    summed[slab] = scores.get()
+                completed = slab.stop
+    except cp.cuda.memory.OutOfMemoryError:
+        warnings.warn(
+            "CUDA memory exhausted during TA36 stitching; continuing on CPU", RuntimeWarning
+        )
+    return completed
