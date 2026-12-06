@@ -1,0 +1,73 @@
+"""Blend CUDA patch outputs in depth order and restore completed planes immediately."""
+
+import itertools
+
+import cupy as cp
+import numpy as np
+from cupyx.scipy.ndimage import map_coordinates
+from cupyx.scipy.special import softmax
+from nnunet_onnx.sliding_window import gaussian, steps
+
+
+def probability_slabs(data, plan, session, shape, nearest_axis, classes):
+    spatial = data.shape[1:]
+    padding = [max(0, patch - size) for patch, size in zip(plan.patch, spatial)]
+    offsets = [pad // 2 for pad in padding]
+    if any(padding):
+        data = np.pad(data, [(0, 0), *((pad // 2, pad - pad // 2) for pad in padding)])
+    starts = [steps(size, patch) for size, patch in zip(data.shape[1:], plan.patch)]
+    axes = [(np.arange(n) + 0.5) * old / n - 0.5 for old, n in zip(spatial, shape)]
+    if nearest_axis is not None:
+        axes[nearest_axis] = np.floor(axes[nearest_axis] + 0.5)
+    z_axis, y_axis, x_axis = [
+        axis.clip(0, old - 1) + offset for axis, old, offset in zip(axes, spatial, offsets)
+    ]
+    y_axis, x_axis = cp.asarray(y_axis), cp.asarray(x_axis)
+    depth, height, width = plan.patch
+    # Plane zero carries the last preceding plane for interpolation across tile groups.
+    plane_shape = (depth + 1, *data.shape[2:])
+    logits = cp.zeros((classes, *plane_shape), cp.float16)
+    counts = cp.zeros(plane_shape, cp.float16)
+    weight = cp.asarray(gaussian(plan.patch))
+    output = cp.empty((1, classes, *plan.patch), cp.float32)
+    binding = session.io_binding()
+    binding.bind_output("logits", "cuda", 0, np.float32, output.shape, output.data.ptr)
+    next_native = 0
+    slab_depth = max(1, (128 << 20) // (4 * classes * shape[1] * shape[2]))
+    for z, next_z in zip(starts[0], [*starts[0][1:], data.shape[1]]):
+        for y, x in itertools.product(*starts[1:]):
+            tile = data[:, z : z + depth, y : y + height, x : x + width]
+            binding.bind_cpu_input("image", np.ascontiguousarray(tile[None]))
+            # ORT and CuPy own separate streams. Finish reading the reusable output
+            # before ORT overwrites it, then wait for the next prediction.
+            cp.cuda.get_current_stream().synchronize()
+            session.run_with_iobinding(binding)
+            binding.synchronize_outputs()
+            region = (slice(1, None), slice(y, y + height), slice(x, x + width))
+            output[0] *= weight
+            target = logits[(slice(None), *region)]
+            cp.add(target, output[0], out=target, dtype=cp.float32)
+            counts[region] += weight
+
+        stop = int(np.searchsorted(z_axis, next_z - 1, side="right"))
+        for start in range(next_native, stop, slab_depth):
+            slab = slice(start, min(start + slab_depth, stop))
+            local_z = z_axis[slab] - z + 1
+            first, last = int(np.floor(local_z[0])), int(np.ceil(local_z[-1])) + 1
+            grid = cp.stack(cp.meshgrid(cp.asarray(local_z - first), y_axis, x_axis, indexing="ij"))
+            normalized = logits[:, first:last] / counts[first:last]
+            restored = cp.stack(
+                [
+                    map_coordinates(channel.astype(cp.float32), grid, order=1, mode="nearest")
+                    for channel in normalized
+                ]
+            )
+            yield slab, softmax(restored, axis=0).astype(cp.float16).get()
+        next_native = stop
+        if next_z < data.shape[1]:
+            delta = next_z - z
+            keep = depth + 1 - delta
+            logits[:, :keep] = logits[:, delta:].copy()
+            counts[:keep] = counts[delta:].copy()
+            logits[:, keep:] = 0
+            counts[keep:] = 0

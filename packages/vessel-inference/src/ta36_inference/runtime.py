@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -73,13 +74,19 @@ def predict_file(image: Path, bundle: Path, output: Path, device: Device = "auto
             options.intra_op_num_threads = 4
             session = create_session(bundle / f"{name}.onnx", device=device, options=options)
             providers[name] = provider_node_counts(session)
-            logits = sliding_logits(prepared.data, plan, session, classes=len(LABELS))
-            del session
-            for slab, probabilities in probability_slabs(logits, shape, axis):
+            if providers[name].get("CUDAExecutionProvider") and find_spec("cupy") is not None:
+                from ta36_inference.cuda import probability_slabs as cuda_slabs
+
+                slabs = cuda_slabs(prepared.data, plan, session, shape, axis, len(LABELS))
+            else:
+                logits = sliding_logits(prepared.data, plan, session, classes=len(LABELS))
+                slabs = probability_slabs(logits, shape, axis)
+                del logits
+            for slab, probabilities in slabs:
                 summed[slab] += probabilities.swapaxes(0, 1)
                 if name == MEMBERS[-1]:
                     cropped[slab] = summed[slab].argmax(axis=1)
-            del logits
+            del session
         del summed
 
     components = label(cropped, background=0, connectivity=3)
