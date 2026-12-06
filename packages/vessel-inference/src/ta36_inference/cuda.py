@@ -33,7 +33,28 @@ def _zoom(data, shape, order):
     return cp.clip(image, source.min(), source.max()).astype(cp.float32).get()[None]
 
 
-def probability_slabs(data, plan, session, shape, nearest_axis, classes, *, selected=None):
+def _restore_points(logits, counts, coordinates):
+    """Trilinearly interpolate only requested voxels, rounding normalized logits to half."""
+    low = [cp.floor(axis).astype(cp.int32) for axis in coordinates]
+    high = [cp.minimum(index + 1, n - 1) for index, n in zip(low, counts.shape)]
+    fraction = [axis - lower for axis, lower in zip(coordinates, low)]
+    restored = cp.zeros((logits.shape[0], coordinates[0].size), cp.float64)
+    for corner in itertools.product((0, 1), repeat=3):
+        at = tuple((high if bit else low)[dim] for dim, bit in enumerate(corner))
+        weight = 1.0
+        for bit, part in zip(corner, fraction):
+            weight = weight * (part if bit else 1.0 - part)
+        denominator = counts[at]
+        value = logits[(slice(None), *at)] / cp.where(denominator == 0, cp.float16(1), denominator)
+        restored += value * weight
+    if not bool(cp.all(cp.isfinite(restored))):
+        raise ValueError("Non-finite sliding-window logits")
+    return softmax(restored.astype(cp.float32), axis=0).astype(cp.float16)
+
+
+def probability_slabs(
+    data, plan, session, shape, nearest_axis, classes, *, selected=None, points=None
+):
     selection = None if selected is None else iter(selected)
     spatial = data.shape[1:]
     padding = [max(0, patch - size) for patch, size in zip(plan.patch, spatial)]
@@ -79,26 +100,41 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes, *, sele
             counts[region] += weight
 
         stop = int(np.searchsorted(z_axis, next_z - 1, side="right"))
-        for start in range(next_native, stop, slab_depth):
-            slab = slice(start, min(start + slab_depth, stop))
-            local_z = z_axis[slab] - z + 1
-            first, last = int(np.floor(local_z[0])), int(np.ceil(local_z[-1])) + 1
-            grid = cp.stack(cp.meshgrid(cp.asarray(local_z - first), y_axis, x_axis, indexing="ij"))
-            divisor = counts[first:last]
-            if selection is not None:
-                divisor = cp.where(divisor == 0, cp.float16(1), divisor)
-            normalized = logits[:, first:last] / divisor
-            restored = cp.stack(
-                [
-                    ndimage.map_coordinates(
-                        channel.astype(cp.float32), grid, order=1, mode="nearest"
-                    )
-                    for channel in normalized
-                ]
-            )
-            if not bool(cp.all(cp.isfinite(restored))):
-                raise ValueError("Non-finite sliding-window logits")
-            yield slab, softmax(restored, axis=0).astype(cp.float16)
+        if points is not None:
+            plane = shape[1] * shape[2]
+            begin, end = np.searchsorted(points, [next_native * plane, stop * plane])
+            for start in range(begin, end, 65536):
+                slab = slice(start, min(start + 65536, end))
+                iz, iy, ix = np.unravel_index(points[slab], shape)
+                coords = (
+                    cp.asarray(z_axis[iz] - z + 1),
+                    y_axis[cp.asarray(iy)],
+                    x_axis[cp.asarray(ix)],
+                )
+                yield slab, _restore_points(logits, counts, coords)
+        else:
+            for start in range(next_native, stop, slab_depth):
+                slab = slice(start, min(start + slab_depth, stop))
+                local_z = z_axis[slab] - z + 1
+                first, last = int(np.floor(local_z[0])), int(np.ceil(local_z[-1])) + 1
+                grid = cp.stack(
+                    cp.meshgrid(cp.asarray(local_z - first), y_axis, x_axis, indexing="ij")
+                )
+                divisor = counts[first:last]
+                if selection is not None:
+                    divisor = cp.where(divisor == 0, cp.float16(1), divisor)
+                normalized = logits[:, first:last] / divisor
+                restored = cp.stack(
+                    [
+                        ndimage.map_coordinates(
+                            channel.astype(cp.float32), grid, order=1, mode="nearest"
+                        )
+                        for channel in normalized
+                    ]
+                )
+                if not bool(cp.all(cp.isfinite(restored))):
+                    raise ValueError("Non-finite sliding-window logits")
+                yield slab, softmax(restored, axis=0).astype(cp.float16)
         next_native = stop
         if next_z < data.shape[1]:
             delta = next_z - z
@@ -110,14 +146,14 @@ def probability_slabs(data, plan, session, shape, nearest_axis, classes, *, sele
 
 
 def accumulate_member(
-    data, plan, session, shape, axis, summed, mask, *, first, last, selected=None
+    data, plan, session, shape, axis, summed, mask, *, first, last, selected=None, points=None
 ):
     """Return the committed depth so a memory-limited GPU can continue on the CPU."""
     completed = 0
     try:
         with cp.cuda.using_allocator(cp.cuda.MemoryPool().malloc):
             for slab, probabilities in probability_slabs(
-                data, plan, session, shape, axis, summed.shape[1], selected=selected
+                data, plan, session, shape, axis, summed.shape[1], selected=selected, points=points
             ):
                 scores = probabilities.swapaxes(0, 1)
                 if not first:
