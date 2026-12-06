@@ -11,6 +11,7 @@ from nnunet_onnx.sliding_window import gaussian, resample, separate_axis, steps
 cp = import_module("cupy")
 ndimage = import_module("cupyx.scipy.ndimage")
 softmax = import_module("cupyx.scipy.special").softmax
+_copy_planes = cp.ElementwiseKernel("T src", "T dst", "dst = src", "ta36_copy_disjoint_planes")
 
 
 def resample_image(data, shape, current, target, order):
@@ -159,12 +160,14 @@ def probability_slabs(
             if next_z < data.shape[1]:
                 delta = next_z - z
                 keep = depth + 1 - delta
-                # Move contiguous, disjoint ranges in stream order. Copying all
-                # overlapping channels at once can require gigabytes of scratch.
+                # Moving disjoint depth ranges in order makes in-place writes safe.
+                # A CuPy array assignment would copy the entire aliased input.
                 for start in range(0, keep, delta):
                     stop = min(start + delta, keep)
-                    for channel in itertools.chain(logits, (counts,)):
-                        cp.copyto(channel[start:stop], channel[start + delta : stop + delta])
+                    src = slice(start + delta, stop + delta)
+                    dst = slice(start, stop)
+                    _copy_planes(logits[:, src], logits[:, dst])
+                    cp.copyto(counts[dst], counts[src])
                 logits[:, keep:] = 0
                 counts[keep:] = 0
     finally:
