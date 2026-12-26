@@ -438,6 +438,17 @@ class VesselRaySegmentationTest(ScriptedLoadableModuleTest):
             ]
             self.assertEqual(len({label.minimumWidth for label in labels}), 1)
             self.assertGreater(labels[0].minimumWidth, 0)
+            feedback = panel.setup_step.feedback
+            feedback.finish("Server unreachable.")
+            minimum_width = feedback.widget.minimumSizeHint.width()
+            try:
+                feedback.finish("Check the server URL. " * 20 + "https://server/" + "x" * 128)
+                self.assertEqual(feedback.widget.minimumSizeHint.width(), minimum_width)
+                self.assertGreater(
+                    feedback.status.heightForWidth(240), feedback.status.heightForWidth(480)
+                )
+            finally:
+                feedback.finish("")
         panel.timeout.value = 120
         self.assertEqual(parameters.timeoutSeconds, 120)
         if not panel.logic.centerlines_available():

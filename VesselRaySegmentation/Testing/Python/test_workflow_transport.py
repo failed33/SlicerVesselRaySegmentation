@@ -243,17 +243,15 @@ def test_session_inference_sends_only_parameters_and_decodes_the_response(label_
     assert result.metadata == {"test_only": True}
 
 
-def test_unreachable_server_names_its_url_and_logs_the_cause(caplog):
+def test_unreachable_server_reports_connection_failure_and_logs_the_cause(caplog):
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         endpoint = f"http://127.0.0.1:{unused.getsockname()[1]}"
-    with pytest.raises(contracts.MonaiClientError) as failure:
-        client.fetch_models(contracts.ConnectionSettings(endpoint, 2))
-    # Nothing was sent, so the message neither calls the connection lost nor quotes an errno.
-    assert str(failure.value) == (
-        f"The server is not reachable at {endpoint}. Check the URL and that the server is running."
-    )
-    assert endpoint in caplog.text and "refused" in caplog.text.lower()
+        with pytest.raises(contracts.MonaiClientError) as failure:
+            client.fetch_models(contracts.ConnectionSettings(endpoint, 2))
+    assert str(failure.value) == "Check the URL and make sure the server is running."
+    assert failure.value.__cause__ is not None
+    assert f"No connection to {endpoint}: {failure.value.__cause__}" in caplog.text
 
 
 def test_session_deletion_is_idempotent(label_server, tmp_path):
