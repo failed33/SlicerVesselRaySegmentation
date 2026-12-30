@@ -87,7 +87,7 @@ def _assign_cells(voxels: np.ndarray, stride: int) -> tuple[np.ndarray, int]:
     """Number the occupied cells in ZYX order; return the cell of each voxel and the count."""
     blocks = voxels // stride
     shape = tuple(blocks.max(axis=0) + 1)
-    occupied, cells = np.unique(np.ravel_multi_index(blocks.T, shape), return_inverse=True)
+    occupied, cells = np.unique(np.ravel_multi_index(tuple(blocks.T), shape), return_inverse=True)
     return cells, len(occupied)
 
 
@@ -95,8 +95,9 @@ def _touching_cells(volume: np.ndarray, size: int) -> np.ndarray:
     """List each pair of cells that share a voxel face inside the branch once."""
     pairs = []
     for axis in range(3):
-        rolled = np.moveaxis(volume, axis, 0)
-        left, right = rolled[:-1], rolled[1:]
+        size_along = volume.shape[axis]
+        left = volume.take(range(size_along - 1), axis)
+        right = volume.take(range(1, size_along), axis)
         touching = (left >= 0) & (right >= 0) & (left != right)
         pairs.append(np.stack([left[touching], right[touching]], axis=1))
     ordered = np.sort(np.concatenate(pairs).astype(np.int64), axis=1)
