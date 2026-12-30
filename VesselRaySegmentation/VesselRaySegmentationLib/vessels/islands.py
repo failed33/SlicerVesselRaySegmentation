@@ -31,7 +31,7 @@ class SizeScale:
 class Islands:
     """26-connected islands inside the mask's bounding box; label 0 is background."""
 
-    box: tuple[slice, slice, slice]
+    box: tuple[slice, ...]
     labels: np.ndarray
     sizes: np.ndarray  # voxels per label; sizes[0] is the background and always 0
 
@@ -72,8 +72,8 @@ def find_islands(mask: np.ndarray) -> Islands:
     """
     from scipy import ndimage
 
-    found = ndimage.find_objects(mask.astype(np.uint8))
-    box = found[0] if found else (slice(0, 0), slice(0, 0), slice(0, 0))
+    (found,) = ndimage.find_objects(mask.astype(np.uint8), max_label=1)
+    box = found or (slice(0, 0), slice(0, 0), slice(0, 0))
     labels = np.zeros(mask[box].shape, np.int32)  # ndimage.label's default output type
     ndimage.label(mask[box], ndimage.generate_binary_structure(3, 3), output=labels)
     sizes = np.bincount(labels.ravel(), minlength=1)

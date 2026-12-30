@@ -6,7 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = []
 
 [dependency-groups]
-dev = ["import-linter==2.16", "pyrefly==0.55.0", "ruff==0.15.6"]
+dev = ["import-linter==2.16", "pyrefly==0.55.0", "ruff==0.15.6", "scipy-stubs==1.18.1.1"]
 
 [tool.uv]
 package = false
@@ -41,7 +41,7 @@ conflicts = [
 [tool.uv.workspace]
 members = ["packages/*", "deployment/monai", "VesselRaySegmentation"]
 
-# The three packages name some test modules alike; importlib mode keeps them apart.
+# The packages name some test modules alike; importlib mode keeps them apart.
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
 
@@ -66,6 +66,7 @@ python-version = "3.12"
 python-interpreter-path = ".venv/bin/python"
 search-path = [
     "packages/vessel-rays/src",
+    "packages/vessel-calcium-cleanup/src",
     "packages/vessel-gpu/src",
     "packages/vessel-inference/src",
     "deployment/monai",
@@ -111,6 +112,7 @@ ignore-missing-imports = [
 [tool.importlinter]
 root_packages = [
     "vessel_rays",
+    "vessel_calcium_cleanup",
     "dawn_ort",
     "cuda_ort",
     "arg_inference",
@@ -135,7 +137,7 @@ layers = [
     "label_inference | model_artifacts",
     "arg_inference | ta36_inference | model_o_inference | model_p_inference",
     "nnunet_onnx | ray_patch_inference",
-    "dawn_ort | cuda_ort",
+    "dawn_ort | cuda_ort | vessel_calcium_cleanup",
     "vessel_rays",
 ]
 
@@ -145,6 +147,7 @@ name = "Shared inference is independent of the Slicer application"
 type = "forbidden"
 source_modules = [
     "vessel_rays",
+    "vessel_calcium_cleanup",
     "ray_patch_inference",
     "model_o_inference",
     "model_p_inference",
@@ -157,6 +160,23 @@ source_modules = [
     "label_inference",
 ]
 forbidden_modules = ["VesselRaySegmentationLib", "slicer", "vtk", "qt", "ctk"]
+
+[[tool.importlinter.contracts]]
+id = "calcium-cleanup-layers"
+name = "Label cleanup composes its steps, evidence, geometry and settings downwards"
+type = "layers"
+containers = ["vessel_calcium_cleanup"]
+exhaustive = true
+layers = [
+    "_label",
+    "_api | _casting | _lumen",
+    "_source | _inputs",
+    "_agreement | _fusion | _sampling | _far_wall",
+    "_components | _graph | _rays",
+    "_surfaces | _hu",
+    "_geometry",
+    "_config | _types",
+]
 
 [[tool.importlinter.contracts]]
 id = "workflow-library-host"

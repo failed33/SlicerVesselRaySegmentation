@@ -18,6 +18,7 @@ The rest is AI generated slop, as I haven't cleaned it up.
 | --- | --- |
 | `VesselRaySegmentation/` | Production Slicer workflow; its library installs as `vessel-ray-segmentation` |
 | `packages/vessel-rays/` | Installable ray lattice and CT profile sampling library |
+| `packages/vessel-calcium-cleanup/` | Installable label cleanup: CTA lumen without wall calcium |
 | `packages/vessel-gpu/` | Installable Dawn/CUDA device hosts and pinned native/WASM builds |
 | `packages/vessel-inference/` | Installable ARG/ModelO runtime |
 | `deployment/monai/` | MONAI Label service, worker images and service tests |
@@ -74,7 +75,8 @@ reused. Both hosts run shared Python preparation and deterministic GPU fixtures;
 the browser selects its own WebGPU implementation. These jobs use standard public
 GitHub-hosted runners and explicitly identify software GPU adapters.
 
-See [ray library](packages/vessel-rays/README.md), [GPU hosts](packages/vessel-gpu/README.md),
+See [ray library](packages/vessel-rays/README.md), [label
+cleanup](packages/vessel-calcium-cleanup/README.md), [GPU hosts](packages/vessel-gpu/README.md),
 [inference packaging](packages/vessel-inference/README.md) and
 [MONAI service packaging](deployment/monai/README.md) for build and run commands.
 The extension archive, server containers, Python wheels and native asset ZIP are

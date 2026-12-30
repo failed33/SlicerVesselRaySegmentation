@@ -1,0 +1,2 @@
+# These frozen synthetic arrays contain no source scans.
+!*.npz
