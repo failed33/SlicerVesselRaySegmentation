@@ -126,8 +126,21 @@ def _physical_prefix(
 def physical_lengths(
     lattice: np.ndarray, shape: tuple[int, ...], length: int, scale: int
 ) -> np.ndarray:
-    """Count each ray's samples, up to ``length``, before its first volume exit."""
-    return _physical_prefix(lattice, shape, length, scale)[2].sum(axis=1)
+    """Count each ray's samples, up to ``length``, before its first volume exit.
+
+    Coordinates change monotonically, so a ray whose first sample lies inside stays inside
+    until one axis passes its last coordinate that rounds, half to even, into the volume.
+    """
+    rows = np.asarray(lattice, dtype=np.int64)
+    origins, steps = rows[:, :3], rows[:, 3:]
+    extent = np.asarray(shape, dtype=np.int64)
+    lowest = -(scale // 2)
+    highest = (extent - 1) * scale + scale // 2 - (extent - 1) % 2
+    first = origins + steps
+    inside = np.all((first >= lowest) & (first <= highest), axis=1)
+    distance = np.where(steps > 0, highest - origins, origins - lowest)
+    counts = np.where(steps == 0, length, distance // np.maximum(np.abs(steps), 1))
+    return np.where(inside, np.minimum(counts.min(axis=1), length), 0)
 
 
 def sample_lattice(

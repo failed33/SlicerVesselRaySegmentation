@@ -91,17 +91,26 @@ def context_bounds(
     return lower - corner, upper - corner
 
 
+def crop_volume(
+    volume_zyx: np.ndarray,
+    lower_zyx: Sequence[int] | np.ndarray,
+    shape_zyx: Sequence[int] | np.ndarray,
+) -> np.ndarray:
+    """Return a float32 copy of a source box, repeating edge voxels beyond the CT."""
+    indices = [
+        np.clip(np.arange(start, start + size), 0, extent - 1)
+        for start, size, extent in zip(lower_zyx, shape_zyx, volume_zyx.shape, strict=True)
+    ]
+    return np.asarray(volume_zyx[np.ix_(*indices)], dtype=np.float32)
+
+
 def crop_context(
     volume_zyx: np.ndarray,
     lower_zyx: Sequence[int] | np.ndarray,
     shape_zyx: Sequence[int] | np.ndarray,
 ) -> np.ndarray:
     """Return float32 HU / 1000 of a source box, repeating edge voxels beyond the CT."""
-    indices = [
-        np.clip(np.arange(start, start + size), 0, extent - 1)
-        for start, size, extent in zip(lower_zyx, shape_zyx, volume_zyx.shape, strict=True)
-    ]
-    context = np.asarray(volume_zyx[np.ix_(*indices)], dtype=np.float32)
+    context = crop_volume(volume_zyx, lower_zyx, shape_zyx)
     context /= np.float32(1000)
     return context
 
