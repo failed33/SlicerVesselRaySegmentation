@@ -17,10 +17,6 @@ def generate_fibonacci_sphere(n: int) -> np.ndarray:
     Returns:
         (n, 3) float64 array of unit vectors in ZYX order.
     """
-    if type(n) is not int or n < 0:
-        raise ValueError("direction count must be a non-negative integer")
-    if n == 0:
-        return np.empty((0, 3), dtype=np.float64)
     golden_ratio = (1 + np.sqrt(5)) / 2
     indices = np.arange(n)
     # Latitude: evenly spaced in [-1, 1]
@@ -54,14 +50,6 @@ def weight_directions_by_tangent(
     Returns:
         (num_rays, 3) unit vectors sorted by descending weight.
     """
-    if type(num_rays) is not int or not 0 <= num_rays <= len(directions):
-        raise ValueError("num_rays must be an integer within the supplied direction count")
-    if directions.ndim != 2 or directions.shape[1] != 3 or not np.isfinite(directions).all():
-        raise ValueError("directions must contain finite ZYX vectors")
-    if tangent.shape != (3,) or not np.isfinite(tangent).all():
-        raise ValueError("tangent must contain one finite ZYX vector")
-    if not np.isfinite(min_weight) or not 0 <= min_weight <= 1:
-        raise ValueError("min_weight must lie in [0, 1]")
     tangent_norm = np.linalg.norm(tangent)
     if tangent_norm < _NEAR_ZERO:
         return directions[:num_rays].copy()

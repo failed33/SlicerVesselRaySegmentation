@@ -1,10 +1,10 @@
-"""Lumen construction from synthetic CTA vessels, plaque and label defects."""
+"""Lumen shaping on synthetic vessels with plaque and label defects."""
 
 import numpy as np
 import pytest
 from scipy import ndimage
-from vessel_calcium_cleanup import (
-    LumenRecipe,
+from vessel_calcium_cleanup import LumenSettings
+from vessel_calcium_cleanup._lumen import (
     peel_edge,
     remove_far_layer,
     remove_fragments,
@@ -15,7 +15,7 @@ from vessel_calcium_cleanup import (
 FULL = np.ones((3, 3, 3), dtype=bool)
 SPACING = (0.5, 0.4, 0.4)
 AXIS = 16
-RECIPE = LumenRecipe()
+SETTINGS = LumenSettings()
 
 
 def _distance() -> np.ndarray:
@@ -24,7 +24,7 @@ def _distance() -> np.ndarray:
 
 
 def _scan(hu: np.ndarray, spacing: tuple[float, float, float] = SPACING) -> np.ndarray:
-    """Blur an ideal HU map like a CTA kernel."""
+    """Blur an ideal HU map like a CT kernel."""
     return ndimage.gaussian_filter(hu, 0.4 / np.asarray(spacing)).astype(np.float32)
 
 
@@ -36,11 +36,12 @@ def _label(radius: float) -> np.ndarray:
 
 
 def _edit(volume, label, spacing=SPACING, detected=None):
-    contrast = vessel_contrast(volume, label, RECIPE)
-    vessel = peel_edge(label, contrast, spacing, RECIPE)
+    spacing = np.asarray(spacing)
+    contrast = vessel_contrast(volume, label, SETTINGS)
+    vessel = peel_edge(label, contrast, spacing, SETTINGS)
     detected = np.zeros_like(vessel) if detected is None else detected
-    opened = remove_plaque(vessel, detected, contrast, RECIPE)
-    return vessel, remove_fragments(opened.lumen, opened.plaque, spacing, RECIPE)
+    lumen, plaque = remove_plaque(vessel, detected, contrast, SETTINGS)
+    return vessel, remove_fragments(lumen, plaque, spacing, SETTINGS)
 
 
 @pytest.mark.parametrize("radius", (1, 2, 5))
@@ -103,22 +104,27 @@ def test_only_the_layer_behind_wall_plaque_is_removed() -> None:
     vessel = (np.abs(z - 20) < 15) & (np.abs(y - AXIS) <= 5) & (np.abs(x - AXIS) <= 7)
     segment = vessel & (np.abs(z - 20) <= 3)
     plaque, behind = segment & (x >= 19) & (x <= 20), segment & (x > 20)
-    lumen, owners = vessel & ~plaque, np.where(vessel, 0, -1)
+    lumen, branches = vessel & ~plaque, np.where(vessel, 0, -1)
     paths = [np.array([[level, AXIS, AXIS] for level in range(6, 35)], dtype=float)]
 
-    cleaned = remove_far_layer(lumen, plaque, owners, paths, SPACING, RECIPE)
+    cleaned = remove_far_layer(lumen, plaque, branches, paths, np.array(SPACING), SETTINGS.far_wall)
 
     assert not cleaned[behind & (np.abs(y - AXIS) <= 3)].any()
     np.testing.assert_array_equal(cleaned[~behind], lumen[~behind])
 
     # A residual lumen stays when it is the only connection or plaque covers the centerline.
     segment_end = lumen & ~((z > 23) & (x <= 20))
-    kept = remove_far_layer(segment_end, plaque, owners, paths, SPACING, RECIPE)
+    kept = remove_far_layer(
+        segment_end, plaque, branches, paths, np.array(SPACING), SETTINGS.far_wall
+    )
     assert ndimage.label(kept, FULL)[1] == ndimage.label(segment_end, FULL)[1] == 1
     stenosis = segment & (x <= 20)
     open_lumen = vessel & ~stenosis
     np.testing.assert_array_equal(
-        remove_far_layer(open_lumen, stenosis, owners, paths, SPACING, RECIPE), open_lumen
+        remove_far_layer(
+            open_lumen, stenosis, branches, paths, np.array(SPACING), SETTINGS.far_wall
+        ),
+        open_lumen,
     )
 
 
@@ -130,12 +136,3 @@ def test_pieces_below_the_minimum_volume_are_removed() -> None:
     lumen, final = _edit(volume, label)
 
     assert lumen[11, 5, 5] and not final[8:15, 2:9, 2:9].any()
-
-
-def test_recipe_round_trips_and_rejects_inconsistent_thresholds() -> None:
-    recipe = LumenRecipe(plaque_growth=1.3)
-    assert LumenRecipe.from_record(recipe.to_record()) == recipe
-    with pytest.raises(ValueError, match="thresholds"):
-        LumenRecipe(plaque_growth=1.6)
-    with pytest.raises(ValueError, match="nonempty"):
-        vessel_contrast(np.zeros((4, 4, 4)), np.zeros((4, 4, 4), bool), recipe)

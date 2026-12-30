@@ -1,21 +1,21 @@
-"""Local physical surface support for bulk, thin sheets and curved candidate rims."""
+"""Tell solid calcium and curved plaque surfaces from noise by their shape."""
 
 from __future__ import annotations
 
 from itertools import product
-from typing import cast
 
 import numpy as np
+from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from ._geometry import label_coordinates
-from ._types import BoolArray
+from ._voxels import FACES, NEIGHBORS, piece_boxes
 
-_NEIGHBORS = 32
+_PLANE_NEIGHBORS, _PLANE_RADIUS_MM = 32, 1.5
+_MINIMUM_PATCH_VOXELS = 9
 _QUERY_CHUNK = 2048
 _EDGES = np.array([p for p in product((-1, 0, 1), repeat=3) if any(p)], dtype=np.int64)
 _U, _V = np.triu_indices(len(_EDGES), 1)
-# Primitive cells have no missing interior lattice point, unlike hollow diamonds.
+# Two edges span a filled cell only if no lattice point lies inside it.
 _PRIMITIVE = np.gcd.reduce(np.abs(np.cross(_EDGES[_U], _EDGES[_V])), axis=1) == 1
 _U, _V = _U[_PRIMITIVE], _V[_PRIMITIVE]
 _DIAGONALS = _EDGES[_U] + _EDGES[_V]
@@ -30,44 +30,82 @@ _QUAD_OFFSETS = tuple(
 )
 
 
-def _local_covariance(
-    points: np.ndarray, radius_mm: float
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Bound query/moment storage by chunk size times the fixed neighbor cap."""
+def body_support(
+    mask: np.ndarray, normal: np.ndarray, spacing: np.ndarray, minimum_bulk_voxels: int
+) -> np.ndarray:
+    """Keep the parts of a mask that have the shape of calcium and touch normal lumen.
+
+    Pieces of at least ``minimum_bulk_voxels`` keep their solid parts. Every piece keeps its
+    surfaces.
+    """
+    supported = np.zeros_like(mask)
+    pieces, _ = ndimage.label(mask, NEIGHBORS)
+    for piece, box in enumerate(piece_boxes(pieces, 1), 1):
+        body = pieces[box] == piece
+        size = np.count_nonzero(body)
+        if size < min(minimum_bulk_voxels, _MINIMUM_PATCH_VOXELS):
+            continue
+        if not np.any(ndimage.binary_dilation(normal[box], NEIGHBORS) & body):
+            continue
+        kept = np.zeros_like(body)
+        if size >= minimum_bulk_voxels:
+            kept = body & ndimage.binary_dilation(ndimage.binary_erosion(body, FACES), NEIGHBORS)
+        if np.count_nonzero(kept) < size:
+            kept[body] |= surface_support(np.argwhere(body), spacing)
+        supported[box] |= kept
+    return supported
+
+
+def surface_support(voxels: np.ndarray, spacing: np.ndarray) -> np.ndarray:
+    """Keep the voxels that form filled surface patches.
+
+    A voxel starts a patch if its neighbors spread in a plane, not along a wire, and filled
+    lattice cells surround it in that plane. Patches need nine connected voxels.
+    """
+    if len(voxels) < _MINIMUM_PATCH_VOXELS:
+        return np.zeros(len(voxels), dtype=bool)
+    counts, flatness, axes = _fit_planes((voxels - voxels[0]) * spacing)
+    eligible = (counts >= 6) & (flatness >= 0.2)
+    witnesses = _surrounded_cells(voxels, spacing, axes, eligible)
+    return _patch_sizes(voxels, witnesses) >= _MINIMUM_PATCH_VOXELS
+
+
+def _fit_planes(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fit a plane to the neighbors of each point.
+
+    Returns the neighbor counts, the ratio of the two largest variances and the plane axes.
+    """
     tree = cKDTree(points)
-    counts = np.zeros(len(points), dtype=np.int16)
-    ratios = np.zeros(len(points))
-    axes = np.zeros((len(points), 3, 2))
-    for start in range(0, len(points), _QUERY_CHUNK):
-        stop = min(start + _QUERY_CHUNK, len(points))
-        distances, indices = cast(
-            tuple[np.ndarray, np.ndarray],
-            tree.query(
-                points[start:stop],
-                k=min(_NEIGHBORS, len(points)),
-                distance_upper_bound=np.nextafter(radius_mm, np.inf),
-                workers=4 if stop - start >= _QUERY_CHUNK else 1,
-            ),
-        )
-        if distances.ndim == 1:
-            distances, indices = distances[:, None], indices[:, None]
-        valid = np.isfinite(distances)
-        count = valid.sum(1)
-        neighbors = points[np.where(valid, indices, 0)]
-        center = (neighbors * valid[:, :, None]).sum(1) / count[:, None]
-        centered = (neighbors - center[:, None]) * valid[:, :, None]
-        covariance = np.einsum("nki,nkj->nij", centered, centered) / count[:, None, None]
-        variance, eigenvectors = np.linalg.eigh(covariance)
-        variance = variance.clip(0)
-        scale = np.where(variance[:, 2] > 0, variance[:, 2], 1)
-        counts[start:stop] = count
-        ratios[start:stop] = variance[:, 1] / scale
-        axes[start:stop] = eigenvectors[:, :, [2, 1]]
-    return counts, ratios, axes
+    parts = [
+        _fit_plane_chunk(tree, points, points[start : start + _QUERY_CHUNK])
+        for start in range(0, len(points), _QUERY_CHUNK)
+    ]
+    counts, flatness, axes = map(np.concatenate, zip(*parts, strict=True))
+    return counts, flatness, axes
+
+
+def _fit_plane_chunk(
+    tree: cKDTree, points: np.ndarray, centers: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    distances, indices = tree.query(
+        centers,
+        k=min(_PLANE_NEIGHBORS, len(points)),
+        distance_upper_bound=np.nextafter(_PLANE_RADIUS_MM, np.inf),
+    )
+    valid = np.isfinite(distances)
+    count = valid.sum(1)
+    neighbors = points[np.where(valid, indices, 0)]
+    center = (neighbors * valid[:, :, None]).sum(1) / count[:, None]
+    centered = (neighbors - center[:, None]) * valid[:, :, None]
+    covariance = np.einsum("nki,nkj->nij", centered, centered) / count[:, None, None]
+    variance, eigenvectors = np.linalg.eigh(covariance)
+    variance = variance.clip(0)
+    largest = np.where(variance[:, 2] > 0, variance[:, 2], 1)
+    return count, variance[:, 1] / largest, eigenvectors[:, :, [2, 1]]
 
 
 def _surrounds_center(valid: np.ndarray, centroids: np.ndarray, axes: np.ndarray) -> np.ndarray:
-    """Require incident cell centroids to surround zero in the physical tangent plane."""
+    """Test whether the centroids of filled cells leave no half plane free around a voxel."""
     projected = centroids @ axes
     valid = valid & (np.linalg.norm(projected, axis=2) > 1e-12)
     angles = np.sort(
@@ -80,75 +118,39 @@ def _surrounds_center(valid: np.ndarray, centroids: np.ndarray, axes: np.ndarray
     return (count >= 3) & (np.maximum(internal.max(1), cyclic) < np.pi - 1e-8)
 
 
-def _plaquette_support(
-    coordinates: np.ndarray, spacing: np.ndarray, axes: np.ndarray, eligible: np.ndarray
+def _surrounded_cells(
+    voxels: np.ndarray, spacing: np.ndarray, axes: np.ndarray, eligible: np.ndarray
 ) -> np.ndarray:
-    """Retain actual vertices of surrounding filled cells, never reconstructing wires."""
-    lower = coordinates.min(0) - 2
-    shape = coordinates.max(0) - lower + 3
+    """Mark the corners of all filled cells around each eligible voxel that they surround."""
+    lower = voxels.min(0) - 2
+    shape = voxels.max(0) - lower + 3
     strides = np.array([shape[1] * shape[2], shape[2], 1])
-    keys = (coordinates - lower) @ strides
-    # Dense local lattice lookup mirrors the GPU's direct buffer addressing.
-    # Bound scratch to 8 MiB; sparse or very wide bodies keep sorted lookup.
-    index: np.ndarray | tuple[np.ndarray, np.ndarray]
-    if int(np.prod(shape)) <= min(8 * len(keys), 1_048_576):
-        index = np.full(int(np.prod(shape)), -1, dtype=np.int64)
-        index[keys] = np.arange(len(keys))
-    else:
-        order = np.argsort(keys)
-        index = (keys[order], order)
-    offsets = _OFFSETS @ strides
+    keys = (voxels - lower) @ strides
+    index = np.full(int(np.prod(shape)), -1, dtype=np.int32)
+    index[keys] = np.arange(len(keys))
     centroids = _CENTROID_OFFSETS * spacing / 2
     centers = np.flatnonzero(eligible)
-    support = np.zeros(len(coordinates), bool)
+    support = np.zeros(len(voxels), dtype=bool)
     for start in range(0, len(centers), _QUERY_CHUNK):
         selected = centers[start : start + _QUERY_CHUNK]
-        queries = keys[selected, None] + offsets
-        if isinstance(index, tuple):
-            sorted_keys, order = index
-            positions = np.searchsorted(sorted_keys, queries).clip(max=len(keys) - 1)
-            present = sorted_keys[positions] == queries
-            neighbors = order[positions]
-        else:
-            neighbors = index[queries]
-            present = neighbors >= 0
-        valid = (
-            present[:, _QUAD_OFFSETS[0]]
-            & present[:, _QUAD_OFFSETS[1]]
-            & present[:, _QUAD_OFFSETS[2]]
+        neighbors = index[keys[selected, None] + _OFFSETS @ strides]
+        filled = np.logical_and.reduce([neighbors[:, corner] >= 0 for corner in _QUAD_OFFSETS])
+        filled_centroids = np.logical_or.reduceat(
+            filled[:, _CENTROID_ORDER], _CENTROID_STARTS, axis=1
         )
-        centroid_valid = np.logical_or.reduceat(valid[:, _CENTROID_ORDER], _CENTROID_STARTS, axis=1)
-        surrounded = _surrounds_center(centroid_valid, centroids, axes[selected])
+        surrounded = _surrounds_center(filled_centroids, centroids, axes[selected])
         support[selected[surrounded]] = True
-        neighbors = neighbors[surrounded]
-        for offset_ids in _QUAD_OFFSETS:
-            support[neighbors[:, offset_ids][valid[surrounded]]] = True
+        for corner in _QUAD_OFFSETS:
+            support[neighbors[surrounded][:, corner][filled[surrounded]]] = True
     return support
 
 
-def _connected_patch_sizes(coordinates: np.ndarray, support: np.ndarray) -> np.ndarray:
-    """Count witness patches with native 26-connectivity and sparse, bounded-degree edges."""
-    sizes = np.zeros(len(coordinates), dtype=np.int64)
-    selected = np.flatnonzero(support)
-    if selected.size:
-        labels = label_coordinates(coordinates[selected])
-        sizes[selected] = np.bincount(labels)[labels]
-    return sizes
-
-
-def coherent_surface_support(coordinates: np.ndarray, spacing: np.ndarray) -> BoolArray:
-    """Keep filled connected patches using the reviewed fixed geometric settings.
-
-    At most 32 candidate centers within 1.5 mm define a local tangent plane.
-    Six neighbors, middle/maximum variance of at least 0.2, surrounding primitive
-    lattice cells and nine connected witness vertices are required. Only actual
-    vertices are retained; wires are never reconstructed into a surface.
-    """
-    if len(coordinates) < 9:
-        return np.zeros(len(coordinates), bool)
-    coordinates = coordinates.astype(np.int64, copy=False)
-    points = (coordinates - coordinates[0]) * spacing
-    counts, ratios, axes = _local_covariance(points, 1.5)
-    eligible = (counts >= 6) & (ratios >= 0.2)
-    witnesses = _plaquette_support(coordinates, spacing, axes, eligible)
-    return _connected_patch_sizes(coordinates, witnesses) >= 9
+def _patch_sizes(voxels: np.ndarray, marked: np.ndarray) -> np.ndarray:
+    """Give each marked voxel the size of its connected patch, and all others zero."""
+    lower = voxels.min(0)
+    volume = np.zeros(voxels.max(0) - lower + 1, dtype=bool)
+    volume[tuple((voxels[marked] - lower).T)] = True
+    patches, _ = ndimage.label(volume, NEIGHBORS)
+    sizes = np.bincount(patches.ravel())
+    sizes[0] = 0
+    return sizes[patches[tuple((voxels - lower).T)]]

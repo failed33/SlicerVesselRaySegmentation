@@ -1,8 +1,7 @@
-"""Validated raw-ray sampling with explicit CPU, JIT and CUDA backend selection."""
+"""Raw-ray sampling with explicit CPU, JIT and CUDA backend selection."""
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from typing import Final, Literal, Protocol
 
@@ -17,58 +16,20 @@ DEFAULT_MAX_RAYS: Final[int] = 4096
 
 
 @dataclass(frozen=True)
-class SamplerInfo:
-    """Report raw sampler backend, CT upload ownership and selected device."""
-
-    backend: str
-    ct_uploads: int
-    device: str | None = None
-    device_name: str | None = None
-    adapter_selection: str | None = None
-
-
-@dataclass(frozen=True)
 class SampledProfiles:
-    """Return bounded raw HU observations, voxel indices and physical valid lengths."""
+    """Return one row of samples per ray, padded beyond its valid length.
+
+    ``hu`` is float32 with zero padding, ``voxel_indices`` holds flat int64 indices with -1
+    padding, and ``valid_lengths`` counts the samples before the ray leaves the volume.
+    """
 
     hu: np.ndarray
     voxel_indices: np.ndarray
     valid_lengths: np.ndarray
-    timing_s: dict[str, float]
-    volume_shape: tuple[int, ...]
-
-    def __post_init__(self) -> None:
-        self._validate_columns()
-        self._validate_prefixes()
-
-    def _validate_columns(self) -> None:
-        if self.hu.ndim != 2 or self.hu.dtype != np.float32:
-            raise ValueError("Sampled HU must be a float32 ray-by-sample array")
-        if self.voxel_indices.shape != self.hu.shape or self.voxel_indices.dtype != np.int64:
-            raise ValueError("Sampled voxel indices must be aligned signed int64")
-        if self.valid_lengths.shape != (len(self.hu),) or self.valid_lengths.dtype != np.int64:
-            raise ValueError("Each sampled ray requires one signed int64 valid length")
-
-    def _validate_prefixes(self) -> None:
-        lengths = self.valid_lengths
-        if np.any((lengths < 0) | (lengths > self.hu.shape[1])):
-            raise ValueError(
-                "Sample lengths must describe physical prefixes within the sample grid"
-            )
-        valid = np.arange(self.hu.shape[1])[None, :] < lengths[:, None]
-        if np.any(self.voxel_indices[~valid] != -1):
-            raise ValueError("Nonphysical ray positions must use -1 voxel padding")
-        indices = self.voxel_indices[valid]
-        if np.any((indices < 0) | (indices >= np.prod(self.volume_shape))):
-            raise ValueError("Physical sample indices must lie inside the source grid")
-        if not np.isfinite(self.hu).all() or np.any(self.hu[~valid] != 0):
-            raise ValueError("Sampled HU must be finite with zero nonphysical padding")
 
 
 class RawProfileSampler(Protocol):
     """Define raw physical ray sampling without branch or supervision policy."""
-
-    info: SamplerInfo
 
     def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles: ...
     def close(self) -> None: ...
@@ -100,7 +61,6 @@ class CpuRawProfileSampler:
         self._volume: np.ndarray | None = volume
         self._capacity = max_rays
         self._scale = scale
-        self.info = SamplerInfo("cpu", 0)
 
     def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles:
         if self._volume is None:
@@ -151,7 +111,6 @@ def sample_lattice(
     Unlike ``CpuRawProfileSampler`` this accepts stationary rays, which stay
     valid for every sample when their origin voxel lies inside the volume.
     """
-    started = time.perf_counter()
     positions, voxels, valid = _physical_prefix(lattice, volume.shape, length, scale)
     lengths = valid.sum(axis=1).astype(np.int64)
     indices = np.full(valid.shape, -1, dtype=np.int64)
@@ -164,9 +123,7 @@ def sample_lattice(
         order=1,
         mode="nearest",
     )
-    return SampledProfiles(
-        hu, indices, lengths, {"sampling_wall": time.perf_counter() - started}, volume.shape
-    )
+    return SampledProfiles(hu, indices, lengths)
 
 
 def sample_origin_hu(volume: np.ndarray, positions: np.ndarray) -> np.ndarray:

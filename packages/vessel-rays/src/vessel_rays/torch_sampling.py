@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 
 from .lattice import validate_scale
 from .sampling import (
     DEFAULT_MAX_RAYS,
     SampledProfiles,
-    SamplerInfo,
     _validate_lattice,
     _validate_volume,
 )
@@ -57,14 +54,6 @@ class TorchRawProfileSampler:
             np.ascontiguousarray(volume), dtype=torch.float32, device=self._device
         )
         self._shape, self._capacity = volume.shape, max_rays
-        cuda = self._device.type == "cuda"
-        self.info = SamplerInfo(
-            "cuda" if cuda else "torch_cpu",
-            int(cuda),
-            str(self._device),
-            torch.cuda.get_device_name(self._device) if cuda else "CPU",
-            "explicit_cuda_no_fallback" if cuda else "explicit_torch_cpu",
-        )
 
     def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles:
         import torch
@@ -72,7 +61,6 @@ class TorchRawProfileSampler:
         if self._volume is None:
             raise RuntimeError("Raw sampler is closed")
         _validate_lattice(lattice, length, self._capacity)
-        started = time.perf_counter()
         with torch.inference_mode():
             rays = torch.as_tensor(lattice.astype(np.int64), device=self._device)
             offsets = torch.arange(1, length + 1, device=self._device)[None, :, None]
@@ -86,9 +74,7 @@ class TorchRawProfileSampler:
             indices = indices.masked_fill(~valid, -1)
             hu = interpolate_fixed(self._volume, positions, self._scale).masked_fill(~valid, 0)
             arrays = hu.cpu().numpy(), indices.cpu().numpy(), lengths.cpu().numpy()
-        return SampledProfiles(
-            *arrays, {"sampling_wall": time.perf_counter() - started}, self._shape
-        )
+        return SampledProfiles(*arrays)
 
     def close(self) -> None:
         self._volume = None

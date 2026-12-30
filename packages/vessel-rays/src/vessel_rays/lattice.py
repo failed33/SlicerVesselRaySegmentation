@@ -20,7 +20,6 @@ def validate_scale(scale: int) -> None:
 
 def quantize_to_fixed(values: np.ndarray, scale: int = FIXED_POINT_SCALE) -> np.ndarray:
     """Quantize voxel-space floats to signed fixed-point ``int32``."""
-    validate_scale(scale)
     rounded = np.rint(np.asarray(values, dtype=np.float64) * float(scale))
     info = np.iinfo(np.int32)
     if not np.isfinite(rounded).all():
@@ -32,7 +31,6 @@ def quantize_to_fixed(values: np.ndarray, scale: int = FIXED_POINT_SCALE) -> np.
 
 def fixed_to_float(values: np.ndarray, scale: int = FIXED_POINT_SCALE) -> np.ndarray:
     """Convert fixed-point coordinates back to voxel-space float64."""
-    validate_scale(scale)
     return np.asarray(values, dtype=np.float64) / float(scale)
 
 
@@ -48,11 +46,8 @@ def ray_lattice(
     Steps quantize ``direction * step_mm / spacing``, in that operation order,
     which datasets and serving share bit for bit.
     """
-    origin = np.asarray(origin_zyx, dtype=np.float64)
-    if origin.shape != (3,):
-        raise ValueError(f"origin_zyx must have shape (3,), got {origin.shape}")
     lattice = np.empty((len(directions_zyx), 6), np.int32)
-    lattice[:, :3] = quantize_to_fixed(origin, scale)
+    lattice[:, :3] = quantize_to_fixed(origin_zyx, scale)
     lattice[:, 3:] = quantize_to_fixed(directions_zyx * step_mm / spacing_zyx, scale)
     return lattice
 
@@ -68,7 +63,6 @@ def round_fixed_to_voxel(values_fp: np.ndarray, scale: int = FIXED_POINT_SCALE) 
     This is the integer equivalent of NumPy's ``round`` for values represented in
     Q-format. It is deliberately independent of floating-point precision.
     """
-    validate_scale(scale)
     values = np.asarray(values_fp, dtype=np.int64)
     quotient = values // scale
     remainder = values % scale
@@ -76,32 +70,6 @@ def round_fixed_to_voxel(values_fp: np.ndarray, scale: int = FIXED_POINT_SCALE) 
     above = remainder > half
     tie_to_odd = (remainder == half) & ((quotient & 1) != 0)
     return quotient + (above | tie_to_odd).astype(np.int64)
-
-
-def ray_positions_from_lattice(
-    origin_fp: np.ndarray,
-    step_fp: np.ndarray,
-    n_steps: int,
-    scale: int = FIXED_POINT_SCALE,
-) -> np.ndarray:
-    """Return fixed-lattice sample positions as ``(n_steps, 3)`` float64."""
-    positions_fp = ray_positions_fixed(origin_fp, step_fp, n_steps)
-    return fixed_to_float(positions_fp, scale)
-
-
-def ray_positions_fixed(origin_fp: np.ndarray, step_fp: np.ndarray, n_steps: int) -> np.ndarray:
-    """Return fixed-point ray sample positions as ``(n_steps, 3)`` int64."""
-    if type(n_steps) is not int or n_steps < 0:
-        raise ValueError(f"n_steps must be non-negative; got {n_steps}")
-    origin = np.asarray(origin_fp, dtype=np.int64)
-    step = np.asarray(step_fp, dtype=np.int64)
-    if origin.shape != (3,):
-        raise ValueError(f"origin_fp must have shape (3,), got {origin.shape}")
-    if step.shape != (3,):
-        raise ValueError(f"step_fp must have shape (3,), got {step.shape}")
-    validate_position_range(origin, step, n_steps)
-    offsets = np.arange(1, n_steps + 1, dtype=np.int64).reshape(-1, 1)
-    return origin.reshape(1, 3) + offsets * step.reshape(1, 3)
 
 
 def validate_position_range(
@@ -119,16 +87,6 @@ def validate_position_range(
     step_bound = max(abs(int(steps.min())), abs(int(steps.max())))
     if origin_bound + length * step_bound > maximum:
         raise OverflowError(f"fixed-point ray positions exceed {name} range")
-
-
-def ray_voxels_from_lattice(
-    origin_fp: np.ndarray,
-    step_fp: np.ndarray,
-    n_steps: int,
-    scale: int = FIXED_POINT_SCALE,
-) -> np.ndarray:
-    """Return fixed-lattice sample voxels as ``(n_steps, 3)`` int64."""
-    return round_fixed_to_voxel(ray_positions_fixed(origin_fp, step_fp, n_steps), scale)
 
 
 def patch_voxel_indices(

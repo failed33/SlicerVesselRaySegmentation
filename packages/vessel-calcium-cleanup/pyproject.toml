@@ -1,7 +1,7 @@
 [project]
 name = "vessel-calcium-cleanup"
 version = "0.2.0"
-description = "Clean vessel labels from CT contrast, ray, shape and HU-distribution evidence"
+description = "Reduce vessel labels on contrast CT to their lumen, without wall calcium"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE.txt"]

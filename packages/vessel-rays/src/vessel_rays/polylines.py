@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import TypedDict
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from vessel_rays.sampling import sample_origin_hu
 
@@ -87,7 +88,7 @@ def sample_polylines(
     polylines_zyx: Sequence[np.ndarray | Sequence[Sequence[float]]],
     volume: np.ndarray,
     spacing_mm: float,
-    spacing_zyx: tuple[float, float, float],
+    spacing_zyx: ArrayLike,
 ) -> list[PolylineSample]:
     """Sample ordered ZYX lines and trilinear HU on the supplied CT grid.
 
