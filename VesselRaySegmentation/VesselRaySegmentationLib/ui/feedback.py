@@ -47,6 +47,7 @@ class RequestFeedback:
     def _label(text: str):
         label = qt.QLabel(text)
         label.setTextFormat(qt.Qt.PlainText)
+        label.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Preferred)
         label.wordWrap = True
         return label
 
