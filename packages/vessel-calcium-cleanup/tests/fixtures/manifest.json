@@ -1,0 +1,224 @@
+{
+  "schema_version": 1,
+  "recipe_sha256": "3e100d77d8cfdbccbfbf0c0324696888a93728b0caf4268b04907dd0706155bb",
+  "effective_algorithm": {
+    "graph": {
+      "cell_stride": 6,
+      "min_mad": 8.0,
+      "trim_keep": 0.8,
+      "cut_low_mad": 4.0,
+      "cut_low_floor_hu": 60.0,
+      "calcium_mad": 5.0,
+      "calcium_floor_hu": 120.0
+    },
+    "rays": {
+      "stable_max_deviation_fraction": 0.15,
+      "stable_min_tolerance_hu": 15.0,
+      "stable_min_length": 3,
+      "bone_outside_ratio": 1.5259860591490904,
+      "hu_ceiling": 998.6804621435026,
+      "fisher_max_search": 25,
+      "fisher_min_segment": 2
+    },
+    "graph_budget_hu": 60.0,
+    "graph_anchor_voxels": 4,
+    "minimum_bulk_voxels": 20,
+    "anchor_min_depth": 0.56,
+    "regional_ratio": null,
+    "ray_min_origins": 2,
+    "growth_calcium_mad": 3.0,
+    "growth_calcium_floor_hu": 80.0
+  },
+  "sampling": {
+    "core_mm": 20.0,
+    "context_mm": 40.0,
+    "rays_per_owner_core": 128
+  },
+  "cases": {
+    "uniform_lumen": {
+      "file": "uniform_lumen.npz",
+      "sha256": "1c57b948d39725ab6022b3304209774b4978bf4c6d302372df8a4c8989cde042",
+      "removed_voxels": 0,
+      "coverage": {
+        "foreground_tiles": 3,
+        "owner_contexts": 3,
+        "selected_ray_contexts": 268,
+        "anchor": 1776,
+        "component": 0,
+        "distribution": 0,
+        "distribution_weak": 0,
+        "ray": 0,
+        "ct_body_envelope": 0,
+        "graph_certified": 9850,
+        "distribution_known": 9850,
+        "graph_normal_support": 9850,
+        "ray_covered": 1336,
+        "owned_foreground": 9850,
+        "distribution_unknown": 0
+      },
+      "fusion": {
+        "certified_strong_seed": 0,
+        "certified_seed_components": 0,
+        "supported_seed_components": 0,
+        "strong_core": 0,
+        "combined_remove": 0,
+        "growth_added": 0
+      }
+    },
+    "bright_wall": {
+      "file": "bright_wall.npz",
+      "sha256": "ba5b3e5bfcf6cb9546a9af55d0c10cbabe4640859fe327cd2582e0d3ce6f0d90",
+      "removed_voxels": 696,
+      "coverage": {
+        "foreground_tiles": 3,
+        "owner_contexts": 3,
+        "selected_ray_contexts": 268,
+        "anchor": 1704,
+        "component": 696,
+        "distribution": 696,
+        "distribution_weak": 696,
+        "ray": 72,
+        "ct_body_envelope": 696,
+        "graph_certified": 9658,
+        "distribution_known": 9850,
+        "graph_normal_support": 9082,
+        "ray_covered": 1336,
+        "owned_foreground": 9850,
+        "distribution_unknown": 0
+      },
+      "fusion": {
+        "certified_strong_seed": 576,
+        "certified_seed_components": 1,
+        "supported_seed_components": 1,
+        "strong_core": 576,
+        "combined_remove": 696,
+        "growth_added": 120
+      }
+    },
+    "owner_tile_seam": {
+      "file": "owner_tile_seam.npz",
+      "sha256": "f6bc8ba4c532ee3bbe9004150304f6f24d2b1a5a0114b5dd1cf0ed9a28604020",
+      "removed_voxels": 435,
+      "coverage": {
+        "foreground_tiles": 3,
+        "owner_contexts": 4,
+        "selected_ray_contexts": 268,
+        "anchor": 1592,
+        "component": 435,
+        "distribution": 435,
+        "distribution_weak": 435,
+        "ray": 50,
+        "ct_body_envelope": 435,
+        "graph_certified": 9517,
+        "distribution_known": 9653,
+        "graph_normal_support": 9157,
+        "ray_covered": 1336,
+        "owned_foreground": 9850,
+        "distribution_unknown": 197
+      },
+      "fusion": {
+        "certified_strong_seed": 360,
+        "certified_seed_components": 2,
+        "supported_seed_components": 2,
+        "strong_core": 360,
+        "combined_remove": 435,
+        "growth_added": 75
+      }
+    },
+    "anisotropic_wall": {
+      "file": "anisotropic_wall.npz",
+      "sha256": "51970dc984f651dba2425cce5114a81fb7d6fc295fb8dba4b70b43ec200d84cc",
+      "removed_voxels": 696,
+      "coverage": {
+        "foreground_tiles": 5,
+        "owner_contexts": 5,
+        "selected_ray_contexts": 288,
+        "anchor": 852,
+        "component": 696,
+        "distribution": 696,
+        "distribution_weak": 696,
+        "ray": 72,
+        "ct_body_envelope": 696,
+        "graph_certified": 9658,
+        "distribution_known": 9850,
+        "graph_normal_support": 9082,
+        "ray_covered": 1464,
+        "owned_foreground": 9850,
+        "distribution_unknown": 0
+      },
+      "fusion": {
+        "certified_strong_seed": 576,
+        "certified_seed_components": 1,
+        "supported_seed_components": 1,
+        "strong_core": 576,
+        "combined_remove": 696,
+        "growth_added": 120
+      }
+    },
+    "thin_sheet_abstention": {
+      "file": "thin_sheet_abstention.npz",
+      "sha256": "e44e5d417be461c283a4fc30b2f92712c9b910e4a2f66880c19000212cfd62d5",
+      "removed_voxels": 0,
+      "coverage": {
+        "foreground_tiles": 3,
+        "owner_contexts": 3,
+        "selected_ray_contexts": 268,
+        "anchor": 1776,
+        "component": 168,
+        "distribution": 168,
+        "distribution_weak": 168,
+        "ray": 0,
+        "ct_body_envelope": 168,
+        "graph_certified": 9394,
+        "distribution_known": 9850,
+        "graph_normal_support": 9394,
+        "ray_covered": 1336,
+        "owned_foreground": 9850,
+        "distribution_unknown": 0
+      },
+      "fusion": {
+        "certified_strong_seed": 0,
+        "certified_seed_components": 0,
+        "supported_seed_components": 0,
+        "strong_core": 0,
+        "combined_remove": 0,
+        "growth_added": 0
+      }
+    },
+    "thin_wire": {
+      "file": "thin_wire.npz",
+      "sha256": "1c1109ef966c2d5fdb44d29740cc9ea4eb1b9bda4928058b5fdd9540e12ced37",
+      "removed_voxels": 0,
+      "coverage": {
+        "foreground_tiles": 3,
+        "owner_contexts": 3,
+        "selected_ray_contexts": 268,
+        "anchor": 1776,
+        "component": 0,
+        "distribution": 24,
+        "distribution_weak": 24,
+        "ray": 0,
+        "ct_body_envelope": 24,
+        "graph_certified": 9850,
+        "distribution_known": 9850,
+        "graph_normal_support": 9826,
+        "ray_covered": 1336,
+        "owned_foreground": 9850,
+        "distribution_unknown": 0
+      },
+      "fusion": {
+        "certified_strong_seed": 0,
+        "certified_seed_components": 0,
+        "supported_seed_components": 0,
+        "strong_core": 0,
+        "combined_remove": 0,
+        "growth_added": 0
+      }
+    }
+  },
+  "versions": {
+    "python": "3.12.9",
+    "numpy": "1.26.4",
+    "scipy": "1.13.1"
+  }
+}

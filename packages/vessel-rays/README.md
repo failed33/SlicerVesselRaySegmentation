@@ -26,6 +26,20 @@ kept ray and `lattice.patch_voxel_indices` maps samples into a patch with -1 whe
 they do not scatter. Datasets and serving share these definitions. Models and
 datasets retain ownership of normalization and labels.
 
+`branches.compute_branch_volume` assigns every mask voxel to its nearest centerline.
+`origins.plan_origins` selects the centerline samples that their own branch owns, and
+`origins.iter_origin_chunks` expands them into bounded lattice chunks for a sampler:
+
+```python
+from vessel_rays.branches import compute_branch_volume
+from vessel_rays.origins import iter_origin_chunks, plan_origins
+
+owners = compute_branch_volume(mask, paths, spacing_zyx)
+plan = plan_origins(volume, mask, owners, paths, spacing_zyx, sample_spacing_mm=1.0)
+for rays in iter_origin_chunks(plan.origins, spacing_zyx, num_rays=1024, step_mm=0.25):
+    profiles = sampler.sample(rays.lattice, length=120)
+```
+
 Install the optional `numba` extra and explicitly select `backend="numba"`
 in `make_sampler` for fused CPU sampling. It borrows the CT, stops at the first
 volume exit and preserves the SciPy reference's interpolation order, float32 HU,

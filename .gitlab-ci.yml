@@ -90,7 +90,7 @@ test:inference:
     - uv sync --frozen --all-packages --all-extras --group native --group test
     - .venv/bin/pyrefly check
     - .venv/bin/lint-imports
-    - .venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-gpu/tests packages/vessel-inference/tests --junitxml=build/inference-tests.xml
+    - .venv/bin/python -m pytest -q --benchmark-disable packages/vessel-rays/tests packages/vessel-calcium-cleanup/tests packages/vessel-gpu/tests packages/vessel-inference/tests --junitxml=build/inference-tests.xml
   artifacts:
     when: always
     reports:

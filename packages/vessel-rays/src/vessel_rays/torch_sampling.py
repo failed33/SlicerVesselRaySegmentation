@@ -16,7 +16,7 @@ from .sampling import (
 )
 
 
-def _torch_interpolate(volume, positions, scale: int):
+def interpolate_fixed(volume, positions, scale: int):
     """Keep integer floors/fractions separate before FP32 interpolation."""
     import torch
 
@@ -77,14 +77,14 @@ class TorchRawProfileSampler:
             rays = torch.as_tensor(lattice.astype(np.int64), device=self._device)
             offsets = torch.arange(1, length + 1, device=self._device)[None, :, None]
             positions = rays[:, None, :3] + offsets * rays[:, None, 3:]
-            voxels = _torch_voxels(positions, self._scale)
+            voxels = round_fixed(positions, self._scale)
             shape = torch.tensor(self._shape, device=self._device)
             inside = ((voxels >= 0) & (voxels < shape)).all(-1)
             valid = inside.long().cumprod(1).bool()
             lengths = valid.sum(1)
             indices = (voxels[..., 0] * shape[1] + voxels[..., 1]) * shape[2] + voxels[..., 2]
             indices = indices.masked_fill(~valid, -1)
-            hu = _torch_interpolate(self._volume, positions, self._scale).masked_fill(~valid, 0)
+            hu = interpolate_fixed(self._volume, positions, self._scale).masked_fill(~valid, 0)
             arrays = hu.cpu().numpy(), indices.cpu().numpy(), lengths.cpu().numpy()
         return SampledProfiles(
             *arrays, {"sampling_wall": time.perf_counter() - started}, self._shape
@@ -94,7 +94,8 @@ class TorchRawProfileSampler:
         self._volume = None
 
 
-def _torch_voxels(positions, scale: int):
+def round_fixed(positions, scale: int):
+    """Round fixed-point tensor coordinates to integer voxels using half-to-even."""
     import torch
 
     quotient = torch.div(positions, scale, rounding_mode="floor")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from vessel_rays.geometry import FIXED_POINT_SCALE, MIN_TANGENT_WEIGHT
+from vessel_rays.geometry import FIXED_POINT_SCALE, MIN_TANGENT_WEIGHT, RAYS_OVERSAMPLE_FACTOR
 from vessel_rays.shaders import WORKGROUP_SIZE
 
 from .geometry import RayGeometryConfig
@@ -38,9 +38,6 @@ SHADER_CONSTANTS: Final[dict[str, int]] = {
 }
 SAMPLE_SPACING_MM: Final[float] = 1.0
 NUM_RAYS: Final[int] = 1024
-
-# Directions are the tangent-weighted top NUM_RAYS of int(NUM_RAYS * 1.5) Fibonacci points.
-RAYS_OVERSAMPLE_FACTOR: Final[float] = 1.5
 
 # Binary output uses the mathematical sigmoid(logit) > 0.5 boundary directly.
 LOGIT_THRESHOLD: Final[float] = 0.0

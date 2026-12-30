@@ -203,8 +203,8 @@ shaders.
 and formatting. The root virtual development project is the uv workspace root.
 It pins Pyrefly 0.55.0 and Ruff 0.15.6 and holds their only configuration; it is
 not an installable extension or runtime dependency. `uv sync` installs only these
-tools. The workspace environment adds `vessel-rays`, `vessel-gpu`, `vessel-inference` and the
-MONAI service as editable installs from the one lockfile:
+tools. The workspace environment adds `vessel-rays`, `vessel-calcium-cleanup`,
+`vessel-gpu`, `vessel-inference` and the MONAI service as editable installs from the one lockfile:
 
 ```sh
 uv sync --frozen
@@ -213,7 +213,7 @@ uv run --frozen ruff format --check .
 uv sync --frozen --all-packages --all-extras --group native --group test
 uv run --frozen pyrefly check
 uv run --frozen lint-imports
-.venv/bin/python -m pytest -q packages/vessel-rays/tests packages/vessel-gpu/tests packages/vessel-inference/tests
+.venv/bin/python -m pytest -q --benchmark-disable packages/vessel-rays/tests packages/vessel-calcium-cleanup/tests packages/vessel-gpu/tests packages/vessel-inference/tests
 .venv/bin/python -m pytest -q deployment/monai/tests
 ```
 
@@ -228,7 +228,7 @@ The CUDA groups are excluded from this environment
 and selected only with `--package monai-label-service --group ...`.
 No type-error categories are disabled to pass these gates. Import Linter contracts
 in the root `pyproject.toml` layer the distributions (`vessel_rays` below the GPU
-runtimes, below model inference, below the service) and keep the service's
+runtimes and `vessel_calcium_cleanup`, below model inference, below the service) and keep the service's
 adapters, tasks and schemas separated. ARG and TA36 share the image workflow and `nnunet_onnx`. ModelO and ModelP
 share the ray-patch workflow and `ray_patch_inference`. Each task owns its predictor. The AST
 and subprocess boundary tests
