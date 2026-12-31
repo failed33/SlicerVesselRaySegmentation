@@ -579,6 +579,19 @@ def test_session_and_datastore_flow(
     assert client.get("/datastore/").status_code == 200
 
 
+def test_session_serves_only_its_owner(
+    client: TestClient, volume: tuple[bytes, np.ndarray, sitk.Image]
+) -> None:
+    created = client.put("/session/", files={"files": ("ct.nii.gz", volume[0])})
+    session = {"session_id": created.json()["session_id"]}
+    reader = User(username="reader", roles=[settings.MONAI_LABEL_AUTH_ROLE_USER])
+    client.app.dependency_overrides[get_current_user] = lambda: reader
+    response = client.post("/infer/smoke-test", params=session)
+    assert (response.status_code, response.json()) == (404, {"detail": "Session not found"})
+    client.app.dependency_overrides[get_current_user] = _authorized_user
+    assert client.post("/infer/smoke-test", params=session).status_code == 200
+
+
 @pytest.mark.parametrize("image_kind", ["unknown", "absolute", "relative"])
 def test_explicit_image_must_be_a_datastore_entry(
     client: TestClient,

@@ -18,7 +18,8 @@ def _not_implemented() -> NoReturn:
     raise HTTPException(status_code=501, detail="Not yet implemented")
 
 
-async def _deferred_endpoint(**_: object) -> NoReturn:
+def _deferred_endpoint(**_: object) -> NoReturn:
+    # Raising before the call returns serves upstream's sync and async endpoints alike.
     _not_implemented()
 
 

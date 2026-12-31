@@ -24,9 +24,10 @@ class SynchronizedSessions(Sessions):
         expiry: int = 0,
         uncompress: bool = False,
         session_id: str | None = None,
+        owner: str = "",
     ) -> tuple[str, SessionInfo]:
         with self._session_lock:
-            return super().add_session(data_file, expiry, uncompress, session_id)
+            return super().add_session(data_file, expiry, uncompress, session_id, owner)
 
     def remove_session(self, session_id: str) -> None:
         with self._session_lock:

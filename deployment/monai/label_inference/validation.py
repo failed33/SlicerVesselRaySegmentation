@@ -5,6 +5,8 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
 from monailabel.endpoints.infer import ResultType
+from monailabel.endpoints.session import session_for_user
+from monailabel.endpoints.user.auth import User
 from monailabel.interfaces.app import MONAILabelApp
 
 from .deferred import reject_deferred_inputs
@@ -21,6 +23,7 @@ def validate_request(
     uploaded: bool,
     label_uploaded: bool,
     output: ResultType | None,
+    user: User,
 ) -> None:
     """Reject a request before upstream copies its upload or runs a model.
 
@@ -31,24 +34,23 @@ def validate_request(
         raise RequestValidationError(errors)
     if model not in instance.info()["models"]:
         raise HTTPException(status_code=404, detail=f"Unknown inference model: {model}")
-    _validate_source(instance, image, session_id, uploaded=uploaded)
+    _validate_source(instance, image, session_id, user, uploaded=uploaded)
     reject_deferred_inputs(output=output, label_uploaded=label_uploaded)
 
 
 def _validate_source(
-    instance: MONAILabelApp, image: str, session_id: str, *, uploaded: bool
+    instance: MONAILabelApp, image: str, session_id: str, user: User, *, uploaded: bool
 ) -> None:
     """Follow upstream's source precedence: session, upload, then datastore image."""
     if session_id:
-        _validate_session(instance, session_id)
+        _validate_session(instance, session_id, user)
     elif not uploaded:
         _validate_datastore_image(instance, image)
 
 
-def _validate_session(instance: MONAILabelApp, session_id: str) -> None:
-    sessions = instance.sessions()
-    # Upstream falls back to the image when a session is missing.
-    if sessions is None or sessions.get_session(session_id, update_ts=False) is None:
+def _validate_session(instance: MONAILabelApp, session_id: str, user: User) -> None:
+    # Upstream falls back to the image when a session is missing or belongs to someone else.
+    if session_for_user(instance.sessions(), session_id, user) is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
 

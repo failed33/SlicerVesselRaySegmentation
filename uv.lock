@@ -1139,28 +1139,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/72/73/b3d451dfc523756cf177d3ebb0af76dc7751b341c60e2a21871be400ae29/iopath-0.1.10.tar.gz", hash = "sha256:3311c16a4d9137223e20f141655759933e1eda24f8bff166af834af3c645ef01", size = 42226, upload-time = "2022-07-09T19:00:50.866Z" }
 
 [[package]]
-name = "itk"
-version = "5.4.8"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "itk-core" },
-    { name = "itk-filtering" },
-    { name = "itk-io" },
-    { name = "itk-numerics" },
-    { name = "itk-registration" },
-    { name = "itk-segmentation" },
-    { name = "numpy" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/24/1a/4a78fbd9a0fd365f5d8414eeeb538632bdbacc998744fd3828ecfa275092/itk-5.4.8-cp311-abi3-macosx_10_9_x86_64.whl", hash = "sha256:2e14965fc52269004af509f28ef226cdb7e197d5b3b2896e89d5e10fac3773fc", size = 16782, upload-time = "2026-11-11T21:36:19.676Z" },
-    { url = "https://files.pythonhosted.org/packages/f3/80/3d039194897011fc5c45614c7fdf5b5078cc737cf6fc8fdb89b462525902/itk-5.4.8-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:17302a2195fc9cc1a7ea8f82f3b394c6979f9a493cc1ef4b407bb98beb88b0d2", size = 16782, upload-time = "2026-11-11T21:36:20.493Z" },
-    { url = "https://files.pythonhosted.org/packages/70/a1/b8093103b3b0c7bdde77b10fd9e56f639c8765ed15400166bee5d7c987bf/itk-5.4.8-cp311-abi3-manylinux2014_x86_64.whl", hash = "sha256:2383768753ad826847722eb16e2ae9af8f491b7581cf5fc6647c8847d6b3bfe6", size = 16796, upload-time = "2026-11-11T21:36:21.256Z" },
-    { url = "https://files.pythonhosted.org/packages/b9/66/bb00500b0c6105005c8c6a5721b9c9c91e74d127a9c5ef1dbf71bfd98966/itk-5.4.8-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:d5939bd0aecbb9e135dd1432cf5189fba9e09c714e558e47b2a100b9ae38ade6", size = 16798, upload-time = "2026-11-11T21:36:22.032Z" },
-    { url = "https://files.pythonhosted.org/packages/37/0e/724b691306813da884d340b8da76b4652bc871fee537835a5453046ef23a/itk-5.4.8-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:b27b33633e8a23c1e6361a40d3b37374b79bfaba0df11aef61dc5941cbe93f1f", size = 16797, upload-time = "2026-11-11T21:36:22.834Z" },
-    { url = "https://files.pythonhosted.org/packages/e1/1d/711ca699079e70526483c99ac3b3a1865b4cafe7bb04f453f5200b8914a3/itk-5.4.8-cp311-abi3-win_amd64.whl", hash = "sha256:dc8bcfd87c869f5d87f993e95eb96002b4373ff5686e1e5f970b8a4864cde56d", size = 16778, upload-time = "2026-11-11T21:36:23.666Z" },
-]
-
-[[package]]
 name = "itk-core"
 version = "5.4.8"
 source = { registry = "https://pypi.org/simple" }
@@ -1617,9 +1595,6 @@ gdown = [
 ignite = [
     { name = "pytorch-ignite" },
 ]
-itk = [
-    { name = "itk" },
-]
 lmdb = [
     { name = "lmdb" },
 ]
@@ -1793,7 +1768,7 @@ requires-dist = [
     { name = "kubernetes", marker = "extra == 'kubernetes'", specifier = "==36.0.3" },
     { name = "mlflow-skinny", specifier = "==3.16.1" },
     { name = "monai", specifier = "==1.6.2" },
-    { name = "monailabel", specifier = "==0.8.8" },
+    { name = "monailabel", specifier = "==0.8.10" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "pydicom", specifier = "==3.0.2" },
@@ -1905,7 +1880,7 @@ worker-common = [
 
 [[package]]
 name = "monailabel"
-version = "0.8.8"
+version = "0.8.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bcrypt" },
@@ -1921,7 +1896,10 @@ dependencies = [
     { name = "highdicom" },
     { name = "httpx" },
     { name = "huggingface-hub" },
-    { name = "monai", extra = ["fire", "gdown", "ignite", "itk", "lmdb", "mlflow", "nibabel", "openslide", "pillow", "psutil", "skimage", "tensorboard", "torchvision", "tqdm"] },
+    { name = "itk-io" },
+    { name = "itk-registration" },
+    { name = "itk-segmentation" },
+    { name = "monai", extra = ["fire", "gdown", "ignite", "lmdb", "mlflow", "nibabel", "openslide", "pillow", "psutil", "skimage", "tensorboard", "torchvision", "tqdm"] },
     { name = "ninja" },
     { name = "passlib" },
     { name = "pydantic" },
@@ -1944,12 +1922,14 @@ dependencies = [
     { name = "simpleitk" },
     { name = "starlette" },
     { name = "timeloop" },
+    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "urllib3" },
     { name = "uvicorn" },
     { name = "watchdog" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/b0/a9c1476bc1690940aacd0169d3fa0798dbff28d42e1b435602266a7f4495/monailabel-0.8.8-py3-none-any.whl", hash = "sha256:d265490ed08ce78de93046c2b867c4334e63d529c9398bcc2d7a6e6453ba750c", size = 55964726, upload-time = "2026-11-25T08:48:19.845Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/26/228778d4860a21cf982c4ed6dd156bad5554e4828e92faa1dcc3697c072c/monailabel-0.8.10-py3-none-any.whl", hash = "sha256:0e068051bc136691f69a6caadcb83f4d9e760afc98ef7c9b5e34b8c5d2443875", size = 55878372, upload-time = "2026-12-18T20:36:16.593Z" },
 ]
 
 [[package]]

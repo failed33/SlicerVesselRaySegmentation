@@ -9,7 +9,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "vessel-inference",
     "anyio==4.15.1",
-    "monailabel==0.8.8",
+    "monailabel==0.8.10",
     "monai==1.6.2",
     "simpleitk==2.5.6",
     "pydicom==3.0.2",
