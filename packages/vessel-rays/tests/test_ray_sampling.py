@@ -1,4 +1,4 @@
-"""Raw sampling contracts independent of model dimensions and dataset labels."""
+"""Lattice rounding and sampling along rays."""
 
 from contextlib import closing
 
@@ -11,12 +11,12 @@ from vessel_rays.lattice import (
     patch_voxel_indices,
     quantize_to_fixed,
     ray_lattice,
-    ray_positions_fixed,
     round_fixed_to_voxel,
 )
 from vessel_rays.sampling import (
     CpuRawProfileSampler,
     RawProfileSampler,
+    make_sampler,
     physical_lengths,
     sample_lattice,
 )
@@ -49,16 +49,16 @@ def test_long_ray_with_explicit_scale_and_empty_batches():
         sampler.sample(lattice, length=160)
 
 
-@pytest.mark.parametrize("backend", ["cpu", "torch"])
+@pytest.mark.parametrize("backend", ["cpu", "numba", "torch"])
 def test_boundary_rounding_interpolation_and_first_invalid_prefix(backend):
-    if backend == "torch":
-        pytest.importorskip("torch")
+    if backend != "cpu":
+        pytest.importorskip(backend)
     volume = np.broadcast_to(np.array([10, 20, 30], np.float32), (2, 2, 3))
     lattice = np.array([[0, 0, -4, 0, 0, 1], [0, 0, 8, 0, 0, 2]], np.int32)
     raw: RawProfileSampler = (
-        CpuRawProfileSampler(volume, scale=4)
-        if backend == "cpu"
-        else TorchRawProfileSampler(volume, scale=4, device="cpu")
+        TorchRawProfileSampler(volume, scale=4, device="cpu")
+        if backend == "torch"
+        else make_sampler(volume, 2, backend, scale=4)
     )
     with closing(raw) as sampler:
         result = sampler.sample(lattice, length=6)
@@ -69,19 +69,11 @@ def test_boundary_rounding_interpolation_and_first_invalid_prefix(backend):
     np.testing.assert_array_equal(result.voxel_indices[1], [2, -1, -1, -1, -1, -1])
 
 
-def test_overflow_is_rejected_before_position_allocation():
-    with pytest.raises(OverflowError):
-        ray_positions_fixed(np.zeros(3, np.int64), np.ones(3, np.int64), 2**63)
+def test_positions_outside_the_fixed_point_range_are_rejected():
     with pytest.raises(OverflowError):
         quantize_to_fixed(np.array([2**32]))
     with pytest.raises(ValueError, match="finite"):
         quantize_to_fixed(np.array([np.nan]))
-
-
-def test_zero_direction_count_has_a_valid_empty_shape():
-    assert generate_fibonacci_sphere(0).shape == (0, 3)
-    with pytest.raises(ValueError):
-        generate_fibonacci_sphere(-1)
 
 
 def test_lattice_steps_scale_directions_before_dividing_by_spacing():
@@ -90,11 +82,9 @@ def test_lattice_steps_scale_directions_before_dividing_by_spacing():
     lattice = ray_lattice(np.array([1.25, -0.5, 3.0]), directions, 0.25, spacing)
     np.testing.assert_array_equal(lattice[:, :3], [[81920, -32768, 196608]] * 64)
     np.testing.assert_array_equal(lattice[:, 3:], quantize_to_fixed(directions * 0.25 / spacing))
-    with pytest.raises(ValueError, match="origin_zyx"):
-        ray_lattice(np.zeros(2), directions, 0.25, spacing)
 
 
-def test_lattice_step_matches_the_released_dataset_operation_order():
+def test_lattice_step_multiplies_before_dividing():
     """``direction * (step / spacing)`` would quantize this component to 7."""
     direction = np.array([[0.00017852783203125002, 0.0, 0.0]])
     lattice = ray_lattice(np.zeros(3), direction, 0.25, np.array([0.45, 1.0, 1.0]))

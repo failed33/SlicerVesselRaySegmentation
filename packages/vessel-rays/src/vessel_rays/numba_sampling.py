@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import time
 from threading import Lock
 
 import numba
@@ -15,7 +14,6 @@ from .lattice import validate_scale
 from .sampling import (
     DEFAULT_MAX_RAYS,
     SampledProfiles,
-    SamplerInfo,
     _validate_lattice,
     _validate_volume,
 )
@@ -144,19 +142,14 @@ class NumbaRawProfileSampler:
         # The launched thread count, i.e. numba.config.NUMBA_NUM_THREADS, which
         # Numba's configuration module only populates at runtime.
         self._workers = min(workers, NUM_THREADS)
-        self.info = SamplerInfo("numba", 0, "cpu", "CPU", "explicit_numba_cpu_no_fallback")
 
     def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles:
-        """Return validated physical prefixes with zero HU and -1 index padding."""
+        """Sample every ray up to its first volume exit."""
         volume = self._volume
         if volume is None:
             raise RuntimeError("Raw sampler is closed")
         _validate_lattice(lattice, length, self._capacity)
-        started = time.perf_counter()
-        arrays = _sample_arrays(volume, lattice, length, self._scale, self._workers)
-        return SampledProfiles(
-            *arrays, {"sampling_wall": time.perf_counter() - started}, volume.shape
-        )
+        return SampledProfiles(*_sample_arrays(volume, lattice, length, self._scale, self._workers))
 
     def close(self) -> None:
         """Release the borrowed CT reference without changing its data."""

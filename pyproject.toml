@@ -163,19 +163,17 @@ forbidden_modules = ["VesselRaySegmentationLib", "slicer", "vtk", "qt", "ctk"]
 
 [[tool.importlinter.contracts]]
 id = "calcium-cleanup-layers"
-name = "Label cleanup composes its steps, evidence, geometry and settings downwards"
+name = "Label cleanup composes its steps, evidence, shapes and settings downwards"
 type = "layers"
 containers = ["vessel_calcium_cleanup"]
 exhaustive = true
 layers = [
-    "_label",
-    "_api | _casting | _lumen",
-    "_source | _inputs",
-    "_agreement | _fusion | _sampling | _far_wall",
-    "_components | _graph | _rays",
-    "_surfaces | _hu",
-    "_geometry",
-    "_config | _types",
+    "_clean",
+    "_calcium | _far_wall | _lumen",
+    "_evidence",
+    "_graph | _rays | _surfaces",
+    "_scan | _voxels",
+    "_settings",
 ]
 
 [[tool.importlinter.contracts]]

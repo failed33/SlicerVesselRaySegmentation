@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Mapping
 from contextlib import ExitStack
 from typing import Protocol
@@ -15,7 +14,6 @@ from .lattice import validate_position_range, validate_scale
 from .sampling import (
     DEFAULT_MAX_RAYS,
     SampledProfiles,
-    SamplerInfo,
     _validate_lattice,
     _validate_volume,
 )
@@ -93,10 +91,9 @@ class GpuRawProfileSampler[Buffer]:
         self._length = 0
         self._binding: tuple[GpuKernel, dict[str, Buffer]] | None = None
         self._bound = ExitStack()
-        self.info = SamplerInfo("slang", 1, device.shader_target, None, "caller_device")
 
     def sample(self, lattice: np.ndarray, length: int) -> SampledProfiles:
-        """Return validated physical prefixes with zero HU and -1 index padding."""
+        """Sample every ray up to its first volume exit."""
         volume = self._volume
         if volume is None:
             raise RuntimeError("Raw sampler is closed")
@@ -104,7 +101,6 @@ class GpuRawProfileSampler[Buffer]:
         validate_position_range(lattice[:, :3], lattice[:, 3:], length, np.int32)
         if self._capacity * length > 2**32:
             raise OverflowError("GPU output offsets require max_rays * length <= 2**32")
-        started = time.perf_counter()
         device, rays = self._device, len(lattice)
         kernel, buffers = self._bind(length, volume)
         # Uploaded arrays stay referenced until the reads below synchronise.
@@ -118,13 +114,7 @@ class GpuRawProfileSampler[Buffer]:
         hu = device.read(buffers["hu"], np.float32).reshape(-1, length)[:rays]
         indices = device.read(buffers["voxel_indices"], np.int32).reshape(-1, length)[:rays]
         lengths = device.read(buffers["valid_lengths"], np.int32)[:rays]
-        return SampledProfiles(
-            hu,
-            indices.astype(np.int64),
-            lengths.astype(np.int64),
-            {"sampling_wall": time.perf_counter() - started},
-            self._shape,
-        )
+        return SampledProfiles(hu, indices.astype(np.int64), lengths.astype(np.int64))
 
     def _bind(self, length: int, volume: Buffer) -> tuple[GpuKernel, dict[str, Buffer]]:
         if self._binding is not None and length == self._length:

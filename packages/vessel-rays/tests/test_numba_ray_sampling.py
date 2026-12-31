@@ -18,7 +18,6 @@ def _assert_profiles(actual: SampledProfiles, expected: SampledProfiles) -> None
     np.testing.assert_array_equal(actual.hu.view(np.uint32), expected.hu.view(np.uint32))
     np.testing.assert_array_equal(actual.voxel_indices, expected.voxel_indices)
     np.testing.assert_array_equal(actual.valid_lengths, expected.valid_lengths)
-    assert actual.volume_shape == expected.volume_shape
 
 
 @pytest.mark.parametrize("dtype", [np.int16, np.float32, np.float64])
@@ -88,16 +87,6 @@ def test_full_length_nonlinear_three_axis_interpolation_is_bitwise_equal(dtype, 
         actual = sampler.sample(lattice, 160)
     np.testing.assert_array_equal(actual.valid_lengths, 160)
     _assert_profiles(actual, expected)
-
-
-def test_negative_border_and_first_exit_do_not_reenter():
-    volume = np.broadcast_to(np.array([10, 20, 30], np.float32), (2, 2, 3))
-    lattice = np.array([[0, 0, -4, 0, 0, 1], [0, 0, 8, 0, 0, 2]], np.int32)
-    with closing(NumbaRawProfileSampler(volume, scale=4)) as sampler:
-        result = sampler.sample(lattice, 6)
-    np.testing.assert_array_equal(result.valid_lengths, [0, 1])
-    np.testing.assert_array_equal(result.hu, [[0, 0, 0, 0, 0, 0], [30, 0, 0, 0, 0, 0]])
-    np.testing.assert_array_equal(result.voxel_indices, [[-1] * 6, [2, -1, -1, -1, -1, -1]])
 
 
 def test_borrowed_strided_readonly_ct_long_rays_and_empty_batches():
@@ -209,14 +198,6 @@ def test_parallel_worker_cap_and_mask_are_restored_after_failure(monkeypatch):
         assert numba.get_num_threads() == 1
     finally:
         numba.set_num_threads(previous)
-
-
-def test_metadata_identifies_explicit_cpu_backend():
-    with closing(NumbaRawProfileSampler(np.zeros((2, 2, 2)), scale=FIXED_POINT_SCALE)) as sampler:
-        assert sampler.info.backend == "numba"
-        assert sampler.info.ct_uploads == 0
-        assert sampler.info.device == "cpu"
-        assert sampler.info.adapter_selection == "explicit_numba_cpu_no_fallback"
 
 
 def test_noncontiguous_lattice_is_borrowed_without_requiring_layout_conversion():

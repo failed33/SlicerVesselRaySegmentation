@@ -1,10 +1,7 @@
-"""Vessel-connected HU-distribution transport for numerical evidence.
+"""Spread lumen HU along a branch, between neighboring cells of voxels.
 
-Edges measure earth-mover distance between trimmed histograms. Dijkstra tracks
-accumulated distribution drift and the last reference within its budget.
-
-Reference existence includes over-budget inheritance. Consumers must distinguish
-it from certification and provide their own anchor and material-selection policy.
+An edge between two cells costs the earth mover's distance of their HU histograms. Slowly
+fading contrast is therefore cheap to follow, while a step onto tissue or calcium is not.
 """
 
 from __future__ import annotations
@@ -14,240 +11,135 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ._config import GraphConfig
-from ._hu import BIN_EDGES, cell_of
-from ._types import IntArray
+from ._settings import GraphSettings
 
-BIN_WIDTH = float(BIN_EDGES[1] - BIN_EDGES[0])
+_BIN_HU = 20.0
+_BIN_EDGES = np.arange(-200.0, 1220.0, _BIN_HU)
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True)
 class CellGraph:
-    """Cells over the claimed mask, linked where they touch through vessel."""
+    """Cells of voxels, linked where they touch inside the branch."""
 
-    cell_of_voxel: np.ndarray
-    """int32 volume: cell index per voxel, -1 outside the claimed mask."""
+    cells: np.ndarray
+    """Cell of each voxel."""
     median: np.ndarray
     mad: np.ndarray
     edges: np.ndarray
-    """(m, 2) cell index pairs, face-adjacent through claimed voxels."""
-    edge_cost: np.ndarray
-    """Earth-mover distance in HU between the two cells' trimmed bodies."""
-
-    @property
-    def size(self) -> int:
-        return len(self.median)
-
-    def neighbours(self) -> list[list[tuple[int, float]]]:
-        adjacency: list[list[tuple[int, float]]] = [[] for _ in range(self.size)]
-        for (left, right), cost in zip(self.edges, self.edge_cost):
-            adjacency[int(left)].append((int(right), float(cost)))
-            adjacency[int(right)].append((int(left), float(cost)))
-        return adjacency
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class Propagation:
-    origin: np.ndarray
-    """Seed each cell was reached from; -1 if unreachable."""
-    reference: np.ndarray
-    """Cell index whose distribution a cell should be judged against."""
-    certified: np.ndarray
-    """Reached without spending more than the drift budget."""
-
-
-def _trimmed_cdf(histogram: np.ndarray, keep: float) -> np.ndarray:
-    """Normalised CDF of each row's central ``keep`` fraction.
-
-    Trimming happens *before* anything is compared or propagated: a cell whose
-    claim includes a lump of soft tissue still carries a lumen body, and it is the
-    body that should travel.
-    """
-    total = histogram.sum(axis=1, keepdims=True)
-    safe = np.maximum(total, 1.0)
-    cumulative = np.cumsum(histogram, axis=1) / safe
-    before = cumulative - histogram / safe
-    margin = (1.0 - keep) / 2.0
-    # A bin is inside the body if the quantile interval it *spans* overlaps
-    # [margin, 1 - margin]. Testing the cumulative alone drops every bin of a
-    # narrow distribution — its cumulative leaps 0 -> 1 in one step, so nothing
-    # satisfies both ends, the body trims to nothing, and each such cell gets an
-    # all-zero CDF. Every edge between two of them then costs 0, propagation
-    # crosses soft tissue for free, and the blob ends up certifying itself.
-    inside = (cumulative > margin) & (before < 1.0 - margin)
-    body = histogram * inside
-    body_total = body.sum(axis=1, keepdims=True)
-    # Degenerate rows (an empty cell) keep their untrimmed shape rather than
-    # collapsing to zeros, which would again read as "identical to everything".
-    fallback = body_total <= 0
-    body = np.where(fallback, histogram, body)
-    body_total = np.maximum(np.where(fallback, total, body_total), 1.0)
-    return np.cumsum(body / body_total, axis=1)
-
-
-def _adjacency(cell_volume: IntArray) -> np.ndarray:
-    """Face-adjacent cell pairs, found through the mask rather than in block space.
-
-    Two cells that sit in neighbouring blocks but are separated by tissue must not
-    become neighbours — that is the whole reason this is a vessel graph and not a
-    lattice.
-    """
-    pairs = []
-    for axis in range(3):
-        rolled: IntArray = np.moveaxis(cell_volume, axis, 0)
-        left, right = rolled[:-1], rolled[1:]
-        touching = (left >= 0) & (right >= 0) & (left != right)
-        if touching.any():
-            pairs.append(np.stack([left[touching], right[touching]], axis=1))
-    if not pairs:
-        return np.zeros((0, 2), dtype=np.int64)
-    stacked = np.concatenate(pairs, axis=0)
-    left = np.minimum(stacked[:, 0], stacked[:, 1]).astype(np.int64)
-    right = np.maximum(stacked[:, 0], stacked[:, 1])
-    size = int(cell_volume.max()) + 1
-    keys = np.unique(left * size + right)
-    return np.column_stack((keys // size, keys % size))
-
-
-def _cell_statistics(
-    values: np.ndarray,
-    assignment: np.ndarray,
-    trusted: np.ndarray,
-    size: int,
-    config: GraphConfig,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    bins = len(BIN_EDGES) - 1
-    if not size:
-        return np.zeros((0, bins), np.int64), np.zeros(0, np.float32), np.zeros(0, np.float32)
-    bin_ids = np.searchsorted(BIN_EDGES, values, side="right") - 1
-    bin_ids[values == BIN_EDGES[-1]] = bins - 1
-    valid = (values >= BIN_EDGES[0]) & (values <= BIN_EDGES[-1])
-    histogram = np.bincount(
-        assignment[valid] * bins + bin_ids[valid], minlength=size * bins
-    ).reshape(size, bins)
-    trusted_counts = np.bincount(assignment[trusted], minlength=size)
-    selected = trusted | (trusted_counts[assignment] == 0)
-    rows = assignment[selected]
-    order = np.argsort(rows)
-    rows, values = rows[order], values[selected][order]
-    counts = np.bincount(rows, minlength=size)
-    # Each cell contains at most cell_stride**3 voxels. Pad only this bounded
-    # cell axis, then perform both order statistics in compiled NumPy loops.
-    width = int(counts.max(initial=0))
-    if not width:
-        return histogram, np.zeros(size, np.float32), np.zeros(size, np.float32)
-    starts = np.repeat(np.cumsum(counts) - counts, counts)
-    columns = np.arange(len(values)) - starts
-    padded = np.full((size, width), np.inf, dtype=values.dtype)
-    padded[rows, columns] = values
-    ordered = np.sort(padded, axis=1)
-    left, right = np.maximum(counts - 1, 0) // 2, counts // 2
-    row = np.arange(size)
-    even = counts % 2 == 0
-    median = ordered[row, right].astype(np.float32)
-    median[even] = ((ordered[row[even], left[even]] + ordered[row[even], right[even]]) / 2).astype(
-        np.float32
-    )
-    median[np.isnan(padded).any(axis=1)] = np.nan
-    median[counts == 0] = 0
-    deviations = np.full_like(padded, np.inf)
-    deviations[rows, columns] = np.abs(values - median[rows])
-    deviations.sort(axis=1)
-    mad = deviations[row, right].astype(np.float32)
-    mad[even] = (
-        (deviations[row[even], left[even]] + deviations[row[even], right[even]]) / 2
-    ).astype(np.float32)
-    mad[np.isnan(padded).any(axis=1)] = np.nan
-    mad = np.maximum(mad, config.min_mad)
-    mad[counts == 0] = 0
-    return histogram, median, mad
+    costs: np.ndarray
 
 
 def build_cell_graph(
-    ct: np.ndarray,
-    claimed: np.ndarray,
-    config: GraphConfig,
-    *,
+    mask: np.ndarray,
+    voxels: np.ndarray,
+    hu: np.ndarray,
     trusted: np.ndarray,
+    settings: GraphSettings,
 ) -> CellGraph:
-    """Cells over every claimed voxel, linked by vessel adjacency.
+    """Group the voxels of ``mask`` into cubic cells and compare the neighboring ones.
 
-    ``trusted`` (normally the calcium-stripped core) selects which voxels define a
-    cell's *reference* statistics. The distinction is load-bearing: a cell
-    straddling the lumen/plaque boundary contains both, so measuring its median
-    and MAD over everything it claims yields 610 HU +- 290 — and if such a cell is
-    allowed to speak for its neighbours the bracket opens to 2060 HU and the
-    plaque it sits on walks straight through. Edge costs still use the full
-    distribution, because the contamination is exactly the discontinuity that
-    should stop propagation.
+    The median and deviation of a cell use only its ``trusted`` voxels if it has any, so
+    that plaque in a cell does not raise its lumen HU. Edge costs use all voxels, because
+    that contamination is what should stop the spread.
     """
-    indices = np.argwhere(claimed)
-    assignment, blocks = cell_of(indices, config.cell_stride)
-    size = len(blocks)
-    values = ct[claimed].astype(np.float32)
-
-    cell_volume = np.full(claimed.shape, -1, dtype=np.int32)
-    cell_volume[tuple(indices.T)] = assignment
-
-    histogram, median, mad = _cell_statistics(values, assignment, trusted[claimed], size, config)
-
-    trimmed = _trimmed_cdf(histogram, config.trim_keep)
-    edges = _adjacency(cell_volume)
-    cost = (
-        np.abs(trimmed[edges[:, 0]] - trimmed[edges[:, 1]]).sum(axis=1) * BIN_WIDTH
-        if len(edges)
-        else np.zeros(0, dtype=np.float32)
-    )
-
-    return CellGraph(
-        cell_of_voxel=cell_volume,
-        median=median,
-        mad=mad,
-        edges=edges,
-        edge_cost=cost.astype(np.float32),
-    )
+    values = hu.astype(np.float32)
+    cells, size = _assign_cells(voxels, settings.cell_stride)
+    volume = np.full(mask.shape, -1, dtype=np.int32)
+    volume[mask] = cells
+    edges = _touching_cells(volume, size)
+    body = _trimmed_cdf(_histograms(values, cells, size), settings.trim_keep)
+    costs = (np.abs(body[edges[:, 0]] - body[edges[:, 1]]).sum(axis=1) * _BIN_HU).astype(np.float32)
+    median, mad = _robust_statistics(values, cells, trusted, size)
+    return CellGraph(cells, median, np.maximum(mad, settings.min_mad), edges, costs)
 
 
-def propagate(graph: CellGraph, seeds: np.ndarray, budget: float) -> Propagation:
-    """Dijkstra over distributional distance, starting from the seeds.
+def spread(graph: CellGraph, sources: np.ndarray, budget: float) -> tuple[np.ndarray, np.ndarray]:
+    """Follow the cheapest routes from the source cells to all others.
 
-    The cost of an edge is how much the distribution changes across it, so a
-    gradual bolus falloff is cheap to follow for a long way while a step onto
-    soft tissue is expensive immediately. A cell that cannot be reached inside
-    ``budget`` is not certified, and is judged against the last cell that was —
-    which is what turns "unreachable" into "rejected" rather than "ignored".
+    Returns the cell whose lumen HU applies to each cell, and whether it was reached within
+    ``budget``. A cell beyond the budget takes the last cell on its route within it. Cells
+    without any route get -1.
     """
-    infinity = float("inf")
-    drift = np.full(graph.size, infinity, dtype=np.float64)
-    origin = np.full(graph.size, -1, dtype=np.int64)
-    reference = np.full(graph.size, -1, dtype=np.int64)
+    neighbors: list[list[tuple[int, float]]] = [[] for _ in graph.median]
+    for (left, right), cost in zip(graph.edges.tolist(), graph.costs.tolist(), strict=True):
+        neighbors[left].append((right, cost))
+        neighbors[right].append((left, cost))
 
-    adjacency = graph.neighbours()
-    queue: list[tuple[float, int]] = []
-    for seed in seeds:
-        seed = int(seed)
-        drift[seed] = 0.0
-        origin[seed] = seed
-        reference[seed] = seed
-        heapq.heappush(queue, (0.0, seed))
-
+    distance = np.full(len(neighbors), np.inf)
+    reference = np.full(len(neighbors), -1, dtype=np.int64)
+    distance[sources] = 0.0
+    reference[sources] = sources
+    queue = [(0.0, int(cell)) for cell in sources]
     while queue:
-        cost, cell = heapq.heappop(queue)
-        if cost > drift[cell]:
+        reached, cell = heapq.heappop(queue)
+        if reached > distance[cell]:
             continue
-        for other, weight in adjacency[cell]:
-            candidate = cost + weight
-            if candidate >= drift[other]:
-                continue
-            drift[other] = candidate
-            origin[other] = origin[cell]
-            # A certified cell speaks for itself; an over-budget one keeps
-            # pointing at the last cell that was still trusted.
-            reference[other] = other if candidate <= budget else reference[cell]
-            heapq.heappush(queue, (candidate, other))
+        for other, cost in neighbors[cell]:
+            total = reached + cost
+            if total < distance[other]:
+                distance[other] = total
+                reference[other] = other if total <= budget else reference[cell]
+                heapq.heappush(queue, (total, other))
+    return reference, distance <= budget
 
-    return Propagation(
-        origin=origin,
-        reference=reference,
-        certified=(drift <= budget),
-    )
+
+def _assign_cells(voxels: np.ndarray, stride: int) -> tuple[np.ndarray, int]:
+    """Number the occupied cells in ZYX order; return the cell of each voxel and the count."""
+    blocks = voxels // stride
+    shape = tuple(blocks.max(axis=0) + 1)
+    occupied, cells = np.unique(np.ravel_multi_index(tuple(blocks.T), shape), return_inverse=True)
+    return cells, len(occupied)
+
+
+def _touching_cells(volume: np.ndarray, size: int) -> np.ndarray:
+    """List each pair of cells that share a voxel face inside the branch once."""
+    pairs = []
+    for axis in range(3):
+        size_along = volume.shape[axis]
+        left = volume.take(range(size_along - 1), axis)
+        right = volume.take(range(1, size_along), axis)
+        touching = (left >= 0) & (right >= 0) & (left != right)
+        pairs.append(np.stack([left[touching], right[touching]], axis=1))
+    ordered = np.sort(np.concatenate(pairs).astype(np.int64), axis=1)
+    keys = np.unique(ordered[:, 0] * size + ordered[:, 1])
+    return np.column_stack((keys // size, keys % size))
+
+
+def _histograms(values: np.ndarray, cells: np.ndarray, size: int) -> np.ndarray:
+    """Count the HU of each cell in fixed bins; HU outside of them is ignored."""
+    bins = len(_BIN_EDGES) - 1
+    inside = (values >= _BIN_EDGES[0]) & (values <= _BIN_EDGES[-1])
+    bin_of = np.minimum(np.searchsorted(_BIN_EDGES, values[inside], side="right") - 1, bins - 1)
+    return np.bincount(cells[inside] * bins + bin_of, minlength=size * bins).reshape(size, bins)
+
+
+def _trimmed_cdf(histogram: np.ndarray, keep: float) -> np.ndarray:
+    """Accumulate the central ``keep`` fraction of each histogram.
+
+    A bin belongs to the center if the quantiles it spans overlap it. A narrow histogram
+    therefore keeps its only bin instead of becoming empty and equal to every other.
+    """
+    total = np.maximum(histogram.sum(axis=1, keepdims=True), 1.0)
+    cumulative = np.cumsum(histogram, axis=1) / total
+    before = cumulative - histogram / total
+    margin = (1.0 - keep) / 2.0
+    body = histogram * ((cumulative > margin) & (before < 1.0 - margin))
+    return np.cumsum(body / np.maximum(body.sum(axis=1, keepdims=True), 1.0), axis=1)
+
+
+def _robust_statistics(
+    values: np.ndarray, cells: np.ndarray, trusted: np.ndarray, size: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the median HU of each cell and the median absolute deviation from it."""
+    has_trusted = np.bincount(cells[trusted], minlength=size) > 0
+    selected = trusted | ~has_trusted[cells]
+    values, cells = values[selected], cells[selected]
+    median = _median_per_cell(values, cells, size)
+    return median, _median_per_cell(np.abs(values - median[cells]), cells, size)
+
+
+def _median_per_cell(values: np.ndarray, cells: np.ndarray, size: int) -> np.ndarray:
+    ordered = values[np.lexsort((values, cells))]
+    counts = np.bincount(cells, minlength=size)
+    starts = np.cumsum(counts) - counts
+    return (ordered[starts + (counts - 1) // 2] + ordered[starts + counts // 2]) / 2

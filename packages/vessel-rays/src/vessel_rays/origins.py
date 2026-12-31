@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, fields
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from .directions import generate_fibonacci_sphere, weight_directions_by_tangent
 from .geometry import RAYS_OVERSAMPLE_FACTOR
@@ -29,11 +30,10 @@ class PlannedOrigin:
 
 @dataclass(frozen=True, slots=True)
 class OriginPlan:
-    """Return admitted origins with admission and per-branch counts."""
+    """Return admitted origins with the number of candidate, accepted and boundary origins."""
 
     origins: tuple[PlannedOrigin, ...]
     counts: dict[str, int]
-    branches: dict[str, dict[str, int]]
 
 
 @dataclass(frozen=True)
@@ -54,105 +54,56 @@ class OriginRays:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class _Grid:
-    """Borrow the aligned arrays that decide which branch owns an origin."""
-
-    volume: np.ndarray
-    foreground: np.ndarray
-    owners: np.ndarray
-    spacing_zyx: tuple[float, float, float]
-
-    def admission(self, voxel: np.ndarray, branch: int) -> str:
-        if not inside_volume(voxel, self.volume.shape):
-            return "outside_volume"
-        index = tuple(voxel)
-        if not self.foreground[index]:
-            return "background"
-        owner = int(self.owners[index])
-        if owner < 0:
-            return "unassigned_branch"
-        return "own_branch" if owner == branch else "other_branch"
-
-    def owns(self, position: np.ndarray, branch: int) -> bool:
-        return self.admission(_voxel(position), branch) == "own_branch"
-
-    def on_boundary(self, voxel: np.ndarray) -> bool:
-        neighbors = voxel + _FACE_STEPS
-        inside = inside_volume(neighbors, self.volume.shape)
-        return bool(not inside.all() or not self.foreground[tuple(neighbors[inside].T)].all())
-
-
 def plan_origins(
     volume: np.ndarray,
     foreground: np.ndarray,
     owners: np.ndarray,
     paths: Sequence[np.ndarray],
-    spacing_zyx: tuple[float, float, float],
+    spacing_zyx: ArrayLike,
     *,
     sample_spacing_mm: float,
-    short_branch_fallback: bool = True,
 ) -> OriginPlan:
     """Select the path samples that lie in foreground owned by their own branch.
 
-    ``owners`` holds zero-based indices into ``paths``. With ``short_branch_fallback``, a
+    ``owners`` holds zero-based indices into ``paths``, and -1 outside ``foreground``. A
     path no longer than ``sample_spacing_mm`` whose samples are all rejected contributes
-    its most central owned vertex. Inputs are borrowed and stay unchanged.
+    its most central owned vertex.
     """
-    grid = _Grid(volume, foreground, owners, spacing_zyx)
-    origins, branches = [], {}
-    counts = dict.fromkeys(
-        (
-            "candidate_origins",
-            "accepted_origins",
-            "skipped_origin_outside_volume",
-            "skipped_origin_background",
-            "skipped_origin_unassigned_branch",
-            "skipped_origin_other_branch",
-            "retained_owned_boundary_origins",
-        ),
-        0,
-    )
-    first_id = 0
+    spacing = np.asarray(spacing_zyx, dtype=np.float64)
+    origins, candidates = [], 0
     for branch, points in enumerate(paths):
         path = np.asarray(points, dtype=np.float64)
-        samples = sample_polylines([path], volume, sample_spacing_mm, spacing_zyx)
-        length = np.linalg.norm(np.diff(path, axis=0) * spacing_zyx, axis=1).sum()
-        if short_branch_fallback and length <= sample_spacing_mm:
-            fallback = _owned_fallback(grid, path, samples, branch)
-            if fallback is not None:
-                samples.append(fallback)
-                counts["short_branch_fallback_origins"] = (
-                    counts.get("short_branch_fallback_origins", 0) + 1
-                )
-        accepted = 0
-        for sample_id, sample in enumerate(samples, start=first_id):
-            voxel = _voxel(sample["position_zyx"])
-            admission = grid.admission(voxel, branch)
-            if admission != "own_branch":
-                counts[f"skipped_origin_{admission}"] += 1
-                continue
-            accepted += 1
-            counts["retained_owned_boundary_origins"] += grid.on_boundary(voxel)
-            origins.append(
-                PlannedOrigin(
-                    sample["position_zyx"],
-                    sample["tangent"],
-                    sample["initial_hu"],
-                    branch,
-                    sample_id,
-                )
+        samples = sample_polylines([path], volume, sample_spacing_mm, spacing)
+        positions = np.array([sample["position_zyx"] for sample in samples]).reshape(-1, 3)
+        owned = _owned(positions, owners, branch)
+        length = np.linalg.norm(np.diff(path, axis=0) * spacing, axis=1).sum()
+        if length <= sample_spacing_mm and not owned.any():
+            vertices = np.flatnonzero(_owned(path, owners, branch))
+            if len(vertices):
+                samples.append(_central_vertex(path, vertices, volume, spacing, branch))
+                owned = np.append(owned, True)
+        origins += [
+            PlannedOrigin(
+                samples[index]["position_zyx"],
+                samples[index]["tangent"],
+                samples[index]["initial_hu"],
+                branch,
+                candidates + int(index),
             )
-        branches[str(branch)] = {"candidate_origins": len(samples), "accepted_origins": accepted}
-        counts["candidate_origins"] += len(samples)
-        counts["accepted_origins"] += accepted
-        first_id += len(samples)
-    return OriginPlan(tuple(origins), counts, branches)
+            for index in np.flatnonzero(owned)
+        ]
+        candidates += len(samples)
+    counts = {
+        "candidate_origins": candidates,
+        "accepted_origins": len(origins),
+        "retained_owned_boundary_origins": _boundary_count(origins, foreground),
+    }
+    return OriginPlan(tuple(origins), counts)
 
 
 def iter_origin_chunks(
     origins: Iterable[PlannedOrigin],
-    spacing_zyx: Sequence[float],
+    spacing_zyx: ArrayLike,
     *,
     num_rays: int,
     step_mm: float,
@@ -206,22 +157,39 @@ def join_origin_rays(parts: Sequence[OriginRays]) -> OriginRays:
     )
 
 
-def _voxel(position: np.ndarray) -> np.ndarray:
-    return round_fixed_to_voxel(quantize_to_fixed(position))
+def _voxels(positions: np.ndarray) -> np.ndarray:
+    return round_fixed_to_voxel(quantize_to_fixed(positions))
 
 
-def _owned_fallback(
-    grid: _Grid, path: np.ndarray, samples: Sequence[PolylineSample], branch: int
-) -> PolylineSample | None:
-    """Take the owned vertex nearest the middle of a path without an owned sample."""
-    if any(grid.owns(sample["position_zyx"], branch) for sample in samples):
-        return None
-    owned = [index for index, point in enumerate(path) if grid.owns(point, branch)]
-    if not owned:
-        return None
-    index = min(owned, key=lambda value: (abs(value - (len(path) - 1) / 2), value))
-    low, high = max(index - 1, 0), min(index + 1, len(path) - 1)
-    tangent = (path[high] - path[low]) * grid.spacing_zyx
+def _owned(positions: np.ndarray, owners: np.ndarray, branch: int) -> np.ndarray:
+    """Select the positions whose voxel belongs to the branch."""
+    voxels = _voxels(positions)
+    owned = inside_volume(voxels, owners.shape)
+    owned[owned] = owners[tuple(voxels[owned].T)] == branch
+    return owned
+
+
+def _boundary_count(origins: Sequence[PlannedOrigin], foreground: np.ndarray) -> int:
+    """Count the origins whose voxel has a face neighbor outside the foreground."""
+    if not origins:
+        return 0
+    voxels = _voxels(np.array([origin.position_zyx for origin in origins]))
+    neighbors = voxels[:, None] + _FACE_STEPS
+    surrounded = inside_volume(neighbors, foreground.shape)
+    surrounded[surrounded] = foreground[tuple(neighbors[surrounded].T)]
+    return int(np.count_nonzero(~surrounded.all(axis=1)))
+
+
+def _central_vertex(
+    path: np.ndarray,
+    vertices: np.ndarray,
+    volume: np.ndarray,
+    spacing: np.ndarray,
+    branch: int,
+) -> PolylineSample:
+    """Sample the path at the given vertex nearest to its middle."""
+    index = vertices[np.argmin(np.abs(vertices - (len(path) - 1) / 2))]
+    tangent = (path[min(index + 1, len(path) - 1)] - path[max(index - 1, 0)]) * spacing
     norm = np.linalg.norm(tangent)
     if norm <= 1e-12:
         raise ValueError("Owned fallback path vertex has no valid tangent")
@@ -229,5 +197,5 @@ def _owned_fallback(
         position_zyx=path[index],
         edge_index=branch,
         tangent=tangent / norm,
-        initial_hu=float(sample_origin_hu(grid.volume, path[index : index + 1])[0]),
+        initial_hu=float(sample_origin_hu(volume, path[index : index + 1])[0]),
     )

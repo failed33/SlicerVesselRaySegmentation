@@ -8,13 +8,54 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy import ndimage
 
+from .lattice import inside_volume
+
 
 def bounding_box(mask: np.ndarray) -> tuple[slice, ...]:
     """Bound the true voxels of a ZYX mask; an empty mask gives empty slices."""
-    occupied = (np.flatnonzero(mask.any(axis=axes)) for axes in ((1, 2), (0, 2), (0, 1)))
-    return tuple(
-        slice(int(axis[0]), int(axis[-1]) + 1) if len(axis) else slice(0, 0) for axis in occupied
+    planes = np.flatnonzero(mask.any(axis=(1, 2)))
+    if not len(planes):
+        return (slice(0, 0),) * 3
+    slab = slice(int(planes[0]), int(planes[-1]) + 1)
+    footprint = mask[slab].any(axis=0)
+    rows, columns = (np.flatnonzero(footprint.any(axis=axis)) for axis in (1, 0))
+    return (
+        slab,
+        slice(int(rows[0]), int(rows[-1]) + 1),
+        slice(int(columns[0]), int(columns[-1]) + 1),
     )
+
+
+def compute_branch_volume(
+    foreground: np.ndarray, paths: Sequence[ArrayLike], spacing_zyx: ArrayLike
+) -> np.ndarray:
+    """Assign each voxel of a Boolean mask to its physically nearest ordered ZYX path.
+
+    The int16 result holds zero-based path indices, and -1 outside the mask.
+    """
+    if len(paths) > np.iinfo(np.int16).max:
+        raise ValueError("Branch count exceeds the signed int16 ownership format")
+    owners = np.full(foreground.shape, -1, dtype=np.int16)
+    drawn = [_path_voxels(np.asarray(path, dtype=np.float64)) for path in paths]
+    drawn = [voxels[inside_volume(voxels, foreground.shape)] for voxels in drawn]
+    box = bounding_box(foreground)
+    if not any(map(len, drawn)) or not box[0].stop:
+        return owners
+
+    # The nearest path voxel of any mask voxel lies in the box of both.
+    corners = [[axis.start for axis in box], [axis.stop - 1 for axis in box]]
+    points = np.vstack([*drawn, corners])
+    lower = points.min(axis=0)
+    box = tuple(map(slice, lower, points.max(axis=0) + 1))
+    inside = foreground[box]
+    branches = np.full(inside.shape, -1, dtype=np.int16)
+    for branch, voxels in enumerate(drawn):  # Later paths win shared voxels.
+        branches[tuple((voxels - lower).T)] = branch
+    nearest = ndimage.distance_transform_edt(
+        branches < 0, sampling=np.asarray(spacing_zyx), return_distances=False, return_indices=True
+    )
+    owners[box][inside] = branches[tuple(np.asarray(nearest)[:, inside])]
+    return owners
 
 
 def _path_voxels(path: np.ndarray) -> np.ndarray:
@@ -31,40 +72,3 @@ def _path_voxels(path: np.ndarray) -> np.ndarray:
     fraction = step / np.repeat(counts, counts)
     points = np.vstack([path[:1], path[segment] + fraction[:, None] * deltas[segment]])
     return np.rint(points).astype(np.intp)
-
-
-def _path_labels(shape: tuple[int, ...], paths: Sequence[ArrayLike]) -> np.ndarray:
-    """Draw each path with its one-based index; later paths win shared voxels."""
-    labels = np.zeros(shape, dtype=np.int32)
-    for index, path in enumerate(paths, start=1):
-        voxels = _path_voxels(np.asarray(path, dtype=np.float64))
-        voxels = voxels[((voxels >= 0) & (voxels < shape)).all(axis=1)]
-        labels[tuple(voxels.T)] = index
-    return labels
-
-
-def compute_branch_volume(
-    foreground: np.ndarray,
-    paths: Sequence[ArrayLike],
-    spacing_zyx: Sequence[float] | None = None,
-) -> np.ndarray:
-    """Assign each foreground voxel to its nearest ordered ZYX path.
-
-    Distances are physical with ``spacing_zyx`` and count voxels without it. The int16
-    result holds zero-based path indices, and -1 outside the foreground.
-    """
-    if len(paths) > np.iinfo(np.int16).max:
-        raise ValueError("Branch count exceeds the signed int16 ownership format")
-    owners = np.full(foreground.shape, -1, dtype=np.int16)
-    labels, inside = _path_labels(foreground.shape, paths), foreground > 0
-    if not labels.any():
-        return owners
-
-    # The nearest path voxel of any foreground voxel lies in the box of both.
-    box = bounding_box(inside | (labels > 0))
-    labels, inside = labels[box], inside[box]
-    nearest = ndimage.distance_transform_edt(
-        labels == 0, sampling=spacing_zyx, return_distances=False, return_indices=True
-    )
-    owners[box][inside] = (labels[tuple(np.asarray(nearest))][inside] - 1).astype(np.int16)
-    return owners
