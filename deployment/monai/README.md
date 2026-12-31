@@ -246,12 +246,18 @@ The local service discovers the installed bundle at startup. Slicer offers
 The Linux CUDA service defaults to TensorRT with a 12 mm search margin. The
 first request compiles the three ONNX graphs for its GPU. Later processes
 reuse the serialized plans under `$XDG_CACHE_HOME/slicerray/ta36` (by default
-`~/.cache/slicerray/ta36`). Give the worker a persistent writable cache on
-each deployment. The model bundle stays read-only. The cache key includes the
-graph hash, GPU configuration, CUDA runtime and driver API versions, TensorRT version and
-builder settings. Result metadata records the actual graph and engine hashes.
+`~/.cache/slicerray/ta36`). The model bundle stays read-only. The cache key includes
+the graph hash, GPU configuration, CUDA runtime and driver API versions, TensorRT and
+ONNX Runtime versions and builder settings. Result metadata records the actual graph and engine hashes.
 Run `python -m ta36_inference.engines ROOT/models/ta36` on the target GPU to
 prebuild the plans. Rebuilding can select different kernels and change labels.
+
+Worker containers need a persistent volume for this cache. For Docker, set
+`MONAI_SERVICE_TA36_WORKER__CACHE_VOLUME` to a volume name; Docker creates the volume on
+first use. For Kubernetes, mount a persistent volume claim in the worker Job and set
+`XDG_CACHE_HOME` to its path. Run all workers of one volume as the same user. Plans
+contain executable code, so give only workers access to the volume. Delete it to
+clear the cache.
 
 ```text
 prepare CT using the exported orientation, normalization and spacing

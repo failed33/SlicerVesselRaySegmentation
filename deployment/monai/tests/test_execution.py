@@ -364,9 +364,18 @@ def test_docker_translates_bindings_and_cleans_failed_container(
                 "/dev/kfd:/dev/kfd:rw",
             ],
         ),
+        (
+            {"cache_volume": "engine-cache"},
+            [
+                "--mount",
+                "type=volume,source=engine-cache,target=/cache",
+                "--env",
+                "XDG_CACHE_HOME=/cache",
+            ],
+        ),
     ],
 )
-def test_docker_launches_with_only_configured_accelerator_flags(settings, expected, monkeypatch):
+def test_docker_launches_with_only_configured_options(settings, expected, monkeypatch):
     captured = []
 
     def run_process(command, timeout, environment, progress, cleanup):

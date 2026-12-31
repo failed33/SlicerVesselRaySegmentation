@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import onnx
+import onnxruntime
 from onnxruntime.transformers.float16 import convert_float_to_float16
 
 from ta36_inference import MEMBERS, cuda
@@ -55,6 +56,7 @@ class Engines:
             "cuda": gpu.runtimeGetVersion(),
             "architecture": platform.machine(),
             "tensorrt": trt.__version__,
+            "onnxruntime": onnxruntime.__version__,
             "precision": "fp16",
             "builder_level": OPTIMIZATION_LEVEL,
             "workspace": WORKSPACE_BYTES,

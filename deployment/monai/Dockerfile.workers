@@ -74,7 +74,8 @@ RUN uv pip install --python /opt/monai/.venv/bin/python --no-deps /tmp/wheels/*.
 # The service passes the module of the requested model, such as monai_service.models.arg.
 FROM worker_${BACKEND} AS worker
 WORKDIR /opt/monai
-ENV PYTHONPATH=/opt/worker ORT_DISABLE_TELEMETRY=1
+# Libraries cache compiled GPU code in HOME, which any user must be able to write.
+ENV HOME=/tmp PYTHONPATH=/opt/worker ORT_DISABLE_TELEMETRY=1
 COPY --from=worker-code / /opt/worker
 ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m"]
 

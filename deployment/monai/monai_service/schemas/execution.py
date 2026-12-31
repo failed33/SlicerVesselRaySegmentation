@@ -22,6 +22,7 @@ GpuIdentifier = Annotated[
     str,
     StringConstraints(strict=True, pattern=r"^(?:[0-9]+|(?:GPU|MIG)-[A-Za-z0-9/-]+)$"),
 ]
+VolumeName = Annotated[str, StringConstraints(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]+$")]
 GpuRequest = Literal["all"] | Annotated[tuple[GpuIdentifier, ...], Field(min_length=1)]
 CdiDevice = Annotated[
     str,
@@ -80,6 +81,7 @@ class ContainerConfig(BaseModel):
     gpus: GpuRequest | None = None
     cdi_devices: tuple[CdiDevice, ...] = ()
     devices: tuple[DeviceMapping, ...] = ()
+    cache_volume: VolumeName | None = None
     environment: Environment = Field(default_factory=dict)
     timeout_seconds: Timeout = 600.0
 
