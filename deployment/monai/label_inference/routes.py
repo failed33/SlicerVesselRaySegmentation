@@ -30,7 +30,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .deferred import defer_unsupported_routes
 from .registry import RequestCancelled
-from .tracking import ClaimedRegistration, configure_tracking, holding_upload
+from .tracking import ClaimedRegistration, InferenceUser, configure_tracking, holding_upload
 from .validation import validate_request
 
 
@@ -81,6 +81,7 @@ def _label_app() -> MONAILabelApp:
 async def serve_inference(
     model: str,
     registration: ClaimedRegistration,
+    user: InferenceUser,
     temporary_files: Annotated[BackgroundTasks, Depends(_temporary_files)],
     instance: Annotated[MONAILabelApp, Depends(_label_app)],
     image: str = "",
@@ -102,8 +103,11 @@ async def serve_inference(
             uploaded=file is not None,
             label_uploaded=label is not None,
             output=output,
+            user=user,
         )
-        return run_inference(temporary_files, model, image, session_id, params, file, label, output)
+        return run_inference(
+            temporary_files, model, image, session_id, params, file, label, output, user=user
+        )
 
     try:
         return await registration.run_in_worker(run)

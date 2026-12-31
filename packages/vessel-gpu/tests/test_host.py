@@ -77,6 +77,7 @@ def test_device_requests_shader_f16_only_when_adapter_supports_it(
         WGPULimits=_Limits,
         WGPUStatus_Success=1,
         WGPUFeatureName=ct.c_uint,
+        WGPUFeatureName_ImplicitDeviceSynchronization=41,
         WGPUFeatureName_ShaderF16=42,
         WGPUDeviceDescriptor=_DeviceDescriptor,
         WGPUUncapturedErrorCallback=_ErrorCallback,
@@ -107,7 +108,6 @@ def test_device_requests_shader_f16_only_when_adapter_supports_it(
         device_requests.append(
             {
                 "features": list(descriptor.requiredFeatures[: descriptor.requiredFeatureCount]),
-                "features_pointer_present": bool(descriptor.requiredFeatures),
                 "max_buffer_size": descriptor.requiredLimits.contents.maxBufferSize,
                 "error_callback_present": bool(descriptor.uncapturedErrorCallbackInfo.callback),
             }
@@ -125,8 +125,7 @@ def test_device_requests_shader_f16_only_when_adapter_supports_it(
     assert adapter_requests == [5]
     assert device_requests == [
         {
-            "features": [42] if supported else [],
-            "features_pointer_present": supported,
+            "features": [41, 42] if supported else [41],
             "max_buffer_size": 4_294_967_295,
             "error_callback_present": True,
         }

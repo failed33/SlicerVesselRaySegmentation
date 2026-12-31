@@ -11,7 +11,7 @@ dev = ["import-linter==2.16", "pyrefly==0.55.0", "ruff==0.15.6", "scipy-stubs==1
 [tool.uv]
 package = false
 required-version = ">=0.10.7"
-constraint-dependencies = ["scipy==1.13.1", "scikit-image==0.26.0"]
+constraint-dependencies = ["numpy>=2"]
 # onnxruntime-gpu (service CUDA groups) and onnxruntime (every CPU selector) install
 # the same `onnxruntime` package; uv must never resolve them together. uv rejects a
 # request by the names of its extras and groups in every workspace package, so one

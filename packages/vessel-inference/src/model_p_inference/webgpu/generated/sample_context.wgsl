@@ -50,7 +50,7 @@ fn floorDiv_0( value_0 : i32,  divisor_0 : i32) -> i32
 {
     var quotient_0 : i32 = value_0 / divisor_0;
     var _S1 : i32;
-    if((quotient_0 * divisor_0) > value_0)
+    if(((quotient_0 * divisor_0) > value_0))
     {
         _S1 = quotient_0 - i32(1);
     }
@@ -97,9 +97,9 @@ fn sampleLevel_0( level_1 : u32,  stride_0 : vec3<i32>,  offset_0 : vec3<i32>,  
     var indices_0 : array<i32, i32(8)>;
     var weights_0 : array<f32, i32(8)>;
     var corner_0 : i32 = i32(0);
-    for(;;)
+    loop
     {
-        if(corner_0 < i32(8))
+        if((corner_0 < i32(8)))
         {
         }
         else
@@ -111,9 +111,9 @@ fn sampleLevel_0( level_1 : u32,  stride_0 : vec3<i32>,  offset_0 : vec3<i32>,  
         var tile_0 : vec3<i32> = floorDiv3_0(cell_0, cores_0);
         var local_0 : vec3<i32> = cell_0 - tile_0 * cores_0;
         var _S12 : bool;
-        if((all((tile_0 >= vec3<i32>(i32(0))))))
+        if((all(((tile_0 >= vec3<i32>(i32(0)))))))
         {
-            _S12 = (all((tile_0 < _S7)));
+            _S12 = (all(((tile_0 < _S7))));
         }
         else
         {
@@ -128,24 +128,25 @@ fn sampleLevel_0( level_1 : u32,  stride_0 : vec3<i32>,  offset_0 : vec3<i32>,  
         {
             slot_0 = i32(-1);
         }
-        var _S13 : i32;
-        if(slot_0 < i32(0))
+        var _S13 : i32 = corner_0;
+        var _S14 : i32;
+        if((slot_0 < i32(0)))
         {
-            _S13 = i32(-1);
+            _S14 = i32(-1);
         }
         else
         {
-            _S13 = slot_0 * i32(c_0.channels_0) * _S10 + (local_0.x * _S8 + local_0.y) * _S9 + local_0.z;
+            _S14 = slot_0 * i32(c_0.channels_0) * _S10 + (local_0.x * _S8 + local_0.y) * _S9 + local_0.z;
         }
-        indices_0[corner_0] = _S13;
+        indices_0[_S13] = _S14;
         var weight_0 : vec3<f32> = vec3<f32>(bit_0) * _S11 + vec3<f32>(vec3<i32>(i32(1)) - bit_0) * (vec3<f32>(1.0f) - _S11);
         weights_0[corner_0] = weight_0.x * weight_0.y * weight_0.z;
         corner_0 = corner_0 + i32(1);
     }
     var channel_0 : u32 = u32(0);
-    for(;;)
+    loop
     {
-        if(channel_0 < (c_0.channels_0))
+        if((channel_0 < (c_0.channels_0)))
         {
         }
         else
@@ -154,18 +155,19 @@ fn sampleLevel_0( level_1 : u32,  stride_0 : vec3<i32>,  offset_0 : vec3<i32>,  
         }
         corner_0 = i32(0);
         var total_0 : f32 = 0.0f;
-        for(;;)
+        loop
         {
-            if(corner_0 < i32(8))
+            if((corner_0 < i32(8)))
             {
             }
             else
             {
                 break;
             }
-            if((indices_0[corner_0]) >= i32(0))
+            var _S15 : i32 = corner_0;
+            if(((indices_0[_S15]) >= i32(0)))
             {
-                total_0 = total_0 + weights_0[corner_0] * atlasValue_0(level_1, u32(indices_0[corner_0] + i32(channel_0) * _S10));
+                total_0 = total_0 + weights_0[corner_0] * atlasValue_0(level_1, u32(indices_0[_S15] + i32(channel_0) * _S10));
             }
             corner_0 = corner_0 + i32(1);
         }
@@ -180,12 +182,12 @@ fn sampleLevel_0( level_1 : u32,  stride_0 : vec3<i32>,  offset_0 : vec3<i32>,  
 fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
 {
     var c_1 : SampleConfig_std430_0 = config_0[i32(0)];
-    var _S14 : u32 = c_1.rayCount_0 * u32(120);
-    var _S15 : array<vec3<i32>, i32(3)> = array<vec3<i32>, i32(3)>( vec3<i32>(i32(1), i32(1), i32(1)), vec3<i32>(i32(c_1.stride1Z_0), i32(c_1.stride1Y_0), i32(c_1.stride1X_0)), vec3<i32>(i32(c_1.stride2Z_0), i32(c_1.stride2Y_0), i32(c_1.stride2X_0)) );
+    var _S16 : u32 = c_1.rayCount_0 * u32(120);
+    var _S17 : array<vec3<i32>, i32(3)> = array<vec3<i32>, i32(3)>( vec3<i32>(i32(1), i32(1), i32(1)), vec3<i32>(i32(c_1.stride1Z_0), i32(c_1.stride1Y_0), i32(c_1.stride1X_0)), vec3<i32>(i32(c_1.stride2Z_0), i32(c_1.stride2Y_0), i32(c_1.stride2X_0)) );
     var sample_0 : u32 = id_0.x;
-    for(;;)
+    loop
     {
-        if(sample_0 < _S14)
+        if((sample_0 < _S16))
         {
         }
         else
@@ -194,21 +196,21 @@ fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
         }
         var ray_0 : u32 = sample_0 / u32(120);
         var k_0 : u32 = sample_0 - ray_0 * u32(120);
-        var _S16 : u32 = ray_0 * u32(3) * c_1.channels_0 * u32(120) + k_0;
+        var _S18 : u32 = ray_0 * u32(3) * c_1.channels_0 * u32(120) + k_0;
         var channel_1 : u32;
         if(!(((((ray_mask_0[sample_0 / u32(4)] >> ((sample_0 % u32(4) * u32(8))))) & (u32(255)))) != u32(0)))
         {
             channel_1 = u32(0);
-            for(;;)
+            loop
             {
-                if(channel_1 < (u32(3) * c_1.channels_0))
+                if((channel_1 < (u32(3) * c_1.channels_0)))
                 {
                 }
                 else
                 {
                     break;
                 }
-                context_features_0[_S16 + channel_1 * u32(120)] = 0.0f;
+                context_features_0[_S18 + channel_1 * u32(120)] = 0.0f;
                 channel_1 = channel_1 + u32(1);
             }
             sample_0 = sample_0 + c_1.invocations_0;
@@ -216,19 +218,19 @@ fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
         }
         var geometry_0 : RayGeometry_std430_0 = ray_geometry_0[c_1.rayStart_0 + ray_0];
         var positionFP_0 : vec3<i32> = vec3<i32>(geometry_0.originZ_0, geometry_0.originY_0, geometry_0.originX_0) + vec3<i32>(geometry_0.stepZ_0, geometry_0.stepY_0, geometry_0.stepX_0) * vec3<i32>(i32(k_0 + u32(1)));
-        var _S17 : vec3<i32> = ((positionFP_0 >> (vec3<u32>(u32(16))))) - vec3<i32>(c_1.regionZ_0, c_1.regionY_0, c_1.regionX_0);
-        var _S18 : vec3<f32> = vec3<f32>((positionFP_0 & (vec3<i32>(i32(65535))))) / vec3<f32>(6.5536e+04f);
+        var _S19 : vec3<i32> = ((positionFP_0 >> (vec3<u32>(u32(16))))) - vec3<i32>(c_1.regionZ_0, c_1.regionY_0, c_1.regionX_0);
+        var _S20 : vec3<f32> = vec3<f32>((positionFP_0 & (vec3<i32>(i32(65535))))) / vec3<f32>(6.5536e+04f);
         channel_1 = u32(0);
-        for(;;)
+        loop
         {
-            if(channel_1 < u32(3))
+            if((channel_1 < u32(3)))
             {
             }
             else
             {
                 break;
             }
-            sampleLevel_0(channel_1, _S15[channel_1], _S17, _S18, _S16 + channel_1 * c_1.channels_0 * u32(120));
+            sampleLevel_0(channel_1, _S17[channel_1], _S19, _S20, _S18 + channel_1 * c_1.channels_0 * u32(120));
             channel_1 = channel_1 + u32(1);
         }
         sample_0 = sample_0 + c_1.invocations_0;

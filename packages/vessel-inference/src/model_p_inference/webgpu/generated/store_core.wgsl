@@ -29,9 +29,9 @@ fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
     var core_0 : u32 = c_0.coreDepth_0 * plane_0;
     var _S1 : u32 = c_0.channels_0 * core_0;
     var index_0 : u32 = id_0.x;
-    for(;;)
+    loop
     {
-        if(index_0 < _S1)
+        if((index_0 < _S1))
         {
         }
         else

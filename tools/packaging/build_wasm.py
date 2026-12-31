@@ -19,6 +19,7 @@ DAWN_URL = "https://github.com/google/dawn.git"
 WASM_NAME = "ort-wasm-simd-threaded.asyncify"
 RUNTIME_FILES = ("ort.webgpu.min.mjs", f"{WASM_NAME}.mjs", f"{WASM_NAME}.wasm")
 COMPILE_DIRECTORY = "compile-pinned"
+ORT_PATCHES = ("ort-webgpu-esm.patch", "ort-webgpu-device-id.patch")
 DAWN_PATCHES = (
     "dawn_destroy_buffer_on_destructor.patch",
     "dawn_binskim.patch",
@@ -46,24 +47,10 @@ def read_pins(gpu: Path = GPU_PACKAGE) -> dict[str, str]:
     return {key: read_pin(key, gpu=gpu) for key in ("ORT_COMMIT", "DAWN_COMMIT")}
 
 
-def patch_paths(gpu: Path = GPU_PACKAGE) -> tuple[Path, ...]:
-    return (
-        gpu / "native/patches/pr32688-runtime.patch",
-        gpu / "native/patches/wgsl-optional-variable-prerequisite.patch",
-        gpu / "wasm/ort-webgpu-esm.patch",
-    )
-
-
 def source_identity(gpu: Path = GPU_PACKAGE) -> dict[str, object]:
     toolchain = json.loads((gpu / "wasm/toolchain.json").read_text())
-    return {
-        **read_pins(gpu),
-        **toolchain,
-        "patches": [
-            {"path": str(path.relative_to(gpu)), "sha256": sha256(path)}
-            for path in patch_paths(gpu)
-        ],
-    }
+    patches = {name: sha256(gpu / "wasm" / name) for name in ORT_PATCHES}
+    return {**read_pins(gpu), **toolchain, "ort_patches": patches}
 
 
 def validate_output(output: Path, root: Path = ROOT) -> Path:
@@ -141,37 +128,20 @@ def ensure_typescript_boundary(source: Path) -> None:
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
-def apply_patches(source: Path, output: Path, pins: dict[str, str]) -> None:
-    runtime, wgsl, esm = patch_paths()
-    run(
-        [
-            "cmake",
-            f"-DGIT_EXECUTABLE={shutil.which('git')}",
-            f"-DSOURCE_DIR={source}",
-            f"-DEXPECTED_COMMIT={pins['ORT_COMMIT']}",
-            f"-DRUNTIME_PATCH={runtime}",
-            f"-DWGSL_PATCH={wgsl}",
-            f"-DPATCH_STATE_FILE={output / 'patch-state.txt'}",
-            "-P",
-            str(GPU_PACKAGE / "native/apply_patches.cmake"),
-        ],
-        ROOT,
-        output,
-    )
-    check = subprocess.run(
-        ["git", "apply", "--check", str(esm)], cwd=source, capture_output=True, text=True
-    )
-    if check.returncode == 0:
-        run(["git", "apply", str(esm)], source, output)
-    else:
-        reverse = subprocess.run(
-            ["git", "apply", "--reverse", "--check", str(esm)],
-            cwd=source,
-            capture_output=True,
-            text=True,
+def apply_ort_patches(source: Path, output: Path) -> None:
+    for name in ORT_PATCHES:
+        patch = str(GPU_PACKAGE / "wasm" / name)
+        check = subprocess.run(
+            ["git", "apply", "--check", patch], cwd=source, capture_output=True, text=True
         )
-        if reverse.returncode:
-            raise ValueError(f"Cannot apply pinned ORT ESM build patch: {check.stderr}")
+        if check.returncode == 0:
+            run(["git", "apply", patch], source, output)
+            continue
+        applied = subprocess.run(
+            ["git", "apply", "--reverse", "--check", patch], cwd=source, capture_output=True
+        )
+        if applied.returncode:
+            raise ValueError(f"Cannot apply ORT patch {name}: {check.stderr}")
 
 
 def apply_dawn_patches(source: Path, dawn: Path, output: Path) -> None:
@@ -407,7 +377,9 @@ def main() -> None:
         raise ValueError(f"Node {identity['node_major']} required, found {node_version}")
     state = output / "source-identity.json"
     if state.exists() and json.loads(state.read_text()) != identity:
-        raise ValueError("Source pins, patches or toolchain changed; use a fresh output directory")
+        raise ValueError(
+            "Source pins, ORT patches or toolchain changed; use a fresh output directory"
+        )
     state.write_text(json.dumps(identity, indent=2) + "\n")
     pins = read_pins()
     repository = read_pin("ORT_REPOSITORY", r"\S+")
@@ -419,7 +391,7 @@ def main() -> None:
         source,
         output,
     )
-    apply_patches(source, output, pins)
+    apply_ort_patches(source, output)
     apply_dawn_patches(source, dawn, output)
     run(
         build_command(source, output, args.jobs, str(identity["emscripten_version"])),

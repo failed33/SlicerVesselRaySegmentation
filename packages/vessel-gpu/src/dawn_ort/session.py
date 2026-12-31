@@ -9,7 +9,7 @@ retains are released before the error leaves this module, while the device still
 exists.
 
 Sessions refuse CPU fallback unless the caller's options state a policy, unlike
-ONNX Runtime's default. Measured on Metal with the pinned 1.30.0 provider: a CPU
+ONNX Runtime's default. Measured on Metal with ONNX Runtime 1.30.0: a CPU
 node that reads a graph input bound to a caller-owned Dawn buffer computes on zeros
 (GridSample, ConvTranspose, MaxPool and IsNaN/IsInf over such inputs equal the CPU
 provider on all-zero inputs), while CPU nodes reading device intermediates and CPU
@@ -136,7 +136,9 @@ def _open(
     options: ort.SessionOptions | None,
 ) -> tuple[ort.InferenceSession, ort.IOBinding, ExitStack]:
     try:
-        return _bind(_create_session(host, model, _gpu_options(options)), inputs, outputs)
+        return _bind(
+            _create_session(host, model, _gpu_options(options)), host.context_id, inputs, outputs
+        )
     except Exception as error:
         failure = f"{type(error).__name__}: {error}"
     except BaseException as interruption:
@@ -191,10 +193,14 @@ def _gpu_options(options: ort.SessionOptions | None) -> ort.SessionOptions:
 
 def _bind(
     session: ort.InferenceSession,
+    context_id: int,
     inputs: Mapping[str, DeviceTensor],
     outputs: Mapping[str, DeviceTensor],
 ) -> tuple[ort.InferenceSession, ort.IOBinding, ExitStack]:
-    """Bind retained references; clearing the binding precedes releasing them."""
+    """Bind retained references; clearing the binding precedes releasing them.
+
+    ORT identifies the memory of a caller-owned device by its context ID.
+    """
     binding = session.io_binding()
     with ExitStack() as resources:
         try:
@@ -202,7 +208,7 @@ def _bind(
                 for name, value in tensors.items():
                     owner = value.owner.retain()
                     resources.callback(owner.close)
-                    method(name, "webgpu", 0, value.dtype, value.shape, owner.address)
+                    method(name, "webgpu", context_id, value.dtype, value.shape, owner.address)
         finally:
             resources.callback(binding.clear_binding_inputs)
             resources.callback(binding.clear_binding_outputs)

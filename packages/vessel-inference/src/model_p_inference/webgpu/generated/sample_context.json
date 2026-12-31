@@ -1,4 +1,5 @@
 {
+  "version": "1.1",
   "parameters": [
     {
       "name": "config",
@@ -17,7 +18,14 @@
               "name": "rayStart",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -30,7 +38,14 @@
               "name": "rayCount",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -43,7 +58,14 @@
               "name": "regionZ",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -56,7 +78,14 @@
               "name": "regionY",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -69,7 +98,14 @@
               "name": "regionX",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -82,7 +118,14 @@
               "name": "tilesZ",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -95,7 +138,14 @@
               "name": "tilesY",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -108,7 +158,14 @@
               "name": "tilesX",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -121,7 +178,14 @@
               "name": "tileCore",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -134,7 +198,14 @@
               "name": "channels",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -147,7 +218,14 @@
               "name": "stride1Z",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -160,7 +238,14 @@
               "name": "stride1Y",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -173,7 +258,14 @@
               "name": "stride1X",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -186,7 +278,14 @@
               "name": "stride2Z",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -199,7 +298,14 @@
               "name": "stride2Y",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -212,7 +318,14 @@
               "name": "stride2X",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -225,7 +338,14 @@
               "name": "invocations",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -234,8 +354,21 @@
                 "elementStride": 0
               }
             }
+          ],
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 68,
+              "alignment": 4
+            }
           ]
-        }
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -255,7 +388,14 @@
               "name": "originHU",
               "type": {
                 "kind": "scalar",
-                "scalarType": "float32"
+                "scalarType": "float32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -268,7 +408,14 @@
               "name": "originZ",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -281,7 +428,14 @@
               "name": "originY",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -294,7 +448,14 @@
               "name": "originX",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -307,7 +468,14 @@
               "name": "stepZ",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -320,7 +488,14 @@
               "name": "stepY",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -333,7 +508,14 @@
               "name": "stepX",
               "type": {
                 "kind": "scalar",
-                "scalarType": "int32"
+                "scalarType": "int32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -342,8 +524,21 @@
                 "elementStride": 0
               }
             }
+          ],
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 28,
+              "alignment": 4
+            }
           ]
-        }
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -357,8 +552,21 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "uint32"
-        }
+          "scalarType": "uint32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -372,8 +580,21 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "int32"
-        }
+          "scalarType": "int32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -387,8 +608,21 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -402,8 +636,21 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -417,8 +664,21 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -433,15 +693,760 @@
         "access": "readWrite",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     }
   ],
+  "globalScope": {
+    "kind": "none",
+    "parameters": [
+      {
+        "name": "config",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "struct",
+            "name": "SampleConfig",
+            "fields": [
+              {
+                "name": "rayStart",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 0,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "rayCount",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 4,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "regionZ",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 8,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "regionY",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 12,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "regionX",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 16,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "tilesZ",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 20,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "tilesY",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 24,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "tilesX",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 28,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "tileCore",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 32,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "channels",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 36,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stride1Z",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 40,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stride1Y",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 44,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stride1X",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 48,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stride2Z",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 52,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stride2Y",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 56,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stride2X",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 60,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "invocations",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 64,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              }
+            ],
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 68,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "ray_geometry",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 1
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "struct",
+            "name": "RayGeometry",
+            "fields": [
+              {
+                "name": "originHU",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "float32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 0,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "originZ",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 4,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "originY",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 8,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "originX",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 12,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stepZ",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 16,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stepY",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 20,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "stepX",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "int32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 24,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              }
+            ],
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 28,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "ray_mask",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 2
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "uint32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "tile_slots",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 3
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "int32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "atlas0",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 4
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "atlas1",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 5
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "atlas2",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 6
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "context_features",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 7
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "access": "readWrite",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      }
+    ]
+  },
   "entryPoints": [
     {
       "name": "main",
       "stage": "compute",
+      "scope": {
+        "kind": "none",
+        "parameters": [
+          {
+            "name": "id",
+            "semanticName": "SV_DISPATCHTHREADID",
+            "type": {
+              "kind": "vector",
+              "elementCount": 3,
+              "elementType": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "sizes": []
+            }
+          }
+        ]
+      },
       "parameters": [
         {
           "name": "id",
@@ -452,7 +1457,8 @@
             "elementType": {
               "kind": "scalar",
               "scalarType": "uint32"
-            }
+            },
+            "sizes": []
           }
         }
       ],
@@ -531,7 +1537,7 @@
   ],
   "bindlessSpaceIndex": 1,
   "build": {
-    "compiler": "2026.12",
+    "compiler": "2026.24.2",
     "flags": [
       "-target",
       "wgsl",
@@ -556,6 +1562,6 @@
     "include_sha256": {
       "ray_lattice.slang": "9b4c16bc7f4a733a7c37079b996dac6ce408e81429cee3e3e177dc47eb4f95fa"
     },
-    "wgsl_sha256": "451ef63551afb6197b6fa4e74c4100104077f061b86e1ff917ac088442affe19"
+    "wgsl_sha256": "4c79a9fe30442bb4a4826794a1e60367981fc530628a7de9206d27e892389d90"
   }
 }

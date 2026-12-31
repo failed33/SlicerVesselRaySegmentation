@@ -6,7 +6,7 @@ source "$(dirname "$0")/common.sh"
 uv sync --frozen --package vessel-calcium-cleanup --package vessel-gpu --package vessel-inference --group native --group test
 .venv/bin/python -m pytest -q --benchmark-disable packages/vessel-rays/tests packages/vessel-calcium-cleanup/tests packages/vessel-gpu/tests packages/vessel-inference/tests --junitxml=build/backend/inference-tests.xml
 
-# Compile the pinned host bridge and patched provider
+# Compile the pinned host bridge and provider
 cmake -S packages/vessel-gpu/native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPython3_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_INSTALL_PREFIX="$PWD/build/native/assets" \
   -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

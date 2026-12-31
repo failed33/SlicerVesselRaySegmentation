@@ -33,11 +33,11 @@ fn roundFixed_0( value_0 : i32) -> i32
 {
     var quotient_0 : i32 = (value_0 >> (u32(16)));
     var remainder_0 : i32 = (value_0 & (i32(65535)));
-    if(remainder_0 < i32(32768))
+    if((remainder_0 < i32(32768)))
     {
         return quotient_0;
     }
-    if(remainder_0 > i32(32768))
+    if((remainder_0 > i32(32768)))
     {
         return quotient_0 + i32(1);
     }
@@ -66,9 +66,9 @@ fn dimensions_0() -> vec3<i32>
 fn inVolume_0( v_1 : vec3<i32>) -> bool
 {
     var _S2 : bool;
-    if((all((v_1 >= vec3<i32>(i32(0))))))
+    if((all(((v_1 >= vec3<i32>(i32(0)))))))
     {
-        _S2 = (all((v_1 < (dimensions_0()))));
+        _S2 = (all(((v_1 < (dimensions_0())))));
     }
     else
     {
@@ -101,7 +101,7 @@ fn sampleHU_0( posFP_0 : vec3<i32>) -> f32
 fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
 {
     var ray_0 : u32 = id_0.x;
-    if(ray_0 >= (config_0[i32(0)].rayCount_0))
+    if((ray_0 >= (config_0[i32(0)].rayCount_0)))
     {
         return;
     }
@@ -110,9 +110,9 @@ fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
     var _S6 : vec3<i32> = vec3<i32>(row_0.stepZ_0, row_0.stepY_0, row_0.stepX_0);
     var _S7 : RawConfig_std430_0 = config_0[i32(0)];
     var validCount_0 : u32 = u32(0);
-    for(;;)
+    loop
     {
-        if(validCount_0 < (_S7.samples_0))
+        if((validCount_0 < (_S7.samples_0)))
         {
         }
         else
@@ -133,9 +133,9 @@ fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
     }
     valid_lengths_0[ray_0] = i32(validCount_0);
     var k_0 : u32 = validCount_0;
-    for(;;)
+    loop
     {
-        if(k_0 < (_S7.samples_0))
+        if((k_0 < (_S7.samples_0)))
         {
         }
         else

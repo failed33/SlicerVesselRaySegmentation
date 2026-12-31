@@ -1,7 +1,7 @@
 # WebGPU WASM runtime
 
 Build the ONNX Runtime C++ WebGPU execution provider with the same source pins
-and ConvTranspose3D/WGSL patches as the native runtime:
+as the native runtime:
 
 ```sh
 python tools/packaging/build_wasm.py --output build/wasm --jobs 2
@@ -15,7 +15,7 @@ the selected ignored `build/` directory. `--source-cache /path/to/onnxruntime`
 can seed a fresh checkout from an existing Git object store without copying its
 working-tree changes. `--dawn-source-cache` provides the equivalent Dawn seed.
 Keep using the same output directory to resume a build.
-Changed source pins or patches require a fresh output directory.
+Changed source pins or a changed ORT patch require a fresh output directory.
 
 The build uses upstream `tools/ci_build/build.py --build_wasm --use_webgpu`, SIMD
 and Asyncify. Dawn comes from the exact `DAWN_COMMIT` in `native/pins.cmake`, with
@@ -29,18 +29,22 @@ WGSL. The small `ort-webgpu-esm.patch` adds an ESM output to upstream's
 matrix requires additional CPU, JSEP and JSPI artifacts that this component does
 not ship. The selective build returns after emitting the ESM, before upstream's
 separate test bundle that requires test-runner-generated fixture metadata.
+`ort-webgpu-device-id.patch` lets a session on a caller-owned `GPUDevice` bind GPU
+buffers of that device; ORT 1.31 and 1.32 reject them. It is the source part of
+[onnxruntime#33742](https://github.com/microsoft/onnxruntime/pull/33742); delete it
+once the pinned ORT contains the fix.
 Generated-checkout CommonJS and TypeScript type roots keep enclosing application
 configuration from changing the upstream build; the manifest records their hashes.
 
 `build/wasm/dist` contains:
 
-- `ort.webgpu.min.mjs`, built from that same patched ORT checkout;
+- `ort.webgpu.min.mjs`, built from that same ORT checkout;
 - `ort-wasm-simd-threaded.asyncify.mjs` and `.wasm`, compiled locally;
 - upstream licenses, third-party notices and `manifest.json` with exact source,
-  toolchain, patch and file hashes.
+  toolchain, ORT patch and file hashes.
 
 The matching versioned ZIP lives alongside `dist`. The manifest's `bundle_id`
-includes the ORT version, source commit, patches and builder identity. No
+includes the ORT version, source commit, ORT patches and builder identity. No
 prebuilt npm runtime is substituted when compilation fails.
 
 In a browser worker, import `ort.webgpu.min.mjs`, set `ort.env.wasm.wasmPaths` to

@@ -4,8 +4,8 @@ Exports name the ray axis of the patch kernel's tensors ``RAY_AXIS``; sessions f
 to their ray count when they prepare the graph. Every graph returns ``LOGITS`` for one
 patch.
 
-The WebGPU provider lacks IsNaN, IsInf, Or, Sum and 5D GridSample at the shipped
-opset. Exports therefore test finiteness as ``LessOrEqual(Abs(x), float32 max)``:
+The WebGPU provider lacks Sum and 5D GridSample at the shipped opset, and before ONNX
+Runtime 1.32 also IsNaN, IsInf and Or. Exports therefore test finiteness as ``LessOrEqual(Abs(x), float32 max)``:
 NaN fails every comparison and infinities exceed the bound, without NaN
 self-comparison or ``x - x``, which fast-math shader compilers may fold. Sums are
 chained ``Add``. Graph preparation lowers ConvTranspose, MaxPool and the integer

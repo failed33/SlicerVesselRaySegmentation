@@ -12,7 +12,7 @@ dependencies = ["vessel-rays", "vessel-gpu", "numpy>=1.26,<3", "scipy>=1.13,<2"]
 [project.optional-dependencies]
 dawn = ["vessel-gpu[dawn]"]
 arg-support = ["scikit-image>=0.26,<1", "SimpleITK>=2.5,<3"]
-arg = ["vessel-inference[arg-support]", "onnxruntime==1.30.0"]
+arg = ["vessel-inference[arg-support]", "onnxruntime==1.32.0"]
 model-o-support = ["vessel-inference[schemas]", "SimpleITK>=2.5,<3", "onnx>=1.23,<2"]
 model-o = ["vessel-inference[dawn,model-o-support]"]
 schemas = ["pydantic>=2.13,<3"]
@@ -38,7 +38,7 @@ include = ["/src", "/README.md", "/LICENSE.txt", "/pyproject.toml"]
 
 [dependency-groups]
 # The tests run ModelO and ModelP end to end, which needs their SimpleITK and ONNX support.
-test = ["vessel-inference[model-o-support]", "onnxruntime==1.30.0", "pytest>=8"]
+test = ["vessel-inference[model-o-support]", "onnxruntime==1.32.0", "pytest>=8"]
 
 [tool.uv.sources]
 vessel-rays = { workspace = true }

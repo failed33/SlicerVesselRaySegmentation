@@ -188,7 +188,7 @@ which both provide; mise shims do not.
 | uv, CMake, Ninja, ccache, Node.js, ShellCheck, Slang compiler | `mise.toml` | Standalone release binaries that must match locally, in CI and on clusters |
 | Python interpreters | uv (`requires-python`, `uv python`) | The workspace selects its interpreter; mise pins only the `uv` binary |
 | Ruff, Pyrefly, Import Linter, pytest and other Python tools | `uv.lock` | Resolved with the workspace |
-| Dawn, ONNX Runtime, their patches and the Emscripten SDK | `packages/vessel-gpu/native/pins.cmake`, `packages/vessel-gpu/wasm/toolchain.json` | Fetched or built from pinned commits |
+| Dawn, ONNX Runtime and the Emscripten SDK | `packages/vessel-gpu/native/pins.cmake`, `packages/vessel-gpu/wasm/toolchain.json` | Fetched or built from pinned commits |
 | Compilers, Make, Git, wget, Vulkan/Mesa, Xvfb, GUI libraries, Docker | apt (`tools/ci/bootstrap.sh`, workflow steps) | System packages tied to the OS image |
 | uv and CMake inside images | `deployment/monai/Dockerfile.workers` | Container builds pin their own build tools |
 
@@ -348,12 +348,12 @@ The desktop job also builds an isolated Python 3.12.15 environment with locked
 `arg` and `model-o` extras. The bundle contains no Torch, nnU-Net, MONAI Label,
 MLflow or Kubernetes installation. ONNX remains necessary for ModelO graph
 preparation; SimpleITK remains necessary for native image I/O. The ORT core is
-the upstream 1.30.0 Python wheel. The source build compiles the patched WebGPU
+the upstream 1.32.0 Python wheel. The source build compiles the WebGPU
 provider and Dawn bridge, not a replacement core wheel.
 
-The WASM job compiles that patched C++ WebGPU provider using Emscripten 4.0.23,
+The WASM job compiles that C++ WebGPU provider using Emscripten 4.0.23,
 SIMD and Asyncify. It builds matching JavaScript bindings from the same checkout,
-bundles upstream notices and records source, patch, toolchain and file hashes.
+bundles upstream notices and records source, toolchain and file hashes.
 It uses the exact canonical Dawn commit with ORT's required Dawn patches. This
 build is independent of SlicerWeb's prebuilt application runtime.
 
@@ -410,9 +410,8 @@ node tests/integration/slicer/slicerweb.mjs build/web-runtime/SlicerWeb build/we
 ```
 
 The separate shared-Python matrix accepts installed wheels on Python 3.12 and
-3.14 with only NumPy/SciPy. The workspace lockfile remains scoped to Python 3.12
-because the Label dependency set requires NumPy below 2, while newer Python
-versions need newer numerical wheels. Generated WGSL/reflection resources are packaged from the typed Slang sources;
+3.14 with only NumPy/SciPy, including NumPy 1.26. The workspace lockfile is scoped to
+Python 3.12 and NumPy 2, which CuPy 14 requires. Generated WGSL/reflection resources are packaged from the typed Slang sources;
 the compiler and SlangPy are not runtime dependencies.
 
 Artifacts expire after seven days. Containers are built and tested locally on the
@@ -470,7 +469,7 @@ stepping in `packages/vessel-rays/src/vessel_rays/webgpu/rays.slang`; a Slang
 module `import` cannot reference the including kernel's buffers, and inclusion
 keeps the generated ModelO WGSL byte-identical to the previously inlined source.
 The raw-profile kernel `vessel_rays/webgpu/raw_profiles.slang` includes the same
-source and implements `CpuRawProfileSampler`'s contract on a GPU. Slang 2026.12
+source and implements `CpuRawProfileSampler`'s contract on a GPU. Slang 2026.24.2
 generates WGSL, CUDA and reflection resources in each kernel's
 `webgpu/generated/`. Python does not rewrite shader source at runtime.
 
@@ -481,8 +480,8 @@ mise exec -- python tools/packaging/compile_shaders.py
 mise exec -- python tools/packaging/compile_shaders.py --check
 ```
 
-The tool runs the `slangc` on `PATH`, which is the official 2026.12 release that
-mise installs; `--compiler /path/to/slangc` selects another 2026.12 compiler. mise
+The tool runs the `slangc` on `PATH`, which is the official 2026.24.2 release that
+mise installs; `--compiler /path/to/slangc` selects another 2026.24.2 compiler. mise
 keeps the whole release archive, because generation copies
 `include/slang-cuda-prelude.h` and `LICENSE` from beside the compiler's `bin/`.
 `--check` compiles into a temporary directory and writes nothing. Generation
@@ -562,7 +561,8 @@ fallback disabled explicitly and every node required on the device; the CPU prov
 the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
 lists the observed gaps per provider, so the test fails when support changes in
 either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+,
-MaxPool at the shipped opset, ReduceMin/ReduceMax of INT64 and IsNaN/IsInf/Or. ModelP therefore samples its context with `sample_context.slang`
+MaxPool at the shipped opset and ReduceMin/ReduceMax of INT64. IsNaN, IsInf and Or run on the native
+provider since ONNX Runtime 1.32. ModelP samples its context with `sample_context.slang`
 outside the graphs, ships the finite guard `|x| <= float32 max`, and `ray_patch_inference.graph_preparation` lowers
 ConvTranspose with kernel equal to stride and no padding, dilation or groups into a
 pointwise Conv followed by Reshape/Transpose depth-to-space; other ConvTranspose forms
@@ -588,7 +588,7 @@ its CUDA case disables CPU fallback explicitly.
 
 CUDA sessions keep ONNX Runtime's default node-level fallback: nodes without a CUDA
 kernel run on the CPU provider. Dawn sessions refuse CPU fallback unless the caller's
-options state a policy. Measured on Metal with the pinned 1.30.0 provider on
+options state a policy. Measured on Metal with ONNX Runtime 1.30.0 on
 2026-11-11, a fallback session on the shared Dawn device runs and tears down cleanly,
 but a CPU node that reads a graph input bound to a caller-owned Dawn buffer computes
 on zeros: the `grid_sample`, `conv_transpose3d_unprepared`, `max_pool3d_unprepared`

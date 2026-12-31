@@ -11,12 +11,12 @@ from pathlib import Path
 
 from tools.packaging.build_wasm import (
     GPU_PACKAGE,
+    ORT_PATCHES,
     RUNTIME_FILES,
     build_command,
     ensure_commonjs_boundary,
     ensure_typescript_boundary,
     package,
-    patch_paths,
     read_pins,
     source_identity,
     validate_output,
@@ -73,15 +73,14 @@ class WasmBuildTest(unittest.TestCase):
             (inference / "wasm/toolchain.json").write_text(
                 json.dumps({"emscripten_version": "4.0.23", "node_major": 24})
             )
-            for path in patch_paths(inference):
-                path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_text("first patch content")
+            for name in ORT_PATCHES:
+                (inference / "wasm" / name).write_text("first patch content")
             first = source_identity(inference)
-            patch_paths(inference)[0].write_text("changed patch content")
+            (inference / "wasm" / ORT_PATCHES[-1]).write_text("changed patch content")
             second = source_identity(inference)
             self.assertEqual(first["ORT_COMMIT"], "1" * 40)
             self.assertEqual(first["DAWN_COMMIT"], "2" * 40)
-            self.assertNotEqual(first["patches"], second["patches"])
+            self.assertNotEqual(first["ort_patches"], second["ort_patches"])
 
     def test_missing_or_ambiguous_canonical_pin_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -30,137 +30,83 @@ struct GlobalParams_0
 extern "C" __constant__ GlobalParams_0 SLANG_globalParams;
 #define globalParams_0 (&SLANG_globalParams)
 
-#line 13087 "hlsl.meta.slang"
-__device__ int3  min_0(int3  x_0, int3  y_0)
+#line 9983 "hlsl.meta.slang"
+static __device__ int3  clamp_0(int3  x_0, int3  minBound_0, int3  maxBound_0)
 {
 
-#line 7378
+#line 10001
     int3  result_0;
 
-#line 7378
-    int i_0 = int(0);
+#line 10001
+    *&((&result_0)->x) = (I32_max((x_0.x), (minBound_0.x)));
 
-#line 7378
-    for(;;)
-    {
+#line 10001
+    *&((&result_0)->y) = (I32_max((x_0.y), (minBound_0.y)));
 
-#line 7378
-        if(i_0 < int(3))
-        {
-        }
-        else
-        {
+#line 10001
+    *&((&result_0)->z) = (I32_max((x_0.z), (minBound_0.z)));
 
-#line 7378
-            break;
-        }
-
-#line 7378
-        *_slang_vector_get_element_ptr(&result_0, i_0) = (I32_min((_slang_vector_get_element(x_0, i_0)), (_slang_vector_get_element(y_0, i_0))));
-
-#line 7378
-        i_0 = i_0 + int(1);
-
-#line 7378
-    }
-
-#line 7378
-    return result_0;
-}
-
-
-#line 12825
-__device__ int3  max_0(int3  x_1, int3  y_1)
-{
-
-#line 7378
+#line 10001
     int3  result_1;
 
-#line 7378
-    int i_1 = int(0);
+#line 10001
+    *&((&result_1)->x) = (I32_min((result_0.x), (maxBound_0.x)));
 
-#line 7378
-    for(;;)
-    {
+#line 10001
+    *&((&result_1)->y) = (I32_min((result_0.y), (maxBound_0.y)));
 
-#line 7378
-        if(i_1 < int(3))
-        {
-        }
-        else
-        {
+#line 10001
+    *&((&result_1)->z) = (I32_min((result_0.z), (maxBound_0.z)));
 
-#line 7378
-            break;
-        }
-
-#line 7378
-        *_slang_vector_get_element_ptr(&result_1, i_1) = (I32_max((_slang_vector_get_element(x_1, i_1)), (_slang_vector_get_element(y_1, i_1))));
-
-#line 7378
-        i_1 = i_1 + int(1);
-
-#line 7378
-    }
-
-#line 7378
+#line 10001
     return result_1;
 }
 
 
-#line 9106
-__device__ int3  clamp_0(int3  x_2, int3  minBound_0, int3  maxBound_0)
+#line 10001
+static __device__ ContextConfig_0 slang_ldg_0(ContextConfig_0 * ptr_0)
 {
 
-#line 9124
-    return min_0(max_0(x_2, minBound_0), maxBound_0);
-}
-
-
-#line 9124
-__device__ ContextConfig_0 slang_ldg_0(ContextConfig_0 * ptr_0)
-{
-
-#line 9124
+#line 10001
     uint _S1 = __ldg(&ptr_0->depth_0);
 
-#line 9124
+#line 10001
     uint _S2 = __ldg(&ptr_0->height_0);
 
-#line 9124
+#line 10001
     uint _S3 = __ldg(&ptr_0->width_0);
 
-#line 9124
+#line 10001
     int _S4 = __ldg(&ptr_0->lowerZ_0);
 
-#line 9124
+#line 10001
     int _S5 = __ldg(&ptr_0->lowerY_0);
 
-#line 9124
+#line 10001
     int _S6 = __ldg(&ptr_0->lowerX_0);
 
-#line 9124
+#line 10001
     uint _S7 = __ldg(&ptr_0->contextDepth_0);
 
-#line 9124
+#line 10001
     uint _S8 = __ldg(&ptr_0->contextHeight_0);
 
-#line 9124
+#line 10001
     uint _S9 = __ldg(&ptr_0->contextWidth_0);
 
-#line 9124
+#line 10001
     uint _S10 = __ldg(&ptr_0->invocations_0);
 
-#line 9124
+#line 10001
     ContextConfig_0 _S11 = { _S1, _S2, _S3, _S4, _S5, _S6, _S7, _S8, _S9, _S10 };
 
-#line 9124
+#line 10001
     return _S11;
 }
 
 
 #line 8 "packages/vessel-rays/src/vessel_rays/webgpu/rays.slang"
-__device__ int3  dimensions_0()
+static __device__ int3  dimensions_0()
 {
 
 #line 8
@@ -184,7 +130,7 @@ __device__ int3  dimensions_0()
 
 
 #line 10
-__device__ uint volumeIndex_0(int3  v_0)
+static __device__ uint volumeIndex_0(int3  v_0)
 {
 
 #line 11
@@ -214,7 +160,7 @@ __device__ uint volumeIndex_0(int3  v_0)
 
 
 #line 24
-__device__ float loadClamped_0(int3  v_1)
+static __device__ float loadClamped_0(int3  v_1)
 {
 
 #line 24
@@ -258,10 +204,10 @@ extern "C" __global__ void main_0()
 #line 25
         uint z_0 = index_0 / plane_0;
         uint rem_0 = index_0 - z_0 * plane_0;
-        uint y_2 = rem_0 / _S26.contextWidth_0;
+        uint y_0 = rem_0 / _S26.contextWidth_0;
 
 
-        *(&(globalParams_0->ct_context_0)[index_0]) = loadClamped_0(_S27 + make_int3 (int(z_0), int(y_2), int(rem_0 - y_2 * _S26.contextWidth_0))) / 1000.0f;
+        *(&(globalParams_0->ct_context_0)[index_0]) = loadClamped_0(_S27 + make_int3 (int(z_0), int(y_0), int(rem_0 - y_0 * _S26.contextWidth_0))) / 1000.0f;
 
 #line 24
         index_0 = index_0 + _S26.invocations_0;

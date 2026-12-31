@@ -141,8 +141,10 @@ def test_native_conv_transpose3d_matches_cpu(
             binding = gpu.io_binding()
             resources.callback(binding.clear_binding_inputs)
             resources.callback(binding.clear_binding_outputs)
-            binding.bind_input("x", "webgpu", 0, dtype, shape, input_buffer.address)
-            binding.bind_output("y", "webgpu", 0, dtype, output_shape, output_buffer.address)
+            binding.bind_input("x", "webgpu", host.context_id, dtype, shape, input_buffer.address)
+            binding.bind_output(
+                "y", "webgpu", host.context_id, dtype, output_shape, output_buffer.address
+            )
         for _ in range(2):
             inputs = {"x": rng.normal(0, 0.1, shape).astype(dtype)}
             expected = cpu.run(None, inputs)[0]

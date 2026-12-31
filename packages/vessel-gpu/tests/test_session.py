@@ -64,6 +64,7 @@ def _tensors(host: object, refs: list[Owner]) -> tuple[dict, dict]:
 @pytest.fixture
 def setup(monkeypatch):
     host = object.__new__(DawnHost)
+    host.context_id = 7
     host._wait_for_completion = Mock()
     host.errors = []
     native = Mock()
@@ -84,6 +85,9 @@ def setup(monkeypatch):
 
 def test_session_retains_native_owners_and_queues_repeated_inference(setup):
     session = setup.open()
+    binding = setup.native.io_binding.return_value
+    for call in binding.bind_input.call_args_list + binding.bind_output.call_args_list:
+        assert call.args[1:3] == ("webgpu", setup.host.context_id)
     for tensor in [*setup.inputs.values(), *setup.outputs.values()]:
         tensor.owner.close()
     session.submit()

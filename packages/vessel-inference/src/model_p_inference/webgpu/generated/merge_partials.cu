@@ -28,26 +28,26 @@ struct GlobalParams_0
 extern "C" __constant__ GlobalParams_0 SLANG_globalParams;
 #define globalParams_0 (&SLANG_globalParams)
 
-#line 93 "core"
-__device__ MergeConfig_0 slang_ldg_0(MergeConfig_0 * ptr_0)
+#line 13851 "hlsl.meta.slang"
+static __device__ MergeConfig_0 slang_ldg_0(MergeConfig_0 * ptr_0)
 {
 
-#line 93
+#line 13851
     uint _S1 = __ldg(&ptr_0->features_0);
 
-#line 93
+#line 13851
     uint _S2 = __ldg(&ptr_0->voxels_0);
 
-#line 93
+#line 13851
     uint _S3 = __ldg(&ptr_0->firstChunk_0);
 
-#line 93
+#line 13851
     uint _S4 = __ldg(&ptr_0->invocations_0);
 
-#line 93
+#line 13851
     MergeConfig_0 _S5 = { _S1, _S2, _S3, _S4 };
 
-#line 93
+#line 13851
     return _S5;
 }
 

@@ -11,7 +11,7 @@ and Dawn, CUDA and CPU runtimes. The base wheel depends only on [`vessel-rays`](
 [`vessel-gpu`](../vessel-gpu/README.md) (without its native extras), NumPy and SciPy and is
 tested on Python 3.12 and 3.14. Optional extras select `arg`, `model-o`, `schemas`,
 `dawn` or `cuda`. Native inference and the MONAI Label environment
-use Python 3.12 and ONNX Runtime 1.30.0.
+use Python 3.12 and ONNX Runtime 1.32.0.
 
 ARG uses an exported ONNX graph, `plans.json` and `dataset.json`. It does not
 install Torch, nnU-Net or training code. ModelO consumes a CT and ordered ZYX
@@ -147,7 +147,7 @@ matching extras.
 
 `model-o-support` contains preparation, graph validation and image IO without
 selecting an execution provider. The service's `model-o-cuda` dependency group
-adds ONNX Runtime GPU 1.30 and the `cuda` extra's NVIDIA CUDA Python. See the
+adds ONNX Runtime GPU 1.32 and the `cuda` extra's NVIDIA CUDA Python. See the
 [service instructions](../../deployment/monai/README.md#cuda-execution) for installation.
 
 CUDA and Dawn use the same Slang sampler, graph preparation, capacity groups,
@@ -167,7 +167,7 @@ packages into Slicer's interpreter. The host acceptance launches this packaged
 worker and verifies dependency origins after relocation.
 
 SlicerWeb uses the same numerical Python code in Pyodide. A separate
-[WASM build](../vessel-gpu/wasm/README.md) compiles the patched ORT C++ WebGPU provider and its
+[WASM build](../vessel-gpu/wasm/README.md) compiles the ORT C++ WebGPU provider and its
 matching JavaScript bindings. The browser supplies WebGPU; desktop Dawn libraries
 are not loaded there. Slang supplies the ray shader; WGSL and reflection are
 generated package resources. See the canonical [build and validation guide](../../docs/build-and-test.md)
