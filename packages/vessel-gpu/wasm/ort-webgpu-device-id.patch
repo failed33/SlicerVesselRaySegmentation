@@ -1,0 +1,234 @@
+diff --git a/js/web/lib/wasm/wasm-core-impl.ts b/js/web/lib/wasm/wasm-core-impl.ts
+index ff7934329d2..c6613d35a92 100644
+--- a/js/web/lib/wasm/wasm-core-impl.ts
++++ b/js/web/lib/wasm/wasm-core-impl.ts
+@@ -641,6 +641,7 @@ export const prepareInputOutputTensor = async (
+ 
+   let rawData: number;
+   let dataByteLength: number;
++  let deviceId = 0;
+ 
+   if (dataType === 'string' && (location === 'gpu-buffer' || location === 'ml-tensor')) {
+     throw new Error('String tensor is not supported on GPU.');
+@@ -663,6 +664,7 @@ export const prepareInputOutputTensor = async (
+       }
+ 
+       rawData = registerBuffer(gpuBuffer, sessionId);
++      deviceId = wasm.webgpuGetDeviceId!(sessionId);
+     } else {
+       const registerBuffer = wasm.jsepRegisterBuffer;
+       if (!registerBuffer) {
+@@ -737,6 +739,7 @@ export const prepareInputOutputTensor = async (
+       dimsOffset,
+       dims.length,
+       dataLocationStringToEnum(actualLocation),
++      deviceId,
+     );
+     if (tensor === 0) {
+       checkLastError(`Can't create tensor for input/output. session=${sessionId}, index=${index}.`);
+@@ -877,7 +880,7 @@ export const run = async (
+         if (location) {
+           // output is pre-allocated, store and bind the tensor.
+           preAllocatedOutputs.push(outputTensorHandles[i]);
+-          const errorCode = wasm._OrtBindOutput(handle, outputNamesUTF8Encoded[index], outputTensorHandles[i], 0);
++          const errorCode = wasm._OrtBindOutput(handle, outputNamesUTF8Encoded[index], outputTensorHandles[i], 0, 0);
+           if (errorCode !== 0) {
+             checkLastError(`Can't bind pre-allocated output[${i}] for session=${sessionId}.`);
+           }
+@@ -888,6 +891,7 @@ export const run = async (
+             outputNamesUTF8Encoded[index],
+             0,
+             outputPreferredLocationsEncoded[index],
++            wasm.webgpuGetDeviceId?.(sessionHandle) ?? 0,
+           );
+           if (errorCode !== 0) {
+             checkLastError(`Can't bind output[${i}] to ${outputPreferredLocations[i]} for session=${sessionId}.`);
+diff --git a/js/web/lib/wasm/wasm-types.ts b/js/web/lib/wasm/wasm-types.ts
+index 14eb828e55d..1197d2ac43d 100644
+--- a/js/web/lib/wasm/wasm-types.ts
++++ b/js/web/lib/wasm/wasm-types.ts
+@@ -145,6 +145,7 @@ export declare namespace WebGpu {
+     ): undefined | [deviceId: number, instanceHandle: number, deviceHandle: number];
+     webgpuOnCreateSession(sessionHandle: number): void;
+     webgpuOnReleaseSession(sessionHandle: number): void;
++    webgpuGetDeviceId(sessionHandle: number): number;
+     webgpuRegisterBuffer(buffer: GPUBuffer, sessionHandle: number, bufferHandle?: number): number;
+     webgpuUnregisterBuffer(buffer: GPUBuffer): void;
+     webgpuGetBuffer(bufferHandle: number): GPUBuffer;
+@@ -362,6 +363,7 @@ export interface OrtInferenceAPIs {
+     dimsOffset: number,
+     dimsLength: number,
+     dataLocation: number,
++    deviceId: number,
+   ): number;
+   _OrtGetTensorData(
+     tensorHandle: number,
+@@ -375,7 +377,13 @@ export interface OrtInferenceAPIs {
+   _OrtReleaseLoraAdapter(adapterHandle: number): number;
+   _OrtCreateBinding(sessionHandle: number): number;
+   _OrtBindInput(bindingHandle: number, nameOffset: number, tensorHandle: number): Promise<number>;
+-  _OrtBindOutput(bindingHandle: number, nameOffset: number, tensorHandle: number, location: number): number;
++  _OrtBindOutput(
++    bindingHandle: number,
++    nameOffset: number,
++    tensorHandle: number,
++    location: number,
++    deviceId: number,
++  ): number;
+   _OrtClearBoundOutputs(ioBindingHandle: number): number;
+   _OrtReleaseBinding(ioBindingHandle: number): number;
+   _OrtRunWithBinding(
+diff --git a/onnxruntime/wasm/api.cc b/onnxruntime/wasm/api.cc
+index f4e0706868a..e831bacf28f 100644
+--- a/onnxruntime/wasm/api.cc
++++ b/onnxruntime/wasm/api.cc
+@@ -377,7 +377,8 @@ int OrtFree(void* ptr) {
+   return ORT_OK;
+ }
+ 
+-OrtValue* OrtCreateTensor(int data_type, void* data, size_t data_length, size_t* dims, size_t dims_length, int data_location) {
++OrtValue* OrtCreateTensor(int data_type, void* data, size_t data_length, size_t* dims, size_t dims_length,
++                          int data_location, int device_id) {
+   if (data_location != DATA_LOCATION_CPU &&
+       data_location != DATA_LOCATION_CPU_PINNED &&
+       data_location != DATA_LOCATION_GPU_BUFFER &&
+@@ -412,7 +413,8 @@ OrtValue* OrtCreateTensor(int data_type, void* data, size_t data_length, size_t*
+     OrtMemoryInfo* memory_info = nullptr;
+     switch (data_location) {
+       case DATA_LOCATION_GPU_BUFFER:
+-        RETURN_NULLPTR_IF_ERROR(CreateMemoryInfo, "WebGPU_Buf", OrtDeviceAllocator, 0, OrtMemTypeDefault, &memory_info);
++        RETURN_NULLPTR_IF_ERROR(CreateMemoryInfo, "WebGPU_Buf", OrtDeviceAllocator, device_id, OrtMemTypeDefault,
++                                &memory_info);
+         break;
+       case DATA_LOCATION_ML_TENSOR:
+         RETURN_NULLPTR_IF_ERROR(CreateMemoryInfo, "WebNN_Ten", OrtDeviceAllocator, 0, OrtMemTypeDefault, &memory_info);
+@@ -580,7 +582,8 @@ int EMSCRIPTEN_KEEPALIVE OrtBindInput(OrtIoBinding* io_binding,
+ int EMSCRIPTEN_KEEPALIVE OrtBindOutput(OrtIoBinding* io_binding,
+                                        const char* name,
+                                        OrtValue* output,
+-                                       int output_location) {
++                                       int output_location,
++                                       int device_id) {
+   if (output) {
+     return CHECK_STATUS(BindOutput, io_binding, name, output);
+   } else {
+@@ -600,7 +603,8 @@ int EMSCRIPTEN_KEEPALIVE OrtBindOutput(OrtIoBinding* io_binding,
+     } else if (output_location == DATA_LOCATION_ML_TENSOR) {
+       RETURN_ERROR_CODE_IF_ERROR(CreateMemoryInfo, "WebNN_Ten", OrtDeviceAllocator, 0, OrtMemTypeDefault, &memory_info);
+     } else {
+-      RETURN_ERROR_CODE_IF_ERROR(CreateMemoryInfo, "WebGPU_Buf", OrtDeviceAllocator, 0, OrtMemTypeDefault, &memory_info);
++      RETURN_ERROR_CODE_IF_ERROR(CreateMemoryInfo, "WebGPU_Buf", OrtDeviceAllocator, device_id, OrtMemTypeDefault,
++                                 &memory_info);
+     }
+     REGISTER_AUTO_RELEASE_HANDLE(MemoryInfo, memory_info);
+     return CHECK_STATUS(BindOutputToDevice, io_binding, name, memory_info);
+diff --git a/onnxruntime/wasm/api.h b/onnxruntime/wasm/api.h
+index 4c6da06af39..ec375ba9ac6 100644
+--- a/onnxruntime/wasm/api.h
++++ b/onnxruntime/wasm/api.h
+@@ -214,9 +214,10 @@ int EMSCRIPTEN_KEEPALIVE OrtFree(void* ptr);
+  * @param dims a pointer to an array of dims. the array should contain (dims_length) element(s).
+  * @param dims_length the length of the tensor's dimension
+  * @param data_location specify the memory location of the tensor data. 0 for CPU, 1 for GPU buffer.
++ * @param device_id the WebGPU device ID of the session that uses the tensor. Only used for GPU buffer.
+  * @returns a tensor handle. Caller must release it after use by calling OrtReleaseTensor().
+  */
+-ort_tensor_handle_t EMSCRIPTEN_KEEPALIVE OrtCreateTensor(int data_type, void* data, size_t data_length, size_t* dims, size_t dims_length, int data_location);
++ort_tensor_handle_t EMSCRIPTEN_KEEPALIVE OrtCreateTensor(int data_type, void* data, size_t data_length, size_t* dims, size_t dims_length, int data_location, int device_id);
+ 
+ /**
+  * get type, shape info and data of the specified tensor.
+@@ -311,12 +312,14 @@ int EMSCRIPTEN_KEEPALIVE OrtBindInput(ort_io_binding_handle_t io_binding,
+  * @param name name of the output
+  * @param output handle of the output tensor. nullptr for output location binding.
+  * @param output_location specify the memory location of the output tensor data.
++ * @param device_id the WebGPU device ID of the session. Only used when binding an output location of GPU buffer.
+  * @returns ORT error code. If not zero, call OrtGetLastError() to get detailed error message.
+  */
+ int EMSCRIPTEN_KEEPALIVE OrtBindOutput(ort_io_binding_handle_t io_binding,
+                                        const char* name,
+                                        ort_tensor_handle_t output,
+-                                       int output_location);
++                                       int output_location,
++                                       int device_id);
+ 
+ /**
+  * clear all bound outputs.
+diff --git a/onnxruntime/wasm/post-webgpu.js b/onnxruntime/wasm/post-webgpu.js
+index 09e7ee7d508..43fb5b1a20a 100644
+--- a/onnxruntime/wasm/post-webgpu.js
++++ b/onnxruntime/wasm/post-webgpu.js
+@@ -89,6 +89,11 @@ Module["webgpuInit"] = (setDefaultDevice) => {
+     }
+   };
+ 
++  /**
++   * a map from session handle to [deviceId, deviceHandle] of the WebGPU device used by the session.
++   *
++   * @type {Map<number, [number, number]>}
++   */
+   const webgpuActiveSessions = new Map();
+   Module["webgpuOnCreateSession"] = (sessionHandle) => {
+     if (webgpuCurrentDeviceId === undefined) {
+@@ -103,7 +108,7 @@ Module["webgpuInit"] = (setDefaultDevice) => {
+     if (sessionHandle) {
+       // when session created successfully
+       const deviceHandle = _OrtGetWebGpuDevice(deviceId);
+-      webgpuActiveSessions.set(sessionHandle, deviceHandle);
++      webgpuActiveSessions.set(sessionHandle, [deviceId, deviceHandle]);
+ 
+       if (deviceId === 0) {
+         const device = webgpuCurrentDevice ?? WebGPU.getJsObject(deviceHandle);
+@@ -117,6 +122,17 @@ Module["webgpuInit"] = (setDefaultDevice) => {
+     webgpuActiveSessions.delete(sessionHandle);
+   };
+ 
++  /**
++   * Get the WebGPU device ID used by the session. Returns 0 (the default device) if the session does not use WebGPU.
++   *
++   * @param {number} sessionHandle the session handle.
++   * @returns {number} the device ID.
++   */
++  Module["webgpuGetDeviceId"] = (sessionHandle) => {
++    const sessionInfo = webgpuActiveSessions.get(sessionHandle);
++    return sessionInfo === undefined ? 0 : sessionInfo[0];
++  };
++
+   const gpuBufferMetadataSymbol = Symbol("gpuBufferMetadata");
+ 
+   Module["webgpuRegisterBuffer"] = (buffer, sessionHandle, bufferHandle) => {
+@@ -134,14 +150,14 @@ Module["webgpuInit"] = (setDefaultDevice) => {
+         return metadata[0];
+       }
+ 
+-      const deviceHandle = webgpuActiveSessions.get(sessionHandle);
+-      if (deviceHandle === undefined) {
++      const sessionInfo = webgpuActiveSessions.get(sessionHandle);
++      if (sessionInfo === undefined) {
+         throw new Error(
+           "Invalid session handle passed to webgpuRegisterBuffer"
+         );
+       }
+ 
+-      const bufferHandle = WebGPU.importJsBuffer(buffer, deviceHandle);
++      const bufferHandle = WebGPU.importJsBuffer(buffer, sessionInfo[1]);
+       buffer[gpuBufferMetadataSymbol] = [bufferHandle, 1];
+       return bufferHandle;
+     }
+@@ -166,13 +182,13 @@ Module["webgpuInit"] = (setDefaultDevice) => {
+   };
+ 
+   Module["webgpuCreateDownloader"] = (gpuBuffer, bufferSize, sessionHandle) => {
+-    const deviceHandle = webgpuActiveSessions.get(sessionHandle);
+-    if (deviceHandle === undefined) {
++    const sessionInfo = webgpuActiveSessions.get(sessionHandle);
++    if (sessionInfo === undefined) {
+       throw new Error("Invalid session handle passed to webgpuRegisterBuffer");
+     }
+ 
+     const buffer = gpuBuffer;
+-    const device = WebGPU.getJsObject(deviceHandle);
++    const device = WebGPU.getJsObject(sessionInfo[1]);
+     const originalSize = bufferSize;
+     const size = Math.ceil(Number(originalSize) / 16) * 16;
+ 
