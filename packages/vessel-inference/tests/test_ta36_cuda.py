@@ -161,6 +161,8 @@ class CudaRestorationTest(TestCase):
             engine = Engines(Path(tmp)).open("plain")
             bind_engine(engine, cuda.cp.asarray(image), logits)()
             np.testing.assert_allclose(logits.get(), np.asarray(expected), rtol=0, atol=0.02)
+            with patch("ta36_inference.engines._compile", side_effect=AssertionError):
+                Engines(Path(tmp)).open("plain")
 
     @skipUnless(find_spec("tensorrt"), "TensorRT localized worker required")
     def test_device_score_exhaustion_restarts_ensemble_on_host(self):

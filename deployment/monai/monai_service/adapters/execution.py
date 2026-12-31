@@ -263,6 +263,9 @@ class DockerExecutor:
             command.extend(["--device", device])
         for key, value in self.config.environment.items():
             command.extend(["--env", f"{key}={value}"])
+        if volume := self.config.cache_volume:
+            command.extend(["--mount", f"type=volume,source={volume},target=/cache"])
+            command.extend(["--env", "XDG_CACHE_HOME=/cache"])
         return [*command, self.config.image, *self.command, *expand_arguments(invocation, paths)]
 
     def _remove_container(self, name: str) -> None:

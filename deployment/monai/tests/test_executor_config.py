@@ -113,6 +113,12 @@ def test_gpu_requests_reject_counts_and_docker_option_syntax(gpus):
         ContainerConfig(mode="container", image="image", gpus=gpus)
 
 
+@pytest.mark.parametrize("volume", ["", "/host/path", "name,readonly", "--privileged"])
+def test_cache_volume_is_a_docker_volume_name(volume):
+    with pytest.raises(ValidationError, match="cache_volume"):
+        ContainerConfig(mode="container", image="image", cache_volume=volume)
+
+
 @pytest.mark.parametrize(
     "device", ["nvidia.com/gpu=all", "nvidia.com/gpu=0", "vendor/class=device:1"]
 )
