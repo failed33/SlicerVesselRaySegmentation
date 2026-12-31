@@ -147,7 +147,7 @@ matching extras.
 
 `model-o-support` contains preparation, graph validation and image IO without
 selecting an execution provider. The service's `model-o-cuda` dependency group
-adds ONNX Runtime GPU 1.30 and the `cuda` extra's NVIDIA CUDA Python. See the
+adds ONNX Runtime GPU 1.32 and the `cuda` extra's NVIDIA CUDA Python. See the
 [service instructions](../../deployment/monai/README.md#cuda-execution) for installation.
 
 CUDA and Dawn use the same Slang sampler, graph preparation, capacity groups,

@@ -561,7 +561,8 @@ fallback disabled explicitly and every node required on the device; the CPU prov
 the reference (float `rtol=1e-4`, `atol=1e-5`, integers exact). `KNOWN_UNSUPPORTED`
 lists the observed gaps per provider, so the test fails when support changes in
 either direction. The WebGPU provider lacks 5D GridSample, ConvTranspose at opset 22+,
-MaxPool at the shipped opset, ReduceMin/ReduceMax of INT64 and IsNaN/IsInf/Or. ModelP therefore samples its context with `sample_context.slang`
+MaxPool at the shipped opset and ReduceMin/ReduceMax of INT64. IsNaN, IsInf and Or run on the native
+provider since ONNX Runtime 1.32. ModelP samples its context with `sample_context.slang`
 outside the graphs, ships the finite guard `|x| <= float32 max`, and `ray_patch_inference.graph_preparation` lowers
 ConvTranspose with kernel equal to stride and no padding, dilation or groups into a
 pointwise Conv followed by Reshape/Transpose depth-to-space; other ConvTranspose forms

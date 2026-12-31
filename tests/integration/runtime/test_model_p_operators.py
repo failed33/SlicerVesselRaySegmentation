@@ -54,8 +54,6 @@ KNOWN_UNSUPPORTED: Mapping[str, Mapping[str, str]] = {
         "max_pool3d_unprepared": "[('CPUExecutionProvider', 'MaxPool')]",
         "moe_finite_guard_unprepared": "[('CPUExecutionProvider', 'ReduceMax'), "
         "('CPUExecutionProvider', 'ReduceMin')]",
-        "moe_finite_guard_isnan": "[('CPUExecutionProvider', 'IsInf'), "
-        "('CPUExecutionProvider', 'IsNaN'), ('CPUExecutionProvider', 'Or')]",
     },
     _CUDA: {"max_pool3d_unprepared": "[('CPUExecutionProvider', 'MaxPool')]"},
 }

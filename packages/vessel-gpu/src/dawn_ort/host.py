@@ -134,8 +134,8 @@ class DawnHost:
         self.write_bytes = 0
         self.instance = self.adapter = self.device = self.queue = None
         w = self.w
-        features = (w.WGPUInstanceFeatureName * 1)(w.WGPUInstanceFeatureName_TimedWaitAny)
-        desc = w.WGPUInstanceDescriptor(requiredFeatureCount=1, requiredFeatures=features)
+        waiting = (w.WGPUInstanceFeatureName * 1)(w.WGPUInstanceFeatureName_TimedWaitAny)
+        desc = w.WGPUInstanceDescriptor(requiredFeatureCount=1, requiredFeatures=waiting)
         self.instance = w.wgpuCreateInstance(ct.byref(desc))
         if not self.instance:
             raise RuntimeError("Dawn did not create an instance")
@@ -157,14 +157,14 @@ class DawnHost:
                 )
             )
             self.callbacks.append(error_callback)
-            supports_f16 = w.wgpuAdapterHasFeature(self.adapter, w.WGPUFeatureName_ShaderF16)
-            device_features = (
-                (w.WGPUFeatureName * 1)(w.WGPUFeatureName_ShaderF16) if supports_f16 else None
-            )
+            # ONNX Runtime accepts only devices that synchronize their own entry points.
+            features = [w.WGPUFeatureName_ImplicitDeviceSynchronization]
+            if w.wgpuAdapterHasFeature(self.adapter, w.WGPUFeatureName_ShaderF16):
+                features.append(w.WGPUFeatureName_ShaderF16)
             desc = w.WGPUDeviceDescriptor(
                 requiredLimits=ct.pointer(limits),
-                requiredFeatureCount=1 if supports_f16 else 0,
-                requiredFeatures=device_features,
+                requiredFeatureCount=len(features),
+                requiredFeatures=(w.WGPUFeatureName * len(features))(*features),
             )
             desc.uncapturedErrorCallbackInfo.callback = error_callback
             self.device = self._request(
