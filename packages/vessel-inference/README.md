@@ -146,7 +146,7 @@ matching extras.
 ## CUDA ModelO
 
 `model-o-support` contains preparation, graph validation and image IO without
-selecting an execution provider. The service's `model-o-cuda` dependency group
+selecting an execution provider. The service's `cuda` dependency group
 adds ONNX Runtime GPU 1.32 and the `cuda` extra's NVIDIA CUDA Python. See the
 [service instructions](../../deployment/monai/README.md#cuda-execution) for installation.
 

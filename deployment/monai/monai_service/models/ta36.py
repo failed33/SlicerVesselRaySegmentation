@@ -52,6 +52,7 @@ def build_workflow() -> Ta36Workflow:
 TASK = TaskDefinition(
     identifier="ta36",
     key="TA36",
+    module=__name__,
     workflow_factory=build_workflow,
     parse_parameters=NoParameters.model_validate,
 )

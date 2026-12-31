@@ -58,6 +58,7 @@ def build_workflow() -> RayPatchWorkflow[ModelOSettings]:
 TASK = TaskDefinition(
     identifier="model_o",
     key="MODEL_O",
+    module=__name__,
     workflow_factory=build_workflow,
     parse_parameters=RayPatchParameters.model_validate,
 )

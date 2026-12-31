@@ -1,4 +1,4 @@
-"""Start a local CUDA inference service from its deployment directory."""
+"""Start a local inference service from its deployment directory."""
 
 from __future__ import annotations
 
@@ -26,22 +26,19 @@ def logging_config() -> dict:
     return config
 
 
-def service_environment(root: Path, *, model_p: Path | None = None) -> dict[str, str]:
+def service_environment(root: Path) -> dict[str, str]:
     """Run each installed task in a process with its own bundle and timeout."""
     models = root / "models"
-    default_p = models / "model_p"
-    if model_p is None and (default_p / MANIFEST).is_file():
-        model_p = default_p
+    has_model_p = (models / "model_p" / MANIFEST).is_file()
     workers = {"arg": models / "arg"}
     if (models / "ta36/checkpoints.json").is_file():
         workers["ta36"] = models / "ta36"
-    if model_p is None or (models / "model_o").is_dir():
+    if not has_model_p or (models / "model_o").is_dir():
         workers["model_o"] = models / "model_o"
-    if model_p is not None:
-        workers["model_p"] = model_p
+    if has_model_p:
+        workers["model_p"] = models / "model_p"
     environment = {
         "MONAI_SERVICE_WORK_DIR": str(root / "runtime"),
-        "MONAI_SERVICE_ARG_DEVICE": "gpu",
         "MONAI_SERVICE_ENABLE_MODEL_O": "false",
         "ORT_DISABLE_TELEMETRY": "1",
         "MONAI_LABEL_AUTH_ENABLE": "false",
@@ -53,8 +50,6 @@ def service_environment(root: Path, *, model_p: Path | None = None) -> dict[str,
         prefix = f"MONAI_SERVICE_{key}"
         environment[f"MONAI_SERVICE_ENABLE_{key}"] = "true"
         environment[f"{prefix}_MODEL_DIR"] = str(bundle)
-        if task in {"model_o", "model_p"}:
-            environment[f"{prefix}_BACKEND"] = "cuda"
         environment[f"{prefix}_WORKER__MODE"] = "process"
         environment[f"{prefix}_WORKER__COMMAND"] = json.dumps(
             [sys.executable, "-m", f"monai_service.models.{task}"]
@@ -68,9 +63,8 @@ def main() -> None:
     parser.add_argument("--root", type=Path, required=True, help="Deployment directory")
     parser.add_argument("--host", default="127.0.0.1", help="Address to listen on")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--model-p", type=Path, help="Override the bundle at ROOT/models/model_p")
     args = parser.parse_args()
-    os.environ.update(service_environment(args.root, model_p=args.model_p))
+    os.environ.update(service_environment(args.root))
 
     import uvicorn
 

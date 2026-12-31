@@ -9,6 +9,9 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import onnx
+from onnxruntime.transformers.float16 import convert_float_to_float16
+
 from ta36_inference import MEMBERS, cuda
 
 trt = import_module("tensorrt")
@@ -17,11 +20,13 @@ WORKSPACE_BYTES = 2 << 30
 
 
 def _compile(graph, logger):
+    # TensorRT runs each tensor in the type the model states.
+    model = convert_float_to_float16(onnx.load(graph), keep_io_types=True)
     builder = trt.Builder(logger)
     builder.max_threads = 4
-    network = builder.create_network(0)
+    network = builder.create_network()
     parser = trt.OnnxParser(network, logger)
-    if not parser.parse_from_file(str(graph)):
+    if not parser.parse(model.SerializeToString()):
         raise RuntimeError(
             f"TensorRT could not import {graph.name}: "
             + ", ".join(str(parser.get_error(i)) for i in range(parser.num_errors))
@@ -29,7 +34,6 @@ def _compile(graph, logger):
     config = builder.create_builder_config()
     config.builder_optimization_level = OPTIMIZATION_LEVEL
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, WORKSPACE_BYTES)
-    config.set_flag(trt.BuilderFlag.FP16)
     plan = builder.build_serialized_network(network, config)
     if plan is None:
         raise RuntimeError(f"TensorRT could not compile {graph.name}")

@@ -112,6 +112,57 @@ class CudaRestorationTest(TestCase):
         )
 
     @skipUnless(find_spec("tensorrt"), "TensorRT localized worker required")
+    def test_compiled_engine_matches_the_exported_graph(self):
+        import os
+        from unittest.mock import patch
+
+        import onnx
+        from cuda_ort import initialize_cuda
+        from nnunet_onnx.providers import create_session
+        from onnx import TensorProto, helper, numpy_helper
+
+        initialize_cuda()
+        from ta36_inference import cuda
+        from ta36_inference.engines import Engines, bind_engine
+
+        shape = [1, 1, 16, 16, 16]
+        random = np.random.default_rng(36)
+        weights = {
+            "kernel": random.normal(0, 0.2, (2, 1, 3, 3, 3)),
+            "scale": np.ones(2),
+            "bias": np.zeros(2),
+        }
+        graph = helper.make_graph(
+            [
+                helper.make_node("Conv", ["image", "kernel"], ["features"], pads=[1] * 6),
+                helper.make_node(
+                    "InstanceNormalization", ["features", "scale", "bias"], ["logits"]
+                ),
+            ],
+            "convolution",
+            [helper.make_tensor_value_info("image", TensorProto.FLOAT, shape)],
+            [helper.make_tensor_value_info("logits", TensorProto.FLOAT, [1, 2, *shape[2:]])],
+            [
+                numpy_helper.from_array(value.astype(np.float32), name)
+                for name, value in weights.items()
+            ],
+        )
+        image = random.standard_normal(shape, dtype=np.float32)
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            path = Path(tmp) / "plain.onnx"
+            onnx.save(
+                helper.make_model(
+                    graph, opset_imports=[helper.make_opsetid("", 18)], ir_version=10
+                ),
+                path,
+            )
+            (expected,) = create_session(path, device="cpu").run(None, {"image": image})
+            logits = cuda.cp.empty((1, 2, *shape[2:]), dtype=cuda.cp.float32)
+            engine = Engines(Path(tmp)).open("plain")
+            bind_engine(engine, cuda.cp.asarray(image), logits)()
+            np.testing.assert_allclose(logits.get(), np.asarray(expected), rtol=0, atol=0.02)
+
+    @skipUnless(find_spec("tensorrt"), "TensorRT localized worker required")
     def test_device_score_exhaustion_restarts_ensemble_on_host(self):
         from types import SimpleNamespace
         from unittest.mock import patch

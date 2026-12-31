@@ -117,12 +117,16 @@ class _JobTemplate:
     volume_mounts: list[dict[str, object]]
 
     def prepare(
-        self, config: KubernetesConfig, invocation: Invocation, staged: StagedInvocation
+        self,
+        config: KubernetesConfig,
+        command: tuple[str, ...],
+        invocation: Invocation,
+        staged: StagedInvocation,
     ) -> dict[str, object]:
         job = deepcopy(self)
         job.metadata.update(name=f"inference-{uuid.uuid4().hex}", namespace=config.namespace)
         job.spec["activeDeadlineSeconds"] = math.ceil(config.timeout_seconds)
-        job.worker["args"] = expand_arguments(invocation, staged.paths)
+        job.worker["args"] = [*command, *expand_arguments(invocation, staged.paths)]
         job.worker["volumeMounts"] = _binding_entries(job.volume_mounts, staged.mounts)
         job.pod["volumes"] = _binding_entries(
             job.volumes,
@@ -228,6 +232,7 @@ class KubernetesExecutor:
     supports_cancellation = True
 
     config: KubernetesConfig
+    command: tuple[str, ...] = ()
     _template: _JobTemplate = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -236,7 +241,7 @@ class KubernetesExecutor:
     def _run_job(
         self, clients: KubernetesClients, invocation: Invocation, staged: StagedInvocation
     ) -> str:
-        job = self._template.prepare(self.config, invocation, staged)
+        job = self._template.prepare(self.config, self.command, invocation, staged)
         name = cast(dict[str, str], job["metadata"])["name"]
         deadline = time.monotonic() + self.config.timeout_seconds
         try:

@@ -27,6 +27,8 @@ from .platforms import platform_config
 logger = logging.getLogger(__name__)
 
 _CONTEXT_IDS = count(1)
+# The caller owns the deadline; a slow or shared GPU can need long for one submission.
+_WAIT_FOREVER = ct.c_uint64(-1).value
 
 
 def address(handle: Any) -> int:
@@ -186,7 +188,7 @@ class DawnHost:
         future = function(*args, info)
         wait = w.WGPUFutureWaitInfo(future=future)
         self.wait_count += 1
-        status = w.wgpuInstanceWaitAny(self.instance, 1, ct.byref(wait), 10_000_000_000)
+        status = w.wgpuInstanceWaitAny(self.instance, 1, ct.byref(wait), _WAIT_FOREVER)
         if status != w.WGPUWaitStatus_Success or not wait.completed:
             raise RuntimeError(f"Dawn future wait failed: {status}")
         self.callbacks.remove(callback)

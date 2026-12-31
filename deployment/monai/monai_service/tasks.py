@@ -45,7 +45,7 @@ class LabelInferTask(InferTask, Generic[Parameters]):
         return {**super().info(), "title": self.service.descriptor.title}
 
     def __call__(self, request: Mapping[str, Any]) -> tuple[str, dict[str, object]]:
-        parameters = request_parameters(request)
+        parameters = request_parameters(request, advertised=self.config())
         # Label passes only the request dictionary; the route sets the request's
         # progress in this worker thread's context.
         progress = current_progress.get()

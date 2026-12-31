@@ -190,5 +190,6 @@ class TaskDefinition(Generic[Parameters]):
 
     identifier: str
     key: str
+    module: str
     workflow_factory: Callable[[], InferenceWorkflow[Parameters]]
     parse_parameters: Callable[[object], Parameters]

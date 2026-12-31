@@ -4,7 +4,7 @@ Upstream merges the caller's ``params`` into the request it builds around them, 
 every field it sets is listed here once.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, get_args
 
 from pydantic import TypeAdapter, ValidationError
@@ -20,8 +20,11 @@ _PUBLIC_ERROR_MESSAGES = frozenset(get_args(ErrorType)) - {
 _RESERVED_FIELDS = frozenset(
     {"model", "image", "session", "session_id", "label", "description", "save_label"}
 )
-# Native Label options a caller may pass alongside application parameters.
-_LABEL_OPTIONS = frozenset({"label_tag", "logging", "timeout"})
+# Native Label options a caller may pass alongside application parameters. MONAI Label's
+# clients always add the last three; results keep the service's own format and type.
+_LABEL_OPTIONS = frozenset(
+    {"label_tag", "logging", "timeout", "client_id", "result_dtype", "result_extension"}
+)
 _PARAMETERS = TypeAdapter(dict[str, object])
 
 
@@ -49,7 +52,13 @@ def envelope_errors(raw_params: str) -> list[dict[str, object]]:
     ]
 
 
-def request_parameters(request: Mapping[str, Any]) -> dict[str, Any]:
-    """Remove Label's envelope fields before validating application parameters."""
-    envelope = _RESERVED_FIELDS | _LABEL_OPTIONS
+def request_parameters(
+    request: Mapping[str, Any], advertised: Collection[str] = ()
+) -> dict[str, Any]:
+    """Remove Label's envelope fields before validating application parameters.
+
+    ``advertised`` names the model's config entries in ``/info``, which MONAI Label's
+    Slicer module sends back with every request.
+    """
+    envelope = _RESERVED_FIELDS | _LABEL_OPTIONS | frozenset(advertised)
     return {key: value for key, value in request.items() if key not in envelope}

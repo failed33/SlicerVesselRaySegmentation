@@ -33,7 +33,7 @@ bash tools/ci/containers.sh
 
 
 # Accept built containers with the synthetic ONNX model
-build/backend/installed/bin/python -I tests/integration/backend/wheels.py --server-image vessel-label:ci --worker-image vessel-arg:ci --output build/backend/containers/report.json
-docker image inspect vessel-arg:ci vessel-label:ci > build/backend/containers/images.json
+build/backend/installed/bin/python -I tests/integration/backend/wheels.py --server-image vessel-label:ci --worker-image vessel-worker:ci --output build/backend/containers/report.json
+docker image inspect vessel-worker:ci vessel-label:ci > build/backend/containers/images.json
 
 

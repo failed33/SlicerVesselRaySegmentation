@@ -132,3 +132,13 @@
  description = "ONNX Runtime MIGraphX Execution Provider"
  requires-python = ">=3.9"
  license = { text = "MIT" }
+--- a/tools/ci_build/build.py
++++ b/tools/ci_build/build.py
+@@ -285,6 +285,7 @@
+         '$ORIGIN/../_rocm_sdk_core/lib',
+         '$ORIGIN/../onnxruntime/capi',
+         '/opt/rocm/lib',
++        '/opt/rocm/lib/migraphx/lib',
+         '/opt/rocm/extras-10/lib',
+     ])
+     patchelf = shutil.which('patchelf')

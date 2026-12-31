@@ -18,7 +18,6 @@ def test_service_uses_deployment_root_and_its_own_python(tmp_path: Path) -> None
     assert environment["MONAI_SERVICE_ARG_MODEL_DIR"] == str(tmp_path / "models/arg")
     assert environment["MONAI_SERVICE_MODEL_O_MODEL_DIR"] == str(tmp_path / "models/model_o")
     assert environment["MONAI_SERVICE_WORK_DIR"] == str(tmp_path / "runtime")
-    assert environment["MONAI_SERVICE_MODEL_O_BACKEND"] == "cuda"
     assert json.loads(environment["MONAI_SERVICE_MODEL_O_WORKER__COMMAND"]) == [
         sys.executable,
         "-m",
@@ -27,7 +26,7 @@ def test_service_uses_deployment_root_and_its_own_python(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("with_model_o", [True, False])
-def test_installed_model_p_is_served_without_a_flag(tmp_path: Path, with_model_o: bool) -> None:
+def test_installed_model_p_is_served(tmp_path: Path, with_model_o: bool) -> None:
     bundle = tmp_path / "models/model_p"
     bundle.mkdir(parents=True)
     assert not any("MODEL_P" in key for key in service_environment(tmp_path))
@@ -37,7 +36,6 @@ def test_installed_model_p_is_served_without_a_flag(tmp_path: Path, with_model_o
     environment = service_environment(tmp_path)
     assert environment["MONAI_SERVICE_ENABLE_MODEL_P"] == "true"
     assert environment["MONAI_SERVICE_MODEL_P_MODEL_DIR"] == str(bundle)
-    assert environment["MONAI_SERVICE_MODEL_P_BACKEND"] == "cuda"
     assert json.loads(environment["MONAI_SERVICE_MODEL_P_WORKER__COMMAND"]) == [
         sys.executable,
         "-m",
@@ -50,15 +48,9 @@ def test_entry_point_configures_service_before_starting_uvicorn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    default_bundle = tmp_path / "models/model_p"
-    default_bundle.mkdir(parents=True)
-    (default_bundle / MANIFEST).touch()
-    bundle = tmp_path / "alternate-bundle"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["slicerray-serve", "--root", str(tmp_path), "--port", "9000", "--model-p", str(bundle)],
-    )
+    monkeypatch.setenv("MONAI_SERVICE_ARG_DEVICE", "cpu")
+    monkeypatch.setenv("MONAI_SERVICE_MODEL_O_BACKEND", "cpu")
+    monkeypatch.setattr(sys, "argv", ["slicerray-serve", "--root", str(tmp_path), "--port", "9000"])
     run = Mock()
     monkeypatch.setattr(uvicorn, "run", run)
     main()
@@ -66,4 +58,5 @@ def test_entry_point_configures_service_before_starting_uvicorn(
         "asgi:app", host="127.0.0.1", port=9000, log_config=logging_config()
     )
     assert os.environ["MONAI_SERVICE_ARG_MODEL_DIR"] == str(tmp_path / "models/arg")
-    assert os.environ["MONAI_SERVICE_MODEL_P_MODEL_DIR"] == str(bundle)
+    assert os.environ["MONAI_SERVICE_ARG_DEVICE"] == "cpu"
+    assert os.environ["MONAI_SERVICE_MODEL_O_BACKEND"] == "cpu"
