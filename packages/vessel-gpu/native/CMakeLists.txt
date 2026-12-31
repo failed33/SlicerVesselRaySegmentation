@@ -175,11 +175,6 @@ set(_provider_build "${CMAKE_CURRENT_BINARY_DIR}/provider")
 string(CONCAT _provider_name "${CMAKE_SHARED_LIBRARY_PREFIX}"
               "onnxruntime_providers_webgpu" "${CMAKE_SHARED_LIBRARY_SUFFIX}")
 set(_provider_library "${_provider_build}/${_provider_name}")
-set(_ort_runtime_patch
-    "${CMAKE_CURRENT_SOURCE_DIR}/patches/pr32688-runtime.patch")
-set(_ort_wgsl_patch
-    "${CMAKE_CURRENT_SOURCE_DIR}/patches/wgsl-optional-variable-prerequisite.patch"
-)
 ExternalProject_Add(
   ort_provider
   SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/sources/ort"
@@ -188,12 +183,6 @@ ExternalProject_Add(
   COMMAND "${GIT_EXECUTABLE}" -C <SOURCE_DIR> fetch --depth 1
           "${ORT_REPOSITORY}" "${ORT_COMMIT}"
   COMMAND "${GIT_EXECUTABLE}" -C <SOURCE_DIR> checkout --detach FETCH_HEAD
-  PATCH_COMMAND
-    "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
-    "-DSOURCE_DIR=<SOURCE_DIR>" "-DEXPECTED_COMMIT=${ORT_COMMIT}"
-    "-DRUNTIME_PATCH=${_ort_runtime_patch}" "-DWGSL_PATCH=${_ort_wgsl_patch}"
-    "-DPATCH_STATE_FILE=<TMP_DIR>/native-ort-patches.sha256" -P
-    "${CMAKE_CURRENT_SOURCE_DIR}/apply_patches.cmake"
   UPDATE_COMMAND ""
   SOURCE_SUBDIR cmake
   CMAKE_GENERATOR Ninja
@@ -212,9 +201,6 @@ ExternalProject_Add(
   BUILD_BYPRODUCTS "${_provider_library}"
   INSTALL_COMMAND ""
   DEPENDS ${_dawn_dependencies})
-ExternalProject_Add_StepDependencies(
-  ort_provider patch "${CMAKE_CURRENT_SOURCE_DIR}/apply_patches.cmake"
-  "${_ort_runtime_patch}" "${_ort_wgsl_patch}")
 ExternalProject_Add_StepDependencies(ort_provider configure
                                      "${CMAKE_CURRENT_SOURCE_DIR}/ort.cmake")
 

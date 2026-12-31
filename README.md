@@ -61,11 +61,11 @@ between scripted packaging and an SDK build, and the remaining release validatio
 [Backend CI](https://github.com/failed33/SlicerVesselRaySegmentation/actions/workflows/backend-ci.yml)
 builds the two Python wheels from source distributions, accepts them outside the
 checkout, and repeats synthetic ARG inference in built CPU containers. A separate
-Linux job compiles the pinned Dawn host and patched ONNX Runtime provider, creates
+Linux job compiles the pinned Dawn host and ONNX Runtime provider, creates
 a versioned ZIP with hashes and upstream notices, then tests the extracted bundle
 on software Vulkan. It bundles a private Python 3.12 runtime with locked inference
 dependencies and tests that package from stable and nightly Slicer. The ORT core
-comes from the pinned upstream wheel; the patched native provider and host bridge
+comes from the pinned upstream wheel; the native provider and host bridge
 are compiled separately.
 
 A second source build compiles ORT's C++ WebGPU provider to WebAssembly with

@@ -239,7 +239,7 @@ jobs:
       UV_CACHE_DIR: ${{ github.workspace }}/build/cache/uv
       CCACHE_MAXSIZE: 1G
   wasm:
-    name: Patched ORT WebGPU / WASM source build
+    name: ORT WebGPU / WASM source build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

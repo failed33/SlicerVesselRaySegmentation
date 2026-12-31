@@ -9,7 +9,7 @@ requires-python = ">=3.12,<3.15"
 dependencies = ["vessel-rays", "numpy>=1.26,<3"]
 
 [project.optional-dependencies]
-dawn = ["onnxruntime==1.30.0"]
+dawn = ["onnxruntime==1.32.0"]
 # NVIDIA CUDA Python for cuda_ort's stream and kernels; pair with onnxruntime-gpu.
 cuda = ["cuda-bindings>=13,<14; sys_platform == 'linux' or sys_platform == 'win32'"]
 
@@ -30,7 +30,7 @@ native = [
   "ctypeslib2==2.4.0",
   "libclang==18.1.1",
 ]
-test = ["onnxruntime==1.30.0", "onnx>=1.23,<2", "pytest>=8"]
+test = ["onnxruntime==1.32.0", "onnx>=1.23,<2", "pytest>=8"]
 
 [tool.uv.sources]
 vessel-rays = { workspace = true }

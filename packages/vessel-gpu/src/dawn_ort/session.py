@@ -9,7 +9,7 @@ retains are released before the error leaves this module, while the device still
 exists.
 
 Sessions refuse CPU fallback unless the caller's options state a policy, unlike
-ONNX Runtime's default. Measured on Metal with the pinned 1.30.0 provider: a CPU
+ONNX Runtime's default. Measured on Metal with ONNX Runtime 1.30.0: a CPU
 node that reads a graph input bound to a caller-owned Dawn buffer computes on zeros
 (GridSample, ConvTranspose, MaxPool and IsNaN/IsInf over such inputs equal the CPU
 provider on all-zero inputs), while CPU nodes reading device intermediates and CPU

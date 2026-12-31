@@ -3,7 +3,7 @@
 `vessel-gpu` owns the GPU device hosts shared by ray sampling and ONNX Runtime:
 `dawn_ort` (a ctypes Dawn/WebGPU host whose caller-owned buffers ORT binds) and
 `cuda_ort` (a CUDA primary context and stream whose buffers are ORT-owned
-`OrtValue`s). The `dawn` extra installs ONNX Runtime 1.30.0; the `cuda` extra
+`OrtValue`s). The `dawn` extra installs ONNX Runtime 1.32.0; the `cuda` extra
 installs NVIDIA CUDA Python and is paired with `onnxruntime-gpu`.
 
 Both hosts implement the device interface that `vessel_rays.gpu_sampling.GpuDevice`
@@ -60,8 +60,7 @@ python tools/packaging/bundle_native.py --build build/native --output build/back
 ```
 
 `native/pins.cmake` fixes the Dawn and ORT source identities. The build verifies
-Dawn headers against the provider's generated headers and applies the required
-ConvTranspose3D patches. The bundle contains the host bridge, provider, generated
+Dawn headers against the provider's generated headers. The bundle contains the host bridge, provider, generated
 `webgpu.py`, upstream notices, platform identity and SHA-256 inventory. Distribute
 these files together. ModelO's `--assets` option accepts the extracted
 bundle directory. Do not mix this provider with another ORT version.
@@ -74,5 +73,5 @@ GPU tests run when `DAWN_ORT_NATIVE_ASSETS` names an extracted asset set;
 physical GPU regressions explicitly reject software and Null adapters.
 
 `native/migraphx` builds ONNX Runtime's MIGraphX plugin for the experimental ROCm
-ARG worker image. A separate [WASM build](wasm/README.md) compiles the patched ORT
+ARG worker image. A separate [WASM build](wasm/README.md) compiles the ORT
 C++ WebGPU provider and its matching JavaScript bindings for SlicerWeb.
