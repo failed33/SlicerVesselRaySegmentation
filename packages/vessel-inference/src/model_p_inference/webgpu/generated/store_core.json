@@ -1,4 +1,5 @@
 {
+  "version": "1.1",
   "parameters": [
     {
       "name": "config",
@@ -17,7 +18,14 @@
               "name": "channels",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -30,7 +38,14 @@
               "name": "levelDepth",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -43,7 +58,14 @@
               "name": "levelHeight",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -56,7 +78,14 @@
               "name": "levelWidth",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -69,7 +98,14 @@
               "name": "coreDepth",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -82,7 +118,14 @@
               "name": "coreHeight",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -95,7 +138,14 @@
               "name": "coreWidth",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -108,7 +158,14 @@
               "name": "offsetZ",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -121,7 +178,14 @@
               "name": "offsetY",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -134,7 +198,14 @@
               "name": "offsetX",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -147,7 +218,14 @@
               "name": "slot",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -160,7 +238,14 @@
               "name": "invocations",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -169,8 +254,21 @@
                 "elementStride": 0
               }
             }
+          ],
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 48,
+              "alignment": 4
+            }
           ]
-        }
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -184,8 +282,21 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     },
     {
@@ -200,15 +311,378 @@
         "access": "readWrite",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "descriptorTableSlot",
+            "value": 1
+          }
+        ]
       }
     }
   ],
+  "globalScope": {
+    "kind": "none",
+    "parameters": [
+      {
+        "name": "config",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "struct",
+            "name": "StoreConfig",
+            "fields": [
+              {
+                "name": "channels",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 0,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "levelDepth",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 4,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "levelHeight",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 8,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "levelWidth",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 12,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "coreDepth",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 16,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "coreHeight",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 20,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "coreWidth",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 24,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "offsetZ",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 28,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "offsetY",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 32,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "offsetX",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 36,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "slot",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 40,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "invocations",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 44,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              }
+            ],
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 48,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "level",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 1
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "atlas",
+        "binding": {
+          "kind": "descriptorTableSlot",
+          "index": 2
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "access": "readWrite",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "descriptorTableSlot",
+              "value": 1
+            }
+          ]
+        }
+      }
+    ]
+  },
   "entryPoints": [
     {
       "name": "main",
       "stage": "compute",
+      "scope": {
+        "kind": "none",
+        "parameters": [
+          {
+            "name": "id",
+            "semanticName": "SV_DISPATCHTHREADID",
+            "type": {
+              "kind": "vector",
+              "elementCount": 3,
+              "elementType": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "sizes": []
+            }
+          }
+        ]
+      },
       "parameters": [
         {
           "name": "id",
@@ -219,7 +693,8 @@
             "elementType": {
               "kind": "scalar",
               "scalarType": "uint32"
-            }
+            },
+            "sizes": []
           }
         }
       ],
@@ -258,7 +733,7 @@
   ],
   "bindlessSpaceIndex": 1,
   "build": {
-    "compiler": "2026.12",
+    "compiler": "2026.24.2",
     "flags": [
       "-target",
       "wgsl",
@@ -281,6 +756,6 @@
     },
     "source_sha256": "691517af0adc10e227b10d444c4c8dc0b26155bcd3fd2c06caf5c51f1394652e",
     "include_sha256": {},
-    "wgsl_sha256": "2a68ccd9497de99e5e163c29008f90ebae3c71b37ab77242e932074432e01893"
+    "wgsl_sha256": "6fee99fd0e19518a0f35ea5e9f4a9b7370636895685999bc7aa95c282a62bd38"
   }
 }

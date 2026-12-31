@@ -42,9 +42,9 @@ fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
     var plane_0 : u32 = c_0.contextHeight_0 * c_0.contextWidth_0;
     var _S2 : u32 = c_0.contextDepth_0 * plane_0;
     var index_0 : u32 = id_0.x;
-    for(;;)
+    loop
     {
-        if(index_0 < _S2)
+        if((index_0 < _S2))
         {
         }
         else

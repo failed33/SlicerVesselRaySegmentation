@@ -55,157 +55,157 @@ struct GlobalParams_0
 extern "C" __constant__ GlobalParams_0 SLANG_globalParams;
 #define globalParams_0 (&SLANG_globalParams)
 
-#line 7701 "hlsl.meta.slang"
-__device__ bool all_0(bool3  x_0)
+#line 8575 "hlsl.meta.slang"
+static __device__ bool all_0(bool3  x_0)
 {
 
-#line 7701
+#line 8575
     bool result_0 = true;
 
-#line 7701
+#line 8575
     int i_0 = int(0);
 
-#line 7753
+#line 8627
     for(;;)
     {
 
-#line 7753
+#line 8627
         if(i_0 < int(3))
         {
         }
         else
         {
 
-#line 7753
+#line 8627
             break;
         }
 
-#line 7754
+#line 8628
         if(result_0)
         {
 
-#line 7754
+#line 8628
             result_0 = (bool((_slang_vector_get_element(x_0, i_0))));
 
-#line 7754
+#line 8628
         }
         else
         {
 
-#line 7754
+#line 8628
             result_0 = false;
 
-#line 7754
+#line 8628
         }
 
-#line 7753
+#line 8627
         i_0 = i_0 + int(1);
 
-#line 7753
+#line 8627
     }
 
     return result_0;
 }
 
 
-#line 7755
-__device__ SampleConfig_0 slang_ldg_0(SampleConfig_0 * ptr_0)
+#line 8629
+static __device__ SampleConfig_0 slang_ldg_0(SampleConfig_0 * ptr_0)
 {
 
-#line 7755
+#line 8629
     uint _S1 = __ldg(&ptr_0->rayStart_0);
 
-#line 7755
+#line 8629
     uint _S2 = __ldg(&ptr_0->rayCount_0);
 
-#line 7755
+#line 8629
     int _S3 = __ldg(&ptr_0->regionZ_0);
 
-#line 7755
+#line 8629
     int _S4 = __ldg(&ptr_0->regionY_0);
 
-#line 7755
+#line 8629
     int _S5 = __ldg(&ptr_0->regionX_0);
 
-#line 7755
+#line 8629
     uint _S6 = __ldg(&ptr_0->tilesZ_0);
 
-#line 7755
+#line 8629
     uint _S7 = __ldg(&ptr_0->tilesY_0);
 
-#line 7755
+#line 8629
     uint _S8 = __ldg(&ptr_0->tilesX_0);
 
-#line 7755
+#line 8629
     uint _S9 = __ldg(&ptr_0->tileCore_0);
 
-#line 7755
+#line 8629
     uint _S10 = __ldg(&ptr_0->channels_0);
 
-#line 7755
+#line 8629
     uint _S11 = __ldg(&ptr_0->stride1Z_0);
 
-#line 7755
+#line 8629
     uint _S12 = __ldg(&ptr_0->stride1Y_0);
 
-#line 7755
+#line 8629
     uint _S13 = __ldg(&ptr_0->stride1X_0);
 
-#line 7755
+#line 8629
     uint _S14 = __ldg(&ptr_0->stride2Z_0);
 
-#line 7755
+#line 8629
     uint _S15 = __ldg(&ptr_0->stride2Y_0);
 
-#line 7755
+#line 8629
     uint _S16 = __ldg(&ptr_0->stride2X_0);
 
-#line 7755
+#line 8629
     uint _S17 = __ldg(&ptr_0->invocations_0);
 
-#line 7755
+#line 8629
     SampleConfig_0 _S18 = { _S1, _S2, _S3, _S4, _S5, _S6, _S7, _S8, _S9, _S10, _S11, _S12, _S13, _S14, _S15, _S16, _S17 };
 
-#line 7755
+#line 8629
     return _S18;
 }
 
 
-#line 1340 "core.meta.slang"
-__device__ RayGeometry_0 slang_ldg_1(RayGeometry_0 * ptr_1)
+#line 102 "packages/vessel-inference/src/model_p_inference/webgpu/sample_context.slang"
+static __device__ RayGeometry_0 slang_ldg_1(RayGeometry_0 * ptr_1)
 {
 
-#line 1340
+#line 102
     float _S19 = __ldg(&ptr_1->originHU_0);
 
-#line 1340
+#line 102
     int _S20 = __ldg(&ptr_1->originZ_0);
 
-#line 1340
+#line 102
     int _S21 = __ldg(&ptr_1->originY_0);
 
-#line 1340
+#line 102
     int _S22 = __ldg(&ptr_1->originX_0);
 
-#line 1340
+#line 102
     int _S23 = __ldg(&ptr_1->stepZ_0);
 
-#line 1340
+#line 102
     int _S24 = __ldg(&ptr_1->stepY_0);
 
-#line 1340
+#line 102
     int _S25 = __ldg(&ptr_1->stepX_0);
 
-#line 1340
+#line 102
     RayGeometry_0 _S26 = { _S19, _S20, _S21, _S22, _S23, _S24, _S25 };
 
-#line 1340
+#line 102
     return _S26;
 }
 
 
-#line 35 "packages/vessel-inference/src/model_p_inference/webgpu/sample_context.slang"
-__device__ int floorDiv_0(int value_0, int divisor_0)
+#line 35
+static __device__ int floorDiv_0(int value_0, int divisor_0)
 {
 
 #line 36
@@ -236,7 +236,7 @@ __device__ int floorDiv_0(int value_0, int divisor_0)
 
 
 #line 39
-__device__ int3  floorDiv3_0(int3  value_1, int3  divisor_1)
+static __device__ int3  floorDiv3_0(int3  value_1, int3  divisor_1)
 {
 
 #line 40
@@ -254,7 +254,7 @@ __device__ int3  floorDiv3_0(int3  value_1, int3  divisor_1)
 
 
 #line 42
-__device__ float atlasValue_0(uint level_0, uint index_0)
+static __device__ float atlasValue_0(uint level_0, uint index_0)
 {
 
 #line 43
@@ -285,7 +285,7 @@ __device__ float atlasValue_0(uint level_0, uint index_0)
 }
 
 
-__device__ void sampleLevel_0(uint level_1, int3  stride_0, int3  offset_0, float3  fraction_0, uint output_0)
+static __device__ void sampleLevel_0(uint level_1, int3  stride_0, int3  offset_0, float3  fraction_0, uint output_0)
 {
 
 #line 49
@@ -394,14 +394,17 @@ __device__ void sampleLevel_0(uint level_1, int3  stride_0, int3  offset_0, floa
         }
 
 #line 65
-        int _S49;
+        int _S49 = corner_0;
+
+#line 65
+        int _S50;
 
 
         if(slot_0 < int(0))
         {
 
 #line 68
-            _S49 = int(-1);
+            _S50 = int(-1);
 
 #line 68
         }
@@ -409,24 +412,24 @@ __device__ void sampleLevel_0(uint level_1, int3  stride_0, int3  offset_0, floa
         {
 
 #line 68
-            _S49 = slot_0 * int(_S34.channels_0) * _S42 + (local_0.x * _S40 + local_0.y) * _S41 + local_0.z;
+            _S50 = slot_0 * int(_S34.channels_0) * _S42 + (local_0.x * _S40 + local_0.y) * _S41 + local_0.z;
 
 #line 68
         }
 
 #line 68
-        indices_0[corner_0] = _S49;
+        indices_0[_S49] = _S50;
 
-        float3  _S50 = make_float3 ((float)bit_0.x, (float)bit_0.y, (float)bit_0.z);
-
-#line 70
-        int3  _S51 = make_int3 (int(1)) - bit_0;
+        float3  _S51 = make_float3 ((float)bit_0.x, (float)bit_0.y, (float)bit_0.z);
 
 #line 70
-        float3  _S52 = make_float3 ((float)_S51.x, (float)_S51.y, (float)_S51.z);
+        int3  _S52 = make_int3 (int(1)) - bit_0;
 
 #line 70
-        float3  weight_0 = _S50 * _S46 + _S52 * (make_float3 (1.0f) - _S46);
+        float3  _S53 = make_float3 ((float)_S52.x, (float)_S52.y, (float)_S52.z);
+
+#line 70
+        float3  weight_0 = _S51 * _S46 + _S53 * (make_float3 (1.0f) - _S46);
         weights_0[corner_0] = weight_0.x * weight_0.y * weight_0.z;
 
 #line 59
@@ -473,12 +476,13 @@ __device__ void sampleLevel_0(uint level_1, int3  stride_0, int3  offset_0, floa
                 break;
             }
 
-#line 76
-            if((indices_0[corner_0]) >= int(0))
+#line 75
+            int _S54 = corner_0;
+            if((indices_0[_S54]) >= int(0))
             {
 
 #line 76
-                total_0 = total_0 + weights_0[corner_0] * atlasValue_0(level_1, uint(indices_0[corner_0] + int(channel_0) * _S42));
+                total_0 = total_0 + weights_0[corner_0] * atlasValue_0(level_1, uint(indices_0[_S54] + int(channel_0) * _S42));
 
 #line 76
             }
@@ -507,31 +511,31 @@ extern "C" __global__ void main_0()
 {
 
 #line 86
-    uint3  _S53 = blockIdx * blockDim + threadIdx;
+    uint3  _S55 = blockIdx * blockDim + threadIdx;
 
 #line 86
-    SampleConfig_0 _S54 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
+    SampleConfig_0 _S56 = slang_ldg_0((&(globalParams_0->config_0)[int(0)]));
 
-    uint _S55 = _S54.rayCount_0 * 120U;
-    FixedArray<int3 , 3>  _S56 = {
+    uint _S57 = _S56.rayCount_0 * 120U;
+    FixedArray<int3 , 3>  _S58 = { {
         int3 {
             int(1), int(1), int(1)
         }, int3 {
-            int(_S54.stride1Z_0), int(_S54.stride1Y_0), int(_S54.stride1X_0)
+            int(_S56.stride1Z_0), int(_S56.stride1Y_0), int(_S56.stride1X_0)
         }, int3 {
-            int(_S54.stride2Z_0), int(_S54.stride2Y_0), int(_S54.stride2X_0)
+            int(_S56.stride2Z_0), int(_S56.stride2Y_0), int(_S56.stride2X_0)
         }
-    };
+    } };
 
 #line 89
-    uint sample_0 = _S53.x;
+    uint sample_0 = _S55.x;
 
 #line 94
     for(;;)
     {
 
 #line 94
-        if(sample_0 < _S55)
+        if(sample_0 < _S57)
         {
         }
         else
@@ -544,16 +548,16 @@ extern "C" __global__ void main_0()
 #line 95
         uint ray_0 = sample_0 / 120U;
         uint k_0 = sample_0 - ray_0 * 120U;
-        uint _S57 = ray_0 * 3U * _S54.channels_0 * 120U + k_0;
+        uint _S59 = ray_0 * 3U * _S56.channels_0 * 120U + k_0;
 
 #line 97
-        uint _S58 = __ldg((&(globalParams_0->ray_mask_0)[sample_0 / 4U]));
+        uint _S60 = __ldg((&(globalParams_0->ray_mask_0)[sample_0 / 4U]));
 
 #line 97
         uint channel_1;
 
 
-        if(!(((_S58 >> (sample_0 % 4U * 8U)) & 255U) != 0U))
+        if(!(((_S60 >> (sample_0 % 4U * 8U)) & 255U) != 0U))
         {
 
 #line 100
@@ -562,7 +566,7 @@ extern "C" __global__ void main_0()
             {
 
 #line 101
-                if(channel_1 < (3U * _S54.channels_0))
+                if(channel_1 < (3U * _S56.channels_0))
                 {
                 }
                 else
@@ -573,7 +577,7 @@ extern "C" __global__ void main_0()
                 }
 
 #line 102
-                *(&(globalParams_0->context_features_0)[_S57 + channel_1 * 120U]) = 0.0f;
+                *(&(globalParams_0->context_features_0)[_S59 + channel_1 * 120U]) = 0.0f;
 
 #line 101
                 channel_1 = channel_1 + 1U;
@@ -582,27 +586,27 @@ extern "C" __global__ void main_0()
             }
 
 
-            sample_0 = sample_0 + _S54.invocations_0;
+            sample_0 = sample_0 + _S56.invocations_0;
 
 #line 94
             continue;
         }
 
 #line 94
-        RayGeometry_0 _S59 = slang_ldg_1((&(globalParams_0->ray_geometry_0)[_S54.rayStart_0 + ray_0]));
+        RayGeometry_0 _S61 = slang_ldg_1((&(globalParams_0->ray_geometry_0)[_S56.rayStart_0 + ray_0]));
 
 #line 11 "packages/vessel-rays/src/vessel_rays/webgpu/ray_lattice.slang"
-        int3  positionFP_0 = make_int3 (_S59.originZ_0, _S59.originY_0, _S59.originX_0) + make_int3 (_S59.stepZ_0, _S59.stepY_0, _S59.stepX_0) * make_int3 (int(k_0 + 1U));
+        int3  positionFP_0 = make_int3 (_S61.originZ_0, _S61.originY_0, _S61.originX_0) + make_int3 (_S61.stepZ_0, _S61.stepY_0, _S61.stepX_0) * make_int3 (int(k_0 + 1U));
 
 #line 110 "packages/vessel-inference/src/model_p_inference/webgpu/sample_context.slang"
-        int3  _S60 = (positionFP_0 >> make_int3 (int(16))) - make_int3 (_S54.regionZ_0, _S54.regionY_0, _S54.regionX_0);
-        int3  _S61 = positionFP_0 & make_int3 (int(65535));
+        int3  _S62 = (positionFP_0 >> make_int3 (int(16))) - make_int3 (_S56.regionZ_0, _S56.regionY_0, _S56.regionX_0);
+        int3  _S63 = positionFP_0 & make_int3 (int(65535));
 
 #line 111
-        float3  _S62 = make_float3 ((float)_S61.x, (float)_S61.y, (float)_S61.z);
+        float3  _S64 = make_float3 ((float)_S63.x, (float)_S63.y, (float)_S63.z);
 
 #line 111
-        float3  _S63 = _S62 / make_float3 (6.5536e+04f);
+        float3  _S65 = _S64 / make_float3 (6.5536e+04f);
 
 #line 111
         channel_1 = 0U;
@@ -621,7 +625,7 @@ extern "C" __global__ void main_0()
             }
 
 #line 113
-            sampleLevel_0(channel_1, _S56[channel_1], _S60, _S63, _S57 + channel_1 * _S54.channels_0 * 120U);
+            sampleLevel_0(channel_1, _S58[channel_1], _S62, _S65, _S59 + channel_1 * _S56.channels_0 * 120U);
 
 #line 112
             channel_1 = channel_1 + 1U;
@@ -630,7 +634,7 @@ extern "C" __global__ void main_0()
         }
 
 #line 94
-        sample_0 = sample_0 + _S54.invocations_0;
+        sample_0 = sample_0 + _S56.invocations_0;
 
 #line 94
     }

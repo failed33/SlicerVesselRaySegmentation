@@ -95,11 +95,11 @@ fn roundFixed_0( value_0 : i32) -> i32
 {
     var quotient_0 : i32 = (value_0 >> (u32(16)));
     var remainder_0 : i32 = (value_0 & (i32(65535)));
-    if(remainder_0 < i32(32768))
+    if((remainder_0 < i32(32768)))
     {
         return quotient_0;
     }
-    if(remainder_0 > i32(32768))
+    if((remainder_0 > i32(32768)))
     {
         return quotient_0 + i32(1);
     }
@@ -128,9 +128,9 @@ fn dimensions_0() -> vec3<i32>
 fn inVolume_0( v_2 : vec3<i32>) -> bool
 {
     var _S6 : bool;
-    if((all((v_2 >= vec3<i32>(i32(0))))))
+    if((all(((v_2 >= vec3<i32>(i32(0)))))))
     {
-        _S6 = (all((v_2 < (dimensions_0()))));
+        _S6 = (all(((v_2 < (dimensions_0())))));
     }
     else
     {
@@ -161,9 +161,9 @@ fn sampleHU_0( posFP_0 : vec3<i32>) -> f32
 fn inPatch_0( v_5 : vec3<i32>) -> bool
 {
     var _S9 : bool;
-    if((all((v_5 >= vec3<i32>(i32(0))))))
+    if((all(((v_5 >= vec3<i32>(i32(0)))))))
     {
-        _S9 = (all((v_5 < vec3<i32>(i32(48)))));
+        _S9 = (all(((v_5 < vec3<i32>(i32(48))))));
     }
     else
     {
@@ -185,7 +185,7 @@ fn writeMask_0( index_0 : u32,  valid_0 : bool)
     {
         ray_mask_0[word_0] = u32(0);
     }
-    ray_mask_0[word_0] = (ray_mask_0[word_0] | (((u32(valid_0) << ((_S10 * u32(8)))))));
+    ray_mask_0[word_0] = (ray_mask_0[word_0] | (((select(u32(0), u32(1), valid_0) << ((_S10 * u32(8)))))));
     return;
 }
 
@@ -201,9 +201,9 @@ fn buildRay_0( ray_1 : u32)
     var stopped_0 : bool = false;
     var k_0 : u32 = u32(0);
     var validCount_0 : u32 = u32(0);
-    for(;;)
+    loop
     {
-        if(k_0 < u32(120))
+        if((k_0 < u32(120)))
         {
         }
         else
@@ -266,16 +266,17 @@ fn buildRay_0( ray_1 : u32)
     }
     var _S16 : f32 = max(f32(validCount_0) - 1.0f, 1.0f);
     k_0 = u32(0);
-    for(;;)
+    loop
     {
-        if(k_0 < u32(120))
+        if((k_0 < u32(120)))
         {
         }
         else
         {
             break;
         }
-        if(k_0 < validCount_0)
+        var _S17 : u32 = (ray_1 * u32(120) + k_0) * u32(2) + u32(1);
+        if((k_0 < validCount_0))
         {
             hu_0 = f32(k_0) / _S16;
         }
@@ -283,7 +284,7 @@ fn buildRay_0( ray_1 : u32)
         {
             hu_0 = 0.0f;
         }
-        ray_features_0[(ray_1 * u32(120) + k_0) * u32(2) + u32(1)] = hu_0;
+        ray_features_0[_S17] = hu_0;
         k_0 = k_0 + u32(1);
     }
     return;
@@ -304,10 +305,10 @@ fn buildPatch_0( index_1 : u32)
     {
         value_1 = 0.0f;
     }
-    var _S17 : PatchConfig_std430_0 = config_0[i32(0)];
-    if((_S17.h0_0) > 9.99999997475242708e-07f)
+    var _S18 : PatchConfig_std430_0 = config_0[i32(0)];
+    if(((_S18.h0_0) > 9.99999997475242708e-07f))
     {
-        value_1 = value_1 / _S17.h0_0;
+        value_1 = value_1 / _S18.h0_0;
     }
     ct_patch_0[index_1] = value_1;
     return;
@@ -317,15 +318,15 @@ fn buildPatch_0( index_1 : u32)
 @workgroup_size(64, 1, 1)
 fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
 {
-    var _S18 : PatchConfig_std430_0 = config_0[i32(0)];
-    var _S19 : u32 = id_0.x;
-    if(_S19 < (_S18.rayCount_0))
+    var _S19 : PatchConfig_std430_0 = config_0[i32(0)];
+    var _S20 : u32 = id_0.x;
+    if((_S20 < (_S19.rayCount_0)))
     {
-        buildRay_0(_S19);
+        buildRay_0(_S20);
         return;
     }
-    var patchTask_0 : u32 = _S19 - _S18.rayCount_0;
-    if(patchTask_0 < u32(110592))
+    var patchTask_0 : u32 = _S20 - _S19.rayCount_0;
+    if((patchTask_0 < u32(110592)))
     {
         buildPatch_0(patchTask_0);
     }

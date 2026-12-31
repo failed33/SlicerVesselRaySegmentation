@@ -16,7 +16,7 @@ uv = "0.13.7"
 
 # compile_shaders.py reads include/ and LICENSE beside bin/slangc.
 [tools."github:shader-slang/slang"]
-version = "2026.12"
+version = "2026.24.2"
 bin_path = "bin"
 platforms.linux-x64.asset_pattern = "slang-{{ version }}-linux-x86_64.zip"
 platforms.linux-arm64.asset_pattern = "slang-{{ version }}-linux-aarch64.zip"

@@ -21,7 +21,7 @@ SOURCES = (ROOT / "packages/vessel-inference/src", ROOT / "packages/vessel-rays/
 INCLUDE = ROOT / "packages/vessel-rays/src/vessel_rays/webgpu"
 RAY_PATCH = ROOT / "packages/vessel-inference/src/ray_patch_inference/webgpu"
 MODEL_P = ROOT / "packages/vessel-inference/src/model_p_inference/webgpu"
-VERSION = "2026.12"
+VERSION = "2026.24.2"
 FLAGS = ["-entry", "main", "-stage", "compute", "-fp-mode", "precise"]
 
 

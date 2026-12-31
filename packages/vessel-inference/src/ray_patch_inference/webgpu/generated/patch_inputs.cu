@@ -58,229 +58,175 @@ struct GlobalParams_0
 extern "C" __constant__ GlobalParams_0 SLANG_globalParams;
 #define globalParams_0 (&SLANG_globalParams)
 
-#line 13087 "hlsl.meta.slang"
-__device__ int3  min_0(int3  x_1, int3  y_1)
+#line 13475 "hlsl.meta.slang"
+static __device__ float lerp_0(float x_1, float y_1, float s_0)
 {
 
-#line 7378
+#line 13487
+    return x_1 + (y_1 - x_1) * s_0;
+}
+
+
+#line 9983
+static __device__ int3  clamp_0(int3  x_2, int3  minBound_0, int3  maxBound_0)
+{
+
+#line 10001
     int3  result_0;
 
-#line 7378
+#line 10001
+    *&((&result_0)->x) = (I32_max((x_2.x), (minBound_0.x)));
+
+#line 10001
+    *&((&result_0)->y) = (I32_max((x_2.y), (minBound_0.y)));
+
+#line 10001
+    *&((&result_0)->z) = (I32_max((x_2.z), (minBound_0.z)));
+
+#line 10001
+    int3  result_1;
+
+#line 10001
+    *&((&result_1)->x) = (I32_min((result_0.x), (maxBound_0.x)));
+
+#line 10001
+    *&((&result_1)->y) = (I32_min((result_0.y), (maxBound_0.y)));
+
+#line 10001
+    *&((&result_1)->z) = (I32_min((result_0.z), (maxBound_0.z)));
+
+#line 10001
+    return result_1;
+}
+
+
+#line 8575
+static __device__ bool all_0(bool3  x_3)
+{
+
+#line 8575
+    bool result_2 = true;
+
+#line 8575
     int i_0 = int(0);
 
-#line 7378
+#line 8627
     for(;;)
     {
 
-#line 7378
+#line 8627
         if(i_0 < int(3))
         {
         }
         else
         {
 
-#line 7378
+#line 8627
             break;
         }
 
-#line 7378
-        *_slang_vector_get_element_ptr(&result_0, i_0) = (I32_min((_slang_vector_get_element(x_1, i_0)), (_slang_vector_get_element(y_1, i_0))));
-
-#line 7378
-        i_0 = i_0 + int(1);
-
-#line 7378
-    }
-
-#line 7378
-    return result_0;
-}
-
-
-#line 12825
-__device__ int3  max_0(int3  x_2, int3  y_2)
-{
-
-#line 7378
-    int3  result_1;
-
-#line 7378
-    int i_1 = int(0);
-
-#line 7378
-    for(;;)
-    {
-
-#line 7378
-        if(i_1 < int(3))
-        {
-        }
-        else
-        {
-
-#line 7378
-            break;
-        }
-
-#line 7378
-        *_slang_vector_get_element_ptr(&result_1, i_1) = (I32_max((_slang_vector_get_element(x_2, i_1)), (_slang_vector_get_element(y_2, i_1))));
-
-#line 7378
-        i_1 = i_1 + int(1);
-
-#line 7378
-    }
-
-#line 7378
-    return result_1;
-}
-
-
-#line 12385
-__device__ float lerp_0(float x_3, float y_3, float s_0)
-{
-
-#line 12397
-    return x_3 + (y_3 - x_3) * s_0;
-}
-
-
-#line 9106
-__device__ int3  clamp_0(int3  x_4, int3  minBound_0, int3  maxBound_0)
-{
-
-#line 9124
-    return min_0(max_0(x_4, minBound_0), maxBound_0);
-}
-
-
-#line 7701
-__device__ bool all_0(bool3  x_5)
-{
-
-#line 7701
-    bool result_2 = true;
-
-#line 7701
-    int i_2 = int(0);
-
-#line 7753
-    for(;;)
-    {
-
-#line 7753
-        if(i_2 < int(3))
-        {
-        }
-        else
-        {
-
-#line 7753
-            break;
-        }
-
-#line 7754
+#line 8628
         if(result_2)
         {
 
-#line 7754
-            result_2 = (bool((_slang_vector_get_element(x_5, i_2))));
+#line 8628
+            result_2 = (bool((_slang_vector_get_element(x_3, i_0))));
 
-#line 7754
+#line 8628
         }
         else
         {
 
-#line 7754
+#line 8628
             result_2 = false;
 
-#line 7754
+#line 8628
         }
 
-#line 7753
-        i_2 = i_2 + int(1);
+#line 8627
+        i_0 = i_0 + int(1);
 
-#line 7753
+#line 8627
     }
 
     return result_2;
 }
 
 
-#line 1340 "core.meta.slang"
-__device__ PatchConfig_0 slang_ldg_0(PatchConfig_0 * ptr_0)
+#line 58 "packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang"
+static __device__ PatchConfig_0 slang_ldg_0(PatchConfig_0 * ptr_0)
 {
 
-#line 1340
+#line 58
     uint _S1 = __ldg(&ptr_0->depth_0);
 
-#line 1340
+#line 58
     uint _S2 = __ldg(&ptr_0->height_0);
 
-#line 1340
+#line 58
     uint _S3 = __ldg(&ptr_0->width_0);
 
-#line 1340
+#line 58
     uint _S4 = __ldg(&ptr_0->rayCount_0);
 
-#line 1340
+#line 58
     int _S5 = __ldg(&ptr_0->cornerZ_0);
 
-#line 1340
+#line 58
     int _S6 = __ldg(&ptr_0->cornerY_0);
 
-#line 1340
+#line 58
     int _S7 = __ldg(&ptr_0->cornerX_0);
 
-#line 1340
+#line 58
     float _S8 = __ldg(&ptr_0->h0_0);
 
-#line 1340
+#line 58
     uint _S9 = __ldg(&ptr_0->rayStart_0);
 
-#line 1340
+#line 58
     PatchConfig_0 _S10 = { _S1, _S2, _S3, _S4, _S5, _S6, _S7, _S8, _S9 };
 
-#line 1340
+#line 58
     return _S10;
 }
 
 
-#line 1340
-__device__ RayGeometry_0 slang_ldg_1(RayGeometry_0 * ptr_1)
+#line 58
+static __device__ RayGeometry_0 slang_ldg_1(RayGeometry_0 * ptr_1)
 {
 
-#line 1340
+#line 58
     float _S11 = __ldg(&ptr_1->originHU_0);
 
-#line 1340
+#line 58
     int _S12 = __ldg(&ptr_1->originZ_0);
 
-#line 1340
+#line 58
     int _S13 = __ldg(&ptr_1->originY_0);
 
-#line 1340
+#line 58
     int _S14 = __ldg(&ptr_1->originX_0);
 
-#line 1340
+#line 58
     int _S15 = __ldg(&ptr_1->stepZ_0);
 
-#line 1340
+#line 58
     int _S16 = __ldg(&ptr_1->stepY_0);
 
-#line 1340
+#line 58
     int _S17 = __ldg(&ptr_1->stepX_0);
 
-#line 1340
+#line 58
     RayGeometry_0 _S18 = { _S11, _S12, _S13, _S14, _S15, _S16, _S17 };
 
-#line 1340
+#line 58
     return _S18;
 }
 
 
-#line 35 "packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang"
-__device__ int3  patchCorner_0()
+#line 35
+static __device__ int3  patchCorner_0()
 {
 
 #line 35
@@ -298,7 +244,7 @@ __device__ int3  patchCorner_0()
 
 
 
-__device__ float3  toFloat_0(int3  v_0)
+static __device__ float3  toFloat_0(int3  v_0)
 {
 
 #line 40
@@ -310,7 +256,7 @@ __device__ float3  toFloat_0(int3  v_0)
 
 
 #line 16
-__device__ PackedZYX_0 PackedZYX_x24init_0(float z_1, float y_4, float x_6)
+static __device__ PackedZYX_0 PackedZYX_x24init_0(float z_1, float y_2, float x_4)
 {
 
 #line 16
@@ -320,10 +266,10 @@ __device__ PackedZYX_0 PackedZYX_x24init_0(float z_1, float y_4, float x_6)
     (&_S23)->z_0 = z_1;
 
 #line 16
-    (&_S23)->y_0 = y_4;
+    (&_S23)->y_0 = y_2;
 
 #line 16
-    (&_S23)->x_0 = x_6;
+    (&_S23)->x_0 = x_4;
 
 #line 16
     return _S23;
@@ -331,7 +277,7 @@ __device__ PackedZYX_0 PackedZYX_x24init_0(float z_1, float y_4, float x_6)
 
 
 #line 46
-__device__ void writeGeometry_0(uint ray_0, int3  originFP_0, int3  stepFP_0)
+static __device__ void writeGeometry_0(uint ray_0, int3  originFP_0, int3  stepFP_0)
 {
 
 #line 47
@@ -352,7 +298,7 @@ __device__ void writeGeometry_0(uint ray_0, int3  originFP_0, int3  stepFP_0)
 
 
 #line 13 "packages/vessel-rays/src/vessel_rays/webgpu/rays.slang"
-__device__ int roundFixed_0(int value_0)
+static __device__ int roundFixed_0(int value_0)
 {
 
     int quotient_0 = value_0 >> int(16);
@@ -398,7 +344,7 @@ __device__ int roundFixed_0(int value_0)
 
 
 #line 23
-__device__ int3  roundVoxel_0(int3  v_1)
+static __device__ int3  roundVoxel_0(int3  v_1)
 {
 
 #line 23
@@ -407,7 +353,7 @@ __device__ int3  roundVoxel_0(int3  v_1)
 
 
 #line 8
-__device__ int3  dimensions_0()
+static __device__ int3  dimensions_0()
 {
 
 #line 8
@@ -431,7 +377,7 @@ __device__ int3  dimensions_0()
 
 
 #line 9
-__device__ bool inVolume_0(int3  v_2)
+static __device__ bool inVolume_0(int3  v_2)
 {
 
 #line 9
@@ -461,7 +407,7 @@ __device__ bool inVolume_0(int3  v_2)
 
 
 #line 10
-__device__ uint volumeIndex_0(int3  v_3)
+static __device__ uint volumeIndex_0(int3  v_3)
 {
 
 #line 11
@@ -491,7 +437,7 @@ __device__ uint volumeIndex_0(int3  v_3)
 
 
 #line 24
-__device__ float loadClamped_0(int3  v_4)
+static __device__ float loadClamped_0(int3  v_4)
 {
 
 #line 24
@@ -503,7 +449,7 @@ __device__ float loadClamped_0(int3  v_4)
 
 
 #line 26
-__device__ float sampleHU_0(int3  posFP_0)
+static __device__ float sampleHU_0(int3  posFP_0)
 {
 
     int3  lo_0 = posFP_0 >> make_int3 (int(16));
@@ -525,7 +471,7 @@ __device__ float sampleHU_0(int3  posFP_0)
 
 
 #line 36 "packages/vessel-inference/src/ray_patch_inference/webgpu/patch_inputs.slang"
-__device__ bool inPatch_0(int3  v_5)
+static __device__ bool inPatch_0(int3  v_5)
 {
 
 #line 36
@@ -555,14 +501,14 @@ __device__ bool inPatch_0(int3  v_5)
 
 
 #line 37
-__device__ uint patchIndex_0(int3  v_6)
+static __device__ uint patchIndex_0(int3  v_6)
 {
 
 #line 38
     return uint(v_6.x) * 48U * 48U + uint(v_6.y) * 48U + uint(v_6.z);
 }
 
-__device__ void writeMask_0(uint index_0, bool valid_0)
+static __device__ void writeMask_0(uint index_0, bool valid_0)
 {
 
 #line 42
@@ -587,7 +533,7 @@ __device__ void writeMask_0(uint index_0, bool valid_0)
 
 
 #line 54
-__device__ void buildRay_0(uint ray_1)
+static __device__ void buildRay_0(uint ray_1)
 {
 
 #line 54
@@ -803,15 +749,15 @@ __device__ void buildRay_0(uint ray_1)
 
 
 #line 86
-__device__ void buildPatch_0(uint index_1)
+static __device__ void buildPatch_0(uint index_1)
 {
 
 #line 87
     uint z_2 = index_1 / 2304U;
     uint rem_0 = index_1 - z_2 * 48U * 48U;
-    uint y_5 = rem_0 / 48U;
+    uint y_3 = rem_0 / 48U;
 
-    int3  voxel_1 = patchCorner_0() + make_int3 (int(z_2), int(y_5), int(rem_0 - y_5 * 48U));
+    int3  voxel_1 = patchCorner_0() + make_int3 (int(z_2), int(y_3), int(rem_0 - y_3 * 48U));
 
 #line 91
     float value_1;

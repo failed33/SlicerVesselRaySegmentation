@@ -1,4 +1,5 @@
 {
+  "version": "1.1",
   "parameters": [
     {
       "name": "config",
@@ -19,7 +20,14 @@
               "name": "features",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -32,7 +40,14 @@
               "name": "voxels",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -45,7 +60,14 @@
               "name": "firstChunk",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -58,7 +80,14 @@
               "name": "invocations",
               "type": {
                 "kind": "scalar",
-                "scalarType": "uint32"
+                "scalarType": "uint32",
+                "sizes": [
+                  {
+                    "kind": "uniform",
+                    "value": 4,
+                    "alignment": 4
+                  }
+                ]
               },
               "binding": {
                 "kind": "uniform",
@@ -67,8 +96,22 @@
                 "elementStride": 0
               }
             }
+          ],
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 4
+            }
           ]
-        }
+        },
+        "sizes": [
+          {
+            "kind": "uniform",
+            "value": 16,
+            "alignment": 8
+          }
+        ]
       }
     },
     {
@@ -84,8 +127,22 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "uniform",
+            "value": 16,
+            "alignment": 8
+          }
+        ]
       }
     },
     {
@@ -101,8 +158,22 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "uniform",
+            "value": 16,
+            "alignment": 8
+          }
+        ]
       }
     },
     {
@@ -118,8 +189,22 @@
         "baseShape": "structuredBuffer",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "uniform",
+            "value": 16,
+            "alignment": 8
+          }
+        ]
       }
     },
     {
@@ -136,8 +221,22 @@
         "access": "readWrite",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "uniform",
+            "value": 16,
+            "alignment": 8
+          }
+        ]
       }
     },
     {
@@ -154,8 +253,22 @@
         "access": "readWrite",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "uniform",
+            "value": 16,
+            "alignment": 8
+          }
+        ]
       }
     },
     {
@@ -172,15 +285,366 @@
         "access": "readWrite",
         "resultType": {
           "kind": "scalar",
-          "scalarType": "float32"
-        }
+          "scalarType": "float32",
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 4,
+              "alignment": 4
+            }
+          ]
+        },
+        "sizes": [
+          {
+            "kind": "uniform",
+            "value": 16,
+            "alignment": 8
+          }
+        ]
       }
     }
   ],
+  "globalScope": {
+    "kind": "constantBuffer",
+    "binding": {
+      "kind": "uniform",
+      "offset": 0,
+      "size": 8,
+      "elementStride": 0
+    },
+    "parameters": [
+      {
+        "name": "config",
+        "binding": {
+          "kind": "uniform",
+          "offset": 0,
+          "size": 16,
+          "elementStride": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "struct",
+            "name": "MergeConfig",
+            "fields": [
+              {
+                "name": "features",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 0,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "voxels",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 4,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "firstChunk",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 8,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              },
+              {
+                "name": "invocations",
+                "type": {
+                  "kind": "scalar",
+                  "scalarType": "uint32",
+                  "sizes": [
+                    {
+                      "kind": "uniform",
+                      "value": 4,
+                      "alignment": 4
+                    }
+                  ]
+                },
+                "binding": {
+                  "kind": "uniform",
+                  "offset": 12,
+                  "size": 4,
+                  "elementStride": 0
+                }
+              }
+            ],
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 16,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 8
+            }
+          ]
+        }
+      },
+      {
+        "name": "chunk_sum",
+        "binding": {
+          "kind": "uniform",
+          "offset": 16,
+          "size": 16,
+          "elementStride": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 8
+            }
+          ]
+        }
+      },
+      {
+        "name": "chunk_max",
+        "binding": {
+          "kind": "uniform",
+          "offset": 32,
+          "size": 16,
+          "elementStride": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 8
+            }
+          ]
+        }
+      },
+      {
+        "name": "chunk_count",
+        "binding": {
+          "kind": "uniform",
+          "offset": 48,
+          "size": 16,
+          "elementStride": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 8
+            }
+          ]
+        }
+      },
+      {
+        "name": "feature_sum",
+        "binding": {
+          "kind": "uniform",
+          "offset": 64,
+          "size": 16,
+          "elementStride": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "access": "readWrite",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 8
+            }
+          ]
+        }
+      },
+      {
+        "name": "feature_max",
+        "binding": {
+          "kind": "uniform",
+          "offset": 80,
+          "size": 16,
+          "elementStride": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "access": "readWrite",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 8
+            }
+          ]
+        }
+      },
+      {
+        "name": "feature_count",
+        "binding": {
+          "kind": "uniform",
+          "offset": 96,
+          "size": 16,
+          "elementStride": 0
+        },
+        "type": {
+          "kind": "resource",
+          "baseShape": "structuredBuffer",
+          "access": "readWrite",
+          "resultType": {
+            "kind": "scalar",
+            "scalarType": "float32",
+            "sizes": [
+              {
+                "kind": "uniform",
+                "value": 4,
+                "alignment": 4
+              }
+            ]
+          },
+          "sizes": [
+            {
+              "kind": "uniform",
+              "value": 16,
+              "alignment": 8
+            }
+          ]
+        }
+      }
+    ]
+  },
   "entryPoints": [
     {
       "name": "main_0",
       "stage": "compute",
+      "scope": {
+        "kind": "constantBuffer",
+        "binding": {
+          "kind": "uniform",
+          "offset": 0,
+          "size": 8,
+          "elementStride": 0
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "semanticName": "SV_DISPATCHTHREADID",
+            "type": {
+              "kind": "vector",
+              "elementCount": 3,
+              "elementType": {
+                "kind": "scalar",
+                "scalarType": "uint32"
+              },
+              "sizes": []
+            }
+          }
+        ]
+      },
       "parameters": [
         {
           "name": "id",
@@ -191,7 +655,8 @@
             "elementType": {
               "kind": "scalar",
               "scalarType": "uint32"
-            }
+            },
+            "sizes": []
           }
         }
       ],
@@ -269,7 +734,7 @@
   ],
   "bindlessSpaceIndex": 1,
   "build": {
-    "compiler": "2026.12",
+    "compiler": "2026.24.2",
     "flags": [
       "-target",
       "cuda",
@@ -292,9 +757,9 @@
     },
     "source_sha256": "08abf316565f5789206e9d94af3ca51ecd6905785bb46e92cc25bac663ef308f",
     "include_sha256": {},
-    "cuda_sha256": "3fb59a1476ca37ed24f4c7a25ae4b6ed5202c12b83ffad1baa2ae348148d95c0",
+    "cuda_sha256": "22302f2793f5d9579c6a7f53d5b5b5275f186bad737fa9ee8ba122c78b6df9df",
     "dependencies": {
-      "slang-cuda-prelude.h": "0933e126003eb76e2c12a9b5844402ff8102146121f89be8f905409450d4d354",
+      "slang-cuda-prelude.h": "fd0e2169103a26b10e284682e32f3c4359a377e63ba0d8bf9491557e53764459",
       "SLANG_LICENSE.txt": "b738d98b7725414b534c119ac66126876b8cbd40aa8ae48210db190714b81670"
     }
   }

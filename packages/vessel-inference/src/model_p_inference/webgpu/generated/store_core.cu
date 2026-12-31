@@ -32,55 +32,55 @@ struct GlobalParams_0
 extern "C" __constant__ GlobalParams_0 SLANG_globalParams;
 #define globalParams_0 (&SLANG_globalParams)
 
-#line 93 "core"
-__device__ StoreConfig_0 slang_ldg_0(StoreConfig_0 * ptr_0)
+#line 33
+static __device__ StoreConfig_0 slang_ldg_0(StoreConfig_0 * ptr_0)
 {
 
-#line 93
+#line 33
     uint _S1 = __ldg(&ptr_0->channels_0);
 
-#line 93
+#line 33
     uint _S2 = __ldg(&ptr_0->levelDepth_0);
 
-#line 93
+#line 33
     uint _S3 = __ldg(&ptr_0->levelHeight_0);
 
-#line 93
+#line 33
     uint _S4 = __ldg(&ptr_0->levelWidth_0);
 
-#line 93
+#line 33
     uint _S5 = __ldg(&ptr_0->coreDepth_0);
 
-#line 93
+#line 33
     uint _S6 = __ldg(&ptr_0->coreHeight_0);
 
-#line 93
+#line 33
     uint _S7 = __ldg(&ptr_0->coreWidth_0);
 
-#line 93
+#line 33
     uint _S8 = __ldg(&ptr_0->offsetZ_0);
 
-#line 93
+#line 33
     uint _S9 = __ldg(&ptr_0->offsetY_0);
 
-#line 93
+#line 33
     uint _S10 = __ldg(&ptr_0->offsetX_0);
 
-#line 93
+#line 33
     uint _S11 = __ldg(&ptr_0->slot_0);
 
-#line 93
+#line 33
     uint _S12 = __ldg(&ptr_0->invocations_0);
 
-#line 93
+#line 33
     StoreConfig_0 _S13 = { _S1, _S2, _S3, _S4, _S5, _S6, _S7, _S8, _S9, _S10, _S11, _S12 };
 
-#line 93
+#line 33
     return _S13;
 }
 
 
-#line 19 "packages/vessel-inference/src/model_p_inference/webgpu/store_core.slang"
+#line 19
 extern "C" __global__ void main_0()
 {
 

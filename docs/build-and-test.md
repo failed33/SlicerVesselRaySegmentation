@@ -469,7 +469,7 @@ stepping in `packages/vessel-rays/src/vessel_rays/webgpu/rays.slang`; a Slang
 module `import` cannot reference the including kernel's buffers, and inclusion
 keeps the generated ModelO WGSL byte-identical to the previously inlined source.
 The raw-profile kernel `vessel_rays/webgpu/raw_profiles.slang` includes the same
-source and implements `CpuRawProfileSampler`'s contract on a GPU. Slang 2026.12
+source and implements `CpuRawProfileSampler`'s contract on a GPU. Slang 2026.24.2
 generates WGSL, CUDA and reflection resources in each kernel's
 `webgpu/generated/`. Python does not rewrite shader source at runtime.
 
@@ -480,8 +480,8 @@ mise exec -- python tools/packaging/compile_shaders.py
 mise exec -- python tools/packaging/compile_shaders.py --check
 ```
 
-The tool runs the `slangc` on `PATH`, which is the official 2026.12 release that
-mise installs; `--compiler /path/to/slangc` selects another 2026.12 compiler. mise
+The tool runs the `slangc` on `PATH`, which is the official 2026.24.2 release that
+mise installs; `--compiler /path/to/slangc` selects another 2026.24.2 compiler. mise
 keeps the whole release archive, because generation copies
 `include/slang-cuda-prelude.h` and `LICENSE` from beside the compiler's `bin/`.
 `--check` compiles into a temporary directory and writes nothing. Generation
