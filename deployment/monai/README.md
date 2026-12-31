@@ -54,7 +54,7 @@ supplied separately.
 ModelP is the default refinement model in Slicer when advertised. For a custom
 service configuration, enable its `polylines` task with `MONAI_SERVICE_ENABLE_MODEL_P`.
 It uses the same request schema and environment as ModelO, with the `model-o`
-extra or the `model-o`/`model-o-cuda` groups. Its settings are
+extra or any backend group. Its settings are
 `MONAI_SERVICE_MODEL_P_BACKEND` (`auto`, `dawn`, `cuda` or `cpu`, as for ModelO),
 `MONAI_SERVICE_MODEL_P_ASSETS` for Dawn, `MONAI_SERVICE_MODEL_P_QUEUE_DEPTH` and the session sizes
 `MONAI_SERVICE_MODEL_P_RAY_CHUNK_SIZE` and `MONAI_SERVICE_MODEL_P_TILE_CORE`, whose
@@ -63,18 +63,56 @@ directory holding `manifest.json`, `context.onnx`, `rays.onnx` and `decoder.onnx
 the worker validates it before opening a device. Process workers run
 `python -m monai_service.models.model_p`. ModelO and ModelP share their workflow,
 polyline check, worker CLI and progress records in `monai_service.models.ray_patch`.
-There is no ModelP container target yet.
+
+## Backends
+
+All models run on ONNX Runtime. By default each one uses the best device it finds:
+CUDA, then another GPU, then the CPU. ROCm uses ONNX Runtime's MIGraphX plugin.
+
+| | ARG | TA36 | ModelO, ModelP |
+| --- | --- | --- | --- |
+| CUDA | yes | yes, TensorRT on Linux | yes |
+| ROCm | yes | yes | no, use WebGPU |
+| WebGPU | yes | yes | yes, needs the native bundle |
+| CPU | yes | yes | yes |
+
+Each backend has one environment that runs every model, as a uv dependency group and
+as a container image. Build an image with
+`docker build -f deployment/monai/Dockerfile.workers --target worker --build-arg BACKEND=<backend> .`.
+Kubernetes Jobs run the same images.
+
+| Backend | uv group | `BACKEND` | GPU access |
+| --- | --- | --- | --- |
+| CUDA | `cuda` | `cuda` | NVIDIA container runtime, `nvidia.com/gpu` |
+| ROCm | `cpu` and the [MIGraphX plugin](../../packages/vessel-gpu/native/migraphx/build.sh) | `rocm`, `linux/amd64` only | `/dev/kfd` and `/dev/dri`, `amd.com/gpu` |
+| WebGPU | `webgpu` | `webgpu` | `/dev/dri`, or the NVIDIA container runtime |
+| CPU | `cpu` | `cpu` | none |
+
+For example, a local WebGPU service:
+
+```sh
+uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group webgpu
+export MONAI_SERVICE_TA36_ASSETS=/absolute/native-bundle
+export MONAI_SERVICE_MODEL_O_ASSETS=/absolute/native-bundle
+export MONAI_SERVICE_MODEL_P_ASSETS=/absolute/native-bundle
+.venv/bin/slicerray-serve --root /absolute/deployment-directory
+```
+
+The [native bundle](../../packages/vessel-gpu/README.md#native-assets) is optional for
+TA36, which can use ONNX Runtime's WebGPU plugin instead.
+
+To require one device, set `MONAI_SERVICE_ARG_DEVICE` and `MONAI_SERVICE_TA36_DEVICE`
+to `gpu` or `cpu`, and `MONAI_SERVICE_MODEL_O_BACKEND` and
+`MONAI_SERVICE_MODEL_P_BACKEND` to `cuda`, `dawn` (WebGPU) or `cpu`.
 
 ## CUDA execution
 
-The CUDA environment supports both ARG and ModelO, including NVIDIA MIG devices.
+The CUDA environment supports every model, including NVIDIA MIG devices.
 It needs a CUDA 13 compatible driver, Python 3.12 and the uv pinned in `mise.toml`
 (`mise install`):
 
 ```sh
-uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group service-cuda
-export MONAI_SERVICE_ARG_DEVICE=gpu
-export MONAI_SERVICE_MODEL_O_BACKEND=cuda
+uv sync --python 3.12 --frozen --package monai-label-service --no-dev --group cuda
 uv run --no-sync python -m uvicorn \
   asgi:app --app-dir deployment/monai --host 127.0.0.1 --port 8000
 ```
@@ -86,13 +124,9 @@ sampler. NVIDIA CUDA Python compiles it with NVRTC for the allocated GPU; ORT
 owns the tensors and executes on the same CUDA stream. No training framework is
 used by either inference worker. Label retains upstream's CPU Torch dependency.
 
-The `model_o_cuda` container target supplies this worker environment. Select
-`MONAI_SERVICE_MODEL_O_BACKEND=cuda` in the coordinator so its worker invocation
-uses the matching backend. The existing `model_o` target supplies Dawn.
-
 ## Local model files
 
-For a CUDA deployment with `models/arg` and a ModelP bundle at `models/model_p`
+For a deployment with `models/arg` and a ModelP bundle at `models/model_p`
 beneath one root, the installed application entry point configures the process
 workers and starts the service on localhost:
 
@@ -103,9 +137,8 @@ workers and starts the service on localhost:
 It uses `runtime` beneath that directory for work and native sessions. The
 workers use the same Python environment as the entry point. `--port` defaults
 to 8000 and `--host` to `127.0.0.1`. The launcher discovers ModelP through
-`models/model_p/manifest.json`. Use `--model-p /absolute/bundle` to override the
-bundle location. When `models/model_o` also exists, clients can select ModelO.
-Deployments with only ARG and ModelO can use the same command.
+`models/model_p/manifest.json`. When `models/model_o` also exists, clients can select
+ModelO. Deployments with only ARG and ModelO can use the same command.
 Environment activation and scheduler resource selection belong to the
 deployment that invokes this command.
 
@@ -126,7 +159,9 @@ selected version can be used for updates.
 
 The client follows the [MONAI Label Slicer extension](https://github.com/Project-MONAI/MONAILabel/blob/main/plugins/slicer/MONAILabel/MONAILabelLib/client.py):
 upload the CT into a native image session, submit `POST /infer/{model}?output=all&session_id=...`,
-and import the returned segmentation and metadata. The service retains MONAI
+and import the returned segmentation and metadata. MONAI Label's Slicer module
+can run ARG and TA36 directly; ModelO and ModelP require centerlines from this
+extension. The service retains MONAI
 Label's native response and background-task cleanup. Request workspaces use
 `TemporaryDirectory`; the terminal result transfers to the response owner.
 [MONAIAuto3DSeg's remote server](https://github.com/lassoan/SlicerMONAIAuto3DSeg/blob/main/MONAIAuto3DSeg/MONAIAuto3DSegServer/main.py)
@@ -169,16 +204,14 @@ statuses carry a message:
 The build context is the repository root, which holds the uv workspace:
 
 ```sh
-docker build -f deployment/monai/Dockerfile.workers --target arg -t vessel-arg:local .
-docker build -f deployment/monai/Dockerfile.workers --target label_arg -t vessel-label:local .
+docker build -f deployment/monai/Dockerfile.workers --target worker -t vessel-worker:cpu .
+docker build -f deployment/monai/Dockerfile.workers --target label_cpu -t vessel-label:local .
 ```
 
-`arg` defaults to CPU. `label_arg` supports direct ARG inference and includes
-MONAI Label's CPU Torch. `label` is the coordinator image for isolated workers;
-`model_o` supplies ModelO's Python environment and consumes a mounted native
-bundle. CUDA and MIGraphX targets need their corresponding runtime and hardware.
-The official ARG WebGPU target remains experimental because its published
-provider lacks the required ConvTranspose3D support.
+`worker` runs any model on the selected [backend](#backends); the service passes the
+model to run. Its WebGPU variant needs a mounted native bundle for ModelO and ModelP.
+`label` is the coordinator image for isolated workers. `label_cpu` runs inference on
+the CPU in the same container and includes MONAI Label's CPU Torch.
 
 When Label launches sibling containers, uploads, model cache and outputs must be
 visible at the same absolute paths in each container. Set `TMPDIR` beneath that
@@ -194,7 +227,7 @@ environment, and starts the installed server away from the checkout. It register
 a generated input-dependent ONNX fixture in a temporary local MLflow registry,
 then checks discovery, direct/process HTTP inference, exact mask voxels, oblique
 image geometry, runtime metadata and request cleanup. It repeats HTTP inference
-in the built `label_arg` container and runs the separate ARG container.
+in the built `label_cpu` container and runs ARG in the CPU worker container.
 
 The standalone backend tests include authentication, validation, native response
 cleanup, session lifetime and executor behavior. Client and real Slicer/SlicerWeb
@@ -260,6 +293,5 @@ The metadata reports `inference_runtime=webgpu`. The two backends have different
 memory and latency characteristics. To run the multi-tile parity test on hardware,
 set `DAWN_ORT_NATIVE_ASSETS` and run the TA36 worker tests.
 
-For a CUDA container build the `ta36` target with
-`ARG_BACKEND=cuda`. The DGX-style launcher allows two hours per TA36 request.
+The DGX-style launcher allows two hours per TA36 request.
 Existing Slicer scenes retain their saved timeout in the setup panel.

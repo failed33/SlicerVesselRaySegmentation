@@ -33,6 +33,7 @@ def definition(identifier="another-image", key="THIRD", factory=OrdinaryImageWor
     return TaskDefinition(
         identifier=identifier,
         key=key,
+        module="fixture.worker",
         workflow_factory=factory,
         parse_parameters=NoParameters.model_validate,
     )

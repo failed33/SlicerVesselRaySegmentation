@@ -248,6 +248,7 @@ class DockerExecutor:
     supports_cancellation = True
 
     config: ContainerConfig
+    command: tuple[str, ...] = ()
 
     def _command(self, invocation: Invocation, name: str) -> list[str]:
         mounts, paths = _container_bindings(invocation.bindings)
@@ -262,7 +263,7 @@ class DockerExecutor:
             command.extend(["--device", device])
         for key, value in self.config.environment.items():
             command.extend(["--env", f"{key}={value}"])
-        return [*command, self.config.image, *expand_arguments(invocation, paths)]
+        return [*command, self.config.image, *self.command, *expand_arguments(invocation, paths)]
 
     def _remove_container(self, name: str) -> None:
         try:

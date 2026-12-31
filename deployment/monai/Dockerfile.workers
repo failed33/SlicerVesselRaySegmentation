@@ -1,5 +1,6 @@
 # Build from the repository root. Model artifacts are supplied through MLflow.
-ARG ARG_BACKEND=cpu
+# BACKEND selects the worker image: cpu, cuda, rocm or webgpu.
+ARG BACKEND=cpu
 FROM python:3.12-slim AS dependencies
 WORKDIR /opt/src
 RUN pip install --no-cache-dir uv==0.13.7
@@ -14,91 +15,68 @@ COPY deployment/monai/pyproject.toml deployment/monai/README.md deployment/monai
 # Images copy only the environment, so workspace members are installed non-editable.
 ENV UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/monai/.venv
 
-FROM dependencies AS arg-dependencies
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group arg --python /usr/local/bin/python
+FROM dependencies AS cpu-dependencies
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group cpu --python /usr/local/bin/python
 
-FROM dependencies AS arg-cuda-dependencies
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group arg-cuda --python /usr/local/bin/python
+FROM dependencies AS cuda-dependencies
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group cuda --python /usr/local/bin/python
 
-FROM dependencies AS ta36-cuda-dependencies
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group ta36-cuda --python /usr/local/bin/python
+FROM dependencies AS webgpu-dependencies
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group webgpu --python /usr/local/bin/python
 
-FROM dependencies AS arg-webgpu-dependencies
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group arg-webgpu --python /usr/local/bin/python
+FROM scratch AS worker-code
+COPY deployment/monai/monai_service/__init__.py deployment/monai/monai_service/contracts.py deployment/monai/monai_service/worker_io.py /monai_service/
+COPY deployment/monai/monai_service/models /monai_service/models
+COPY deployment/monai/monai_service/schemas/__init__.py deployment/monai/monai_service/schemas/base.py /monai_service/schemas/
+COPY deployment/monai/label_inference/__init__.py deployment/monai/label_inference/control.py deployment/monai/label_inference/requests.py /label_inference/
 
-FROM dependencies AS model-o-dependencies
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group model-o --python /usr/local/bin/python
+FROM python:3.12-slim AS worker_cpu
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
+COPY --from=cpu-dependencies /opt/monai/.venv /opt/monai/.venv
 
-FROM dependencies AS model-o-cuda-dependencies
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --package monai-label-service --only-group model-o-cuda --python /usr/local/bin/python
-
-FROM python:3.12-slim AS worker
-WORKDIR /opt/monai
-ENV PYTHONPATH=/opt/worker ORT_DISABLE_TELEMETRY=1
-COPY deployment/monai/monai_service/__init__.py deployment/monai/monai_service/contracts.py deployment/monai/monai_service/worker_io.py /opt/worker/monai_service/
-COPY deployment/monai/monai_service/models/__init__.py /opt/worker/monai_service/models/__init__.py
-COPY deployment/monai/monai_service/schemas/__init__.py deployment/monai/monai_service/schemas/base.py /opt/worker/monai_service/schemas/
-COPY deployment/monai/label_inference/__init__.py deployment/monai/label_inference/control.py deployment/monai/label_inference/requests.py /opt/worker/label_inference/
-
-FROM worker AS arg-code
-COPY deployment/monai/monai_service/models/arg.py deployment/monai/monai_service/models/image.py /opt/worker/monai_service/models/
-ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.arg"]
-
-FROM arg-code AS arg_cpu
-COPY --from=arg-dependencies /opt/monai/.venv /opt/monai/.venv
-
-# The CUDA wheel and NVIDIA libraries are isolated from the CPU and Label images.
-# Driver libraries and hardware are supplied by the NVIDIA container runtime.
-FROM arg-code AS cuda-worker
+# The NVIDIA container runtime supplies the driver libraries.
+FROM python:3.12-slim AS worker_cuda
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+COPY --from=cuda-dependencies /opt/monai/.venv /opt/monai/.venv
 
-FROM cuda-worker AS arg_cuda
-COPY --from=arg-cuda-dependencies /opt/monai/.venv /opt/monai/.venv
+# Mesa supplies the Vulkan drivers. ModelO and ModelP also need a mounted native bundle.
+FROM python:3.12-slim AS worker_webgpu
+RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgomp1 libvulkan1 libxext6 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/*
+ENV NVIDIA_DRIVER_CAPABILITIES=graphics,utility
+COPY --from=webgpu-dependencies /opt/monai/.venv /opt/monai/.venv
 
-# Evaluation profile: the published EP does not yet support ARG ConvTranspose3D.
-FROM arg-code AS arg_webgpu
-RUN apt-get update && apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/*
-COPY --from=arg-webgpu-dependencies /opt/monai/.venv /opt/monai/.venv
-
-# Experimental, unbuilt AMD candidate. Select linux/amd64 explicitly; these
-# pinned ROCm packages and the plugin build do not support this host's ARM64.
-FROM ubuntu:24.04 AS arg-rocm-runtime
-RUN test "$(dpkg --print-architecture)" = amd64 || (echo 'MIGraphX requires --platform linux/amd64' >&2; exit 1)
+# AMD publishes ROCm for linux/amd64 only.
+FROM ubuntu:24.04 AS rocm-runtime
+RUN test "$(dpkg --print-architecture)" = amd64 || (echo 'ROCm requires --platform linux/amd64' >&2; exit 1)
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg python3.12 python3.12-venv libgomp1 && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /etc/apt/keyrings && curl --fail --location https://repo.radeon.com/rocm/rocm.gpg.key --output /tmp/rocm-key && gpg --dearmor --output /etc/apt/keyrings/rocm.gpg /tmp/rocm-key && rm /tmp/rocm-key
 RUN echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/7.1.1 noble main' > /etc/apt/sources.list.d/rocm.list
+# Ubuntu packages an older ROCm under higher version numbers.
+RUN printf 'Package: *\nPin: release o=repo.radeon.com\nPin-Priority: 600\n' > /etc/apt/preferences.d/rocm-pin-600
 RUN apt-get update && apt-get install -y --no-install-recommends migraphx=2.14.0.70101-38~24.04 && rm -rf /var/lib/apt/lists/*
 RUN python3.12 -m venv /opt/tools && /opt/tools/bin/pip install --no-cache-dir uv==0.13.7
 ENV PATH=/opt/tools/bin:$PATH LD_LIBRARY_PATH=/opt/rocm/lib
 
-FROM arg-rocm-runtime AS arg_migraphx_plugin
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential git ninja-build patchelf pkg-config migraphx-dev=2.14.0.70101-38~24.04 && rm -rf /var/lib/apt/lists/*
+FROM rocm-runtime AS rocm-plugin
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential git ninja-build patchelf pkg-config migraphx-dev=2.14.0.70101-38~24.04 hipblaslt-dev miopen-hip-dev rocblas-dev rocm-device-libs && rm -rf /var/lib/apt/lists/*
 RUN /opt/tools/bin/pip install --no-cache-dir cmake==4.2.3
 COPY packages/vessel-gpu/native/migraphx /opt/migraphx-build
 RUN bash /opt/migraphx-build/build.sh /output/wheels /opt/rocm
 
-FROM arg-rocm-runtime AS arg_migraphx
-WORKDIR /opt/monai
-ENV UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/monai/.venv PYTHONPATH=/opt/worker ORT_DISABLE_TELEMETRY=1
+FROM rocm-runtime AS worker_rocm
+ENV UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/monai/.venv
 COPY --from=dependencies /opt/src /opt/src
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --project /opt/src --frozen --no-editable --package monai-label-service --only-group arg --python /usr/bin/python3.12
-COPY --from=arg_migraphx_plugin /output/wheels /tmp/migraphx-wheels
-RUN uv pip install --python /opt/monai/.venv/bin/python --no-deps /tmp/migraphx-wheels/*.whl && rm -rf /tmp/migraphx-wheels
-COPY --from=arg-code /opt/worker /opt/worker
-ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.arg"]
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --project /opt/src --frozen --no-editable --package monai-label-service --only-group cpu --python /usr/bin/python3.12
+COPY --from=rocm-plugin /output/wheels /tmp/wheels
+RUN uv pip install --python /opt/monai/.venv/bin/python --no-deps /tmp/wheels/*.whl && rm -rf /tmp/wheels
 
-FROM arg_${ARG_BACKEND} AS arg
-
-FROM arg_cpu AS ta36_cpu
-FROM arg_webgpu AS ta36_webgpu
-FROM arg_migraphx AS ta36_migraphx
-FROM cuda-worker AS ta36_cuda
-COPY --from=ta36-cuda-dependencies /opt/monai/.venv /opt/monai/.venv
-
-FROM ta36_${ARG_BACKEND} AS ta36
-COPY deployment/monai/monai_service/models/ta36.py /opt/worker/monai_service/models/
-ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.ta36"]
+# The service passes the module of the requested model, such as monai_service.models.arg.
+FROM worker_${BACKEND} AS worker
+WORKDIR /opt/monai
+ENV PYTHONPATH=/opt/worker ORT_DISABLE_TELEMETRY=1
+COPY --from=worker-code / /opt/worker
+ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m"]
 
 FROM dependencies AS label-dependencies
 COPY deployment/monai/monai_service deployment/monai/monai_service
@@ -128,24 +106,9 @@ ENTRYPOINT ["/opt/monai/.venv/bin/uvicorn", "asgi:app", "--host", "0.0.0.0", "--
 FROM label-runtime AS label
 COPY --from=label-dependencies /opt/monai/.venv /opt/monai/.venv
 
-# External Label app with ARG inference in the same environment.
-FROM label-dependencies AS label-arg-dependencies
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --no-dev --package monai-label-service --group arg --python /usr/local/bin/python
+# Label app with CPU inference in the same environment.
+FROM label-dependencies AS label-cpu-dependencies
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-editable --no-dev --package monai-label-service --group cpu --python /usr/local/bin/python
 
-FROM label-runtime AS label_arg
-COPY --from=label-arg-dependencies /opt/monai/.venv /opt/monai/.venv
-
-# Matched Dawn/ORT native assets are supplied as a separate file binding.
-FROM worker AS model_o
-RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgomp1 libvulkan1 libxext6 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/*
-COPY --from=model-o-dependencies /opt/monai/.venv /opt/monai/.venv
-COPY deployment/monai/monai_service/models/model_o.py deployment/monai/monai_service/models/ray_patch.py /opt/worker/monai_service/models/
-ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.model_o"]
-
-# Native CUDA needs neither Vulkan nor the separately compiled Dawn bundle.
-FROM worker AS model_o_cuda
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
-COPY --from=model-o-cuda-dependencies /opt/monai/.venv /opt/monai/.venv
-COPY deployment/monai/monai_service/models/model_o.py deployment/monai/monai_service/models/ray_patch.py /opt/worker/monai_service/models/
-ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
-ENTRYPOINT ["/opt/monai/.venv/bin/python", "-m", "monai_service.models.model_o", "--backend", "cuda"]
+FROM label-runtime AS label_cpu
+COPY --from=label-cpu-dependencies /opt/monai/.venv /opt/monai/.venv

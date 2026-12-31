@@ -102,6 +102,7 @@ def build_workflow() -> ArgWorkflow:
 TASK = TaskDefinition(
     identifier="arg_vessel",
     key="ARG",
+    module=__name__,
     workflow_factory=build_workflow,
     parse_parameters=NoParameters.model_validate,
 )

@@ -32,10 +32,10 @@ PY
 mkdir -p "$arg_migraphx_output"
 arg_build_dir="$(mktemp -d)"
 trap 'rm -rf "$arg_build_dir"' EXIT
-curl --fail --location --retry 3 \
+curl --fail --location --retry 5 --retry-all-errors \
     "https://codeload.github.com/onnxruntime/onnxruntime-ep-amdgpu/tar.gz/$arg_plugin_commit" \
     --output "$arg_build_dir/plugin.tar.gz"
-curl --fail --location --retry 3 \
+curl --fail --location --retry 5 --retry-all-errors \
     https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-x64-1.30.0.tgz \
     --output "$arg_build_dir/sdk.tgz"
 printf '%s  %s\n' "$arg_plugin_sha256" "$arg_build_dir/plugin.tar.gz" \
@@ -43,6 +43,9 @@ printf '%s  %s\n' "$arg_plugin_sha256" "$arg_build_dir/plugin.tar.gz" \
 mkdir "$arg_build_dir/plugin"
 tar -xzf "$arg_build_dir/plugin.tar.gz" --strip-components=1 -C "$arg_build_dir/plugin"
 tar -xzf "$arg_build_dir/sdk.tgz" -C "$arg_build_dir"
+# The archive's CMake targets name lib64/ and include/onnxruntime/, which it does not ship.
+ln -s lib "$arg_build_dir/onnxruntime-linux-x64-1.30.0/lib64"
+ln -s . "$arg_build_dir/onnxruntime-linux-x64-1.30.0/include/onnxruntime"
 cp "$arg_recipe_dir/rocm711_operators.cc" "$arg_build_dir/plugin/src/migraphx/"
 git -C "$arg_build_dir/plugin" apply "$arg_recipe_dir/rocm711.patch"
 

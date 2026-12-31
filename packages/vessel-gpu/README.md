@@ -72,6 +72,6 @@ currently compiles Linux x86-64 and checks the bundle on Mesa software Vulkan.
 GPU tests run when `DAWN_ORT_NATIVE_ASSETS` names an extracted asset set;
 physical GPU regressions explicitly reject software and Null adapters.
 
-`native/migraphx` builds ONNX Runtime's MIGraphX plugin for the experimental ROCm
-ARG worker image. A separate [WASM build](wasm/README.md) compiles the ORT
-C++ WebGPU provider and its matching JavaScript bindings for SlicerWeb.
+`native/migraphx` builds ONNX Runtime's MIGraphX plugin for the ROCm worker image.
+A separate [WASM build](wasm/README.md) compiles the ORT C++ WebGPU provider and its
+matching JavaScript bindings for SlicerWeb.

@@ -448,7 +448,7 @@ def test_registry_factory_selects_kubernetes_without_loading_client(harness, mon
     }
     for field, value in values.items():
         monkeypatch.setenv(f"{prefix}_WORKER__{field}", value)
-    assert isinstance(executor_from_env(prefix), adapter.KubernetesExecutor)
+    assert isinstance(executor_from_env(prefix, "fixture.worker"), adapter.KubernetesExecutor)
 
 
 @pytest.mark.parametrize(

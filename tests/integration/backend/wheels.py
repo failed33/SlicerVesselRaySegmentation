@@ -222,6 +222,7 @@ def check_worker_container(root: Path, case: ArgCase, image: str) -> dict:
             "--volume",
             f"{root}:{root}",
             image,
+            "monai_service.models.arg",
             "--input",
             str(case.image),
             "--model",

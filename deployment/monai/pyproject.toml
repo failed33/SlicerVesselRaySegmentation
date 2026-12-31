@@ -71,51 +71,35 @@ explicit = true
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
 
+# One worker environment per backend; each runs every model.
 [dependency-groups]
-worker-common = [
+worker = [
     "anyio==4.15.1",
     "jsonlines>=4,<5",
     "pydantic==2.13.5",
     "pydantic-settings==2.15.0",
 ]
-arg = [
-    {include-group = "worker-common"},
-    "vessel-inference[arg]",
+cpu = [
+    {include-group = "worker"},
+    "vessel-inference[arg,model-o]",
 ]
-arg-cuda = [
-    {include-group = "worker-common"},
-    "vessel-inference[arg-support]",
+webgpu = [
+    {include-group = "cpu"},
+    "onnxruntime-ep-webgpu==0.6.0",
+]
+cuda = [
+    {include-group = "worker"},
+    "vessel-inference[arg-support,model-o-support,cuda]",
     "cupy-cuda13x==14.3.0; sys_platform == 'linux'",
     "onnxruntime-gpu[cuda,cudnn]==1.32.0",
     # The newer Linux cuBLAS release does not publish Windows wheels.
     "nvidia-cublas==13.8.0.4; sys_platform == 'win32'",
-]
-ta36-cuda = [
-    {include-group = "arg-cuda"},
-    "vessel-gpu[cuda]",
     "tensorrt-cu13==11.5.0.63; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "tensorrt-cu13-libs==11.5.0.63; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "tensorrt-cu13-bindings==11.5.0.63; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
-service-cuda = [
-    {include-group = "model-o-cuda"},
-    {include-group = "ta36-cuda"},
-]
-model-o-cuda = [
-    {include-group = "arg-cuda"},
-    "vessel-inference[model-o-support,cuda]",
-]
-arg-webgpu = [
-    {include-group = "arg"},
-    "onnxruntime-ep-webgpu==0.6.0",
-]
-model-o = [
-    {include-group = "worker-common"},
-    "vessel-inference[model-o]",
-]
 dev = [
-    {include-group = "arg"},
-    {include-group = "model-o"},
+    {include-group = "cpu"},
     "pytest>=9.1.1",
     "httpx>=0.28.1,<1",
     "httpx-sse>=0.4,<1",

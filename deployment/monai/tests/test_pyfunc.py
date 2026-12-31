@@ -27,7 +27,7 @@ class RecordingWorkflow:
 
 def test_each_row_is_one_case_and_omitted_optional_columns_are_not_parameters(tmp_path):
     workflow = RecordingWorkflow()
-    task = TaskDefinition("fixture", "FIXTURE", lambda: workflow, dict)
+    task = TaskDefinition("fixture", "FIXTURE", "fixture.worker", lambda: workflow, dict)
     cases = pd.DataFrame(
         {
             "image": [b"first", b"second"],

@@ -18,9 +18,9 @@ if [[ -n "${CI_REGISTRY:-}" ]]; then
   docker buildx create --name acceptance --use "${config[@]}"
   docker buildx inspect --bootstrap
 fi
-for target in arg label_arg; do
-  image=vessel-arg:ci
-  [[ "$target" != label_arg ]] || image=vessel-label:ci
+for target in worker label_cpu; do
+  image=vessel-worker:ci
+  [[ "$target" != label_cpu ]] || image=vessel-label:ci
   cache=()
   if [[ -n "${CI_REGISTRY_IMAGE:-}" ]]; then
     cache_ref="$CI_REGISTRY_IMAGE/ci-cache/$target:ci-cache-$CI_COMMIT_REF_SLUG"

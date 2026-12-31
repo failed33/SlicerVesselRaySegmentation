@@ -26,12 +26,13 @@ def executor_config_from_env(prefix: str) -> ExecutorConfig:
     return WorkerSettings(_env_prefix=f"{prefix}_").worker
 
 
-def executor_from_env(prefix: str) -> Executor | None:
+def executor_from_env(prefix: str, module: str) -> Executor | None:
+    """Create the configured executor; worker images run ``module`` for this task."""
     config = executor_config_from_env(prefix)
     if isinstance(config, DirectConfig):
         return None
     if isinstance(config, ProcessConfig):
         return LocalProcessExecutor(config)
     if isinstance(config, ContainerConfig):
-        return DockerExecutor(config)
-    return KubernetesExecutor(config)
+        return DockerExecutor(config, (module,))
+    return KubernetesExecutor(config, (module,))

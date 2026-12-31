@@ -374,7 +374,7 @@ def test_docker_launches_with_only_configured_accelerator_flags(settings, expect
 
     monkeypatch.setattr(execution, "_run_process", run_process)
     result = DockerExecutor(
-        ContainerConfig(mode="container", image="worker-image", **settings)
+        ContainerConfig(mode="container", image="worker-image", **settings), ("fixture.worker",)
     ).run(Invocation(("--input", "image.nrrd"), ()), None)
     assert captured == [
         "docker",
@@ -386,6 +386,7 @@ def test_docker_launches_with_only_configured_accelerator_flags(settings, expect
         "none",
         *expected,
         "worker-image",
+        "fixture.worker",
         "--input",
         "image.nrrd",
     ]

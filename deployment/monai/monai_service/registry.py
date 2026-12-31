@@ -76,7 +76,7 @@ def _deployment_from_env(
     return ModelDeployment(
         workflow=task.workflow_factory(),
         artifacts=artifacts,
-        executor=executor_from_env(prefix),
+        executor=executor_from_env(prefix, task.module),
         parse_parameters=task.parse_parameters,
     )
 
