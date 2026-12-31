@@ -20,7 +20,7 @@ if [[ "$mode" == runtime ]]; then
   export VRS_RUNTIME_ALLOW_SOFTWARE=1
   export VRS_RUNTIME_FIXTURES="$PWD/build/runtime-fixtures"
   export VRS_TEST_ENDPOINT_PYTHON="$PWD/build/workflow-endpoint/bin/python"
-  UV_PROJECT_ENVIRONMENT="$PWD/build/workflow-endpoint" uv sync --frozen --package monai-label-service --group dev
+  UV_PROJECT_ENVIRONMENT="$PWD/build/workflow-endpoint" uv sync --frozen --package monai-label-service --group dev --compile-bytecode
   mkdir -p build/runtime
   tar -xzf build/desktop-runtime.tar.gz -C build/runtime
   build/runtime/python/bin/python3 tests/integration/runtime/fixtures.py --output build/runtime-fixtures
